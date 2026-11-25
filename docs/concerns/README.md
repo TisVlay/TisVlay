@@ -30,6 +30,7 @@ Items that aren't bugs but represent fragility, suboptimal patterns, or deferred
 - [Slint `unstable-winit-030` feature dependency](slint-unstable-winit-030.md)
 - [Slint `ComboBox` dropdown clipped by the window](slint-combobox-popup-clipped.md)
 - [Slint compiler/runtime gotchas hit building the GUI (all worked around)](slint-gotchas.md)
+- [`ThemedSwitch` writes its own value, so a switch can stop following its setting (found in CtrlAssist's copy; five uses here unchecked)](themed-switch-own-value.md)
 
 ## Packaging & deployment
 
