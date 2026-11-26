@@ -74,6 +74,7 @@ Deferred-work index. Each entry is a self-contained spec with rationale, path fo
 - [OpenSSF Scorecard (zizmor already gates the workflow checks; what's left is a badge and repo settings)](openssf-scorecard.md)
 - [SBOM precision (features unified across binaries; Slint's elected license not recorded)](sbom-precision.md)
 - [More generated references in the book (NixOS module options, per-vendor pairing fields and capabilities)](book-generated-references.md)
+- [Screenshots made by a command, as CtrlAssist's are](screenshot-tool.md)
 
 ## Diagnostics & telemetry
 
