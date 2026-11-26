@@ -318,6 +318,8 @@ _cov-collect:
     #!/usr/bin/env bash
     set -uo pipefail
     export CARGO_PROFILE_DEV_DEBUG=line-tables-only
+    # A binary left by an earlier build counts as code never run.
+    cargo llvm-cov clean --workspace
     status=0
     cargo llvm-cov --no-report nextest --workspace --all-features --no-fail-fast || status=$?
     cargo test --workspace --all-features --doc || { rc=$?; [ "$status" = 0 ] && status=$rc; }
