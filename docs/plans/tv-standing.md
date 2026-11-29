@@ -3,7 +3,7 @@
 ## State
 
 - **Status:** steps 1 to 5 built: the daemon publishes the standing, the CLI reads it, and the tray shows it in its icon, its tooltip, its menu's rows and its notifications' icons.
-- **Next action:** the window's part (step 6), from a sheet of where the standing shows in it.
+- **Next action:** build the window's part (step 6), as decided from a sheet of it.
 
 ## Goal
 
@@ -69,6 +69,14 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
   | Updated: log in again | Amber restart arrow | `system-reboot` |
 
   Green went well, red didn't, blue is under way, amber wants something of the user.
+- **In the window,** as the maintainer chose from a sheet of it:
+  - *A row of the TVs' list* leads with the automation's glyph in its color, in place of the dot for connected, and says the one word.
+  - *A TV's header* keeps its chip for the link as it reads today and has the automation's word as its second, in place of Managed, Automated or Unmanaged.
+  - *The STATUS card* has an Automation line above the Managed switch: the glyph, the word, and under them a sentence of why, which the one word no longer says: a stream, another input, what the TV waits for.
+  - *The sidebar* lists every managed TV between About and Reload, each with its glyph, a row opening TVs on that TV. An unmanaged TV has no row.
+  - *The Profiles pane,* where a profile lists the TVs using it, gives each its glyph and word too.
+  - *The caption over the TVs' list* counts the automated: `AUTOMATED · 2/3`.
+- **Three of CtrlAssist's changes to its window come with it,** from the pull request the tray's marks came from: a list's captions say what before how many, and its rows are closer together; a long name slides once to show its end, under the pointer or with focus; and a list's two sections scroll apart, so that the second stays in sight. Its trash can in a header, for the DANGER ZONE's one button, was looked at and left.
 - **The window's part is decided after the tray's,** once the icon has been looked at on a desktop.
 - **Unresponsive is for a profile's action,** not a person's. Someone who asked from the tray, the window or the CLI is answered or shown the progress; nobody watches for a profile.
 - **The standing is a field of `meta/config`,** beside `automated` and `stream_armed`, the two projections it is derived from: no key more for a client to combine, and no order between keys to wait on.
@@ -102,7 +110,7 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 3. **The SDK and the CLI.** The standing on the SDK's TV view; a read-only `automation <tv>` verb and a column in `list`. Verified by the SDK's conformance test and the CLI's workflow test.
 4. **The tray.** The icon from the worst standing, composed as CtrlAssist's is; the tooltip and the menu say each TV's. **Stops for the maintainer's look on Plasma,** with a recipe that stages one TV in each standing on the mock backend. Verified by the tray's unit tests over each standing.
 5. **The menu's rows and the notifications.** The composer makes a glyph alone as well as over the display, and the overlays the notifications need; the rows and the nine notifications name them. Verified by the tray's unit tests over each row and each notification's icon, and by the staged tray.
-6. **The window,** in the shape chosen at the look on Plasma. Verified by the window's tests and a screenshot.
+6. **The window,** a commit for each: the automation in the TVs pane, the sidebar and the Profiles pane; the captions and the rows' height; the sliding names; the sections that scroll apart. Verified by the window's tests and screenshots from the dev window.
 7. **The guide.** The tray and window pages say what each mark means; the screenshots are made again; this plan is retired into `docs/architecture.md`.
 
 ## Deviations
