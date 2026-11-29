@@ -11,6 +11,7 @@ Items that aren't bugs but represent fragility, suboptimal patterns, or deferred
 ## Testing
 
 - [Intermittent test failures (a session screencast test, a GUI callbacks test)](intermittent-tests.md)
+- [Reads of a client's mirror that an rpc's answer can outrun (the window's fetch after creating a profile; two session tests that sleep)](mirror-reads-behind-an-rpc.md)
 - [Stream detectors not yet field-validated (krdp, RustDesk, PipeWire, logind)](stream-detector-validation.md)
 - [An LG C3 may ignore CEC `<Standby>` just after waking (unconfirmed)](cec-standby-ignored-after-wake.md)
 
