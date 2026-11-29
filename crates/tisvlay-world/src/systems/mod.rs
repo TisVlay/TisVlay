@@ -28,12 +28,12 @@ use tisvlay_protocol::{keys, payload};
 use uuid::Uuid;
 
 use crate::components::{
-    AwaitingDependency, Clock, ConnectionHandle, DesiredInput, DeviceAvailable, DeviceNode,
+    AwaitingDependency, Broken, Clock, ConnectionHandle, DesiredInput, DeviceAvailable, DeviceNode,
     DeviceWatch, DialSeq, DispatchRetry, DispatchVerify, Effect, GoingOff, GoingOffEvent, HeldWake,
     KnownVendors, LastPersisted, LatestDial, Managed, MirrorsConnector, MonitoredInterface, Outage,
     Outbox, PairVerifying, PairingEnroll, PairingFor, PairingIndex, PairingRef, Parked,
-    PendingConnect, PowerEdges, ProfileAction, ProfileBody, ProfileId, ProfileIndex, Reconnecting,
-    RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending, State, StreamArmed,
+    PendingConnect, PowerEdges, ProfileAction, ProfileBody, ProfileId, ProfileIndex, ProfileIntent,
+    Reconnecting, RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending, State, StreamArmed,
     TransportTraits, TvId, TvIndex, VendorRef, WakingInPlace, dependency_absent,
 };
 use crate::events::{
@@ -105,6 +105,8 @@ pub(crate) fn build_schedule() -> Schedule {
         (
             derive_link_state,
             derive_stream_armed,
+            // After the link and both flags it reads.
+            derive_standing,
             publish_greeter_timeout,
             publish_wake_list,
             publish_changed::<payload::Power>,
@@ -143,6 +145,32 @@ fn reply_err(outbox: &mut Outbox, reply: Option<impl Into<AnyReply>>, error: Wir
 fn redial(e: &mut EntityCommands, wake: bool) {
     e.insert(PendingConnect { attempts: 0, wake })
         .remove::<HeldWake>();
+}
+
+/// Record whose action is now in flight on the TV: a profile's failure
+/// is the TV's standing's to say, a person's isn't.
+fn note_origin(e: &mut EntityCommands, from_profile: bool) {
+    if from_profile {
+        e.insert(ProfileIntent);
+    } else {
+        e.remove::<ProfileIntent>();
+    }
+}
+
+/// The action in flight didn't take effect: the TV's standing says so if
+/// a profile sent it.
+fn action_failed(e: &mut EntityCommands) {
+    e.queue(|mut e: EntityWorldMut| {
+        if e.contains::<ProfileIntent>() {
+            e.insert(Broken);
+        }
+    });
+}
+
+/// An action took effect on the TV, whoever sent it: the TV does as it's
+/// told again.
+fn action_took(e: &mut EntityCommands) {
+    e.remove::<Broken>();
 }
 
 /// Redial a driven TV whose vendor config just changed. Clearing
@@ -240,6 +268,12 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
             automated: record.managed,
             // derive_stream_armed sets this once a mirror update lands.
             stream_armed: false,
+            // derive_standing overwrites it every step.
+            standing: if record.managed {
+                payload::Standing::Following
+            } else {
+                payload::Standing::Unmanaged
+            },
         }),
         State(payload::Link {
             connected: false,

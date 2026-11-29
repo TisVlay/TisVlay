@@ -263,6 +263,7 @@ async fn power_on_wakes_disconnected_tv() {
     client.command(Command::PowerOn {
         id,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(20)),
     });
     let seen = collect_until(&mut effects, |e| link_connected(e, true)).await;

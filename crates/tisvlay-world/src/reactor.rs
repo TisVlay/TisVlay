@@ -497,17 +497,20 @@ impl Reactor {
                 id,
                 on,
                 restore_input,
+                from_profile,
                 reply,
             } => {
-                let result = self.run_handler(handle::set_screen, (id, on, restore_input));
+                let result =
+                    self.run_handler(handle::set_screen, (id, on, restore_input, from_profile));
                 self.answer(reply, result);
             }
             Command::PowerOn {
                 id,
                 restore_input,
+                from_profile,
                 reply,
             } => {
-                let result = self.run_handler(handle::power_on, (id, restore_input));
+                let result = self.run_handler(handle::power_on, (id, restore_input, from_profile));
                 self.answer(reply, result);
             }
             Command::PowerOff { id, reply } => {

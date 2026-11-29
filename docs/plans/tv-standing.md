@@ -2,8 +2,8 @@
 
 ## State
 
-- **Status:** drafted from a discussion; nothing built.
-- **Next action:** the maintainer's review of this plan, and a decision on the open items.
+- **Status:** steps 1 to 3 built: the daemon publishes the standing and the CLI reads it. The tray is next.
+- **Next action:** step 4, which stops for the maintainer's look on Plasma.
 
 ## Goal
 
@@ -48,17 +48,23 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
   The display is the theme's colored one in every case. The flat outline the tray shows today for nothing connected goes: with no TV paired, or before the tray's first view of the daemon, the icon is the display alone, as for Unmanaged. Following always carries its mark, so a bare display means nothing is managed.
 - **The window's part is decided after the tray's,** once the icon has been looked at on a desktop.
+- **Broken is for a profile's action,** not a person's. Someone who asked from the tray, the window or the CLI is answered or shown the progress; nobody watches for a profile.
+- **The standing is a field of `meta/config`,** beside `automated` and `stream_armed`, the two projections it is derived from: no key more for a client to combine, and no order between keys to wait on.
 - **A wire change, so a `feat`.**
 
 ## Open
 
-- **What the session has to report beyond `armed`.** A session's actions reach a TV through the daemon's rpcs, so the daemon may already see every failure whoever asked. Not checked: whether anything session-scoped, such as a user profile's action that was never sent because its TV was unreachable, is invisible to the daemon.
 - **Whether two red marks read apart at a panel's size.** A square with a cross and a triangle with an exclamation mark, each with its symbol in white: to be looked at on a panel at step 4, on a dark and a light one.
 - **Fallback names** for a theme without one of the glyphs above.
 - **Blocked against Held for a TV both apply to.** A TV on another input is not automated, so by the rule above it can't be Blocked; whether an unreachable TV that a stream arms is Blocked or Held follows the order, Blocked.
 
 ## Found
 
+- **Step 1, which service holds what.** The daemon concludes every outcome a standing is read from, and the session none of them:
+  - *A screen action* is answered when it is sent, then verified against the TV's reported power state, retried within the backend's budget, and for a screen-on escalated to a wake. It ends as verified, or as an `event/dispatch-failed`. That tier is the world's, whoever asked.
+  - *A power-on* that needs a wake ends in a `progress/power` phase, `connected` or `failed`, judged by the world from what the TV reports after the wake.
+  - *The session's profile actions* go through the same two rpcs as a person's (`set-screen`, `power-on`) and are answered as sent. The session learns nothing more than a person's client would, and the daemon couldn't tell the two apart: nothing on the request said a profile had asked. So the session has no part to report beyond `armed`; what was missing was the origin on the request.
+  - *Blocked and Held* are read from `Link.waiting_for`, `automated` and `stream_armed`, all the world's already.
 - **`meta/config` already carries two derived, read-only projections** of this kind: `automated`, which the world's derive pass writes from `managed` and the resolved `automate_when`, and `stream_armed`, mirrored from the session. A standing is a third, built on those two.
 - **The tray already mirrors what Blocked and Held are read from:** `Link.waiting_for` (network or device), `automated` and `stream_armed`. Broken has no level today: a failed power-on is a `PowerProgress` with phase `failed`, an event.
 - **What Plasma draws of a tray icon's overlay,** from CtrlAssist's plan: nothing of one sent by name, and a blurred icon under one sent as pixels (KDE bug 520235). CtrlAssist composes one SVG as its tray starts, from the theme's own icon and a glyph of the theme's in the state's color, and names that as the icon. Not tried on another desktop.
@@ -74,4 +80,9 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 ## Deviations
 
-None yet.
+- **The session reports nothing new; the two requests say who asked.** The plan had the session report its part to the daemon. Step 1 found it holds none: `set-screen` and `power-on` gained a `from_profile` flag, which the SDK's `apply_action` sets and a manual call doesn't, and the world keeps it as a marker on the TV until the action is concluded.
+- **Broken covers screen actions and power-ons.** A profile's power-off is sent without a verify, and a refused PC sleep (`on_tv_power_off`, `on_remote_power`) is the PC's failure and not the TV's: neither sets it. Both already have an event or an rpc error of their own.
+- **An action that is refused at once doesn't break.** A blank sent to a TV that is off, or a wake to one that can't be woken, is turned away as it is dispatched, which the world logs and expects; only an action that was sent and then didn't take effect is Broken.
+- **A wake held for a missing network or device, and expired, is Broken** and stays so after the TV is reachable again, until an action takes: what the profile asked for never happened.
+- **A TV whose settings a client hasn't received reads as Unmanaged,** the lowest, in the SDK's view of it.
+- **`list` says a standing other than following** in the place it said `[unmanaged]`.

@@ -207,9 +207,12 @@ pub(super) fn apply_backend_events(
                     // input restore, which would only nag an off TV.
                     if wake_failed(state.power_state) {
                         tracing::info!(%tv, power = ?state.power_state, "the TV didn't act on the wake");
-                        commands.entity(entity).remove::<DesiredInput>();
+                        let mut e = commands.entity(entity);
+                        e.remove::<DesiredInput>();
+                        action_failed(&mut e);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                     } else {
+                        action_took(&mut commands.entity(entity));
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Connected);
                     }
                 }
@@ -334,9 +337,12 @@ pub(super) fn apply_backend_events(
                 let failed = power.is_some_and(wake_failed);
                 if failed {
                     tracing::info!(%tv, "the in-place wake didn't land");
+                    action_failed(&mut e);
                     publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                 } else if *abandoned {
                     tracing::info!(%tv, "an off interrupted the in-place wake");
+                } else {
+                    action_took(&mut e);
                 }
                 if failed || *abandoned {
                     drop_screen_on_intent(&mut e);
@@ -453,6 +459,7 @@ pub(super) fn apply_backend_events(
                     // the TV goes on as a plain reconnect, which never powers
                     // it on.
                     if wake_dial {
+                        action_failed(&mut e);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                         e.insert(PendingConnect {
                             attempts,
@@ -469,6 +476,7 @@ pub(super) fn apply_backend_events(
                 } else {
                     e.remove::<(PendingConnect, AwaitingDependency)>();
                     if wake_dial {
+                        action_failed(&mut e);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                     }
                     tracing::warn!(%tv, attempts, "dialing gave up; `tisvlay reconnect` retries");
@@ -1138,6 +1146,7 @@ pub(super) fn reconcile_connections(
                         // hours later, on a TV someone is watching.
                         e.remove::<(HeldWake, DesiredInput)>();
                         drop_screen_on_intent(&mut e);
+                        action_failed(&mut e);
                         publish_power_phase(&mut outbox, &site, &id.0, payload::PowerPhase::Failed);
                     }
                     Some(_) => {}
