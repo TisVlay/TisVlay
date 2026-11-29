@@ -47,31 +47,31 @@ pub(crate) enum Badge {
     NoDaemon,
     /// A profile's last action on a TV didn't take effect: a red warning
     /// triangle.
-    Broken,
+    Unresponsive,
     /// An automated TV can't be reached: an amber disconnected plug.
-    Blocked,
+    Unreachable,
     /// A stream arms a TV, or it is on another input: a blue pause.
-    Held,
+    Paused,
     /// The automation is at work: a green play.
-    Following,
+    Automated,
 }
 
 impl Badge {
     pub(crate) const ALL: [Self; 5] = [
         Self::NoDaemon,
-        Self::Broken,
-        Self::Blocked,
-        Self::Held,
-        Self::Following,
+        Self::Unresponsive,
+        Self::Unreachable,
+        Self::Paused,
+        Self::Automated,
     ];
 
     /// The badge for the worst standing among the TVs.
     pub(crate) const fn of(standing: Standing) -> Option<Self> {
         match standing {
-            Standing::Broken => Some(Self::Broken),
-            Standing::Blocked => Some(Self::Blocked),
-            Standing::Held => Some(Self::Held),
-            Standing::Following => Some(Self::Following),
+            Standing::Unresponsive => Some(Self::Unresponsive),
+            Standing::Unreachable => Some(Self::Unreachable),
+            Standing::Paused => Some(Self::Paused),
+            Standing::Automated => Some(Self::Automated),
             Standing::Unmanaged => None,
         }
     }
@@ -80,10 +80,10 @@ impl Badge {
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::NoDaemon => "tisvlay-no-daemon",
-            Self::Broken => "tisvlay-broken",
-            Self::Blocked => "tisvlay-blocked",
-            Self::Held => "tisvlay-held",
-            Self::Following => "tisvlay-following",
+            Self::Unresponsive => "tisvlay-unresponsive",
+            Self::Unreachable => "tisvlay-unreachable",
+            Self::Paused => "tisvlay-paused",
+            Self::Automated => "tisvlay-automated",
         }
     }
 
@@ -91,10 +91,10 @@ impl Badge {
     pub(crate) const fn glyph(self) -> Icon {
         match self {
             Self::NoDaemon => &["dialog-error", "process-stop", "window-close"],
-            Self::Broken => &["dialog-warning", "emblem-important"],
-            Self::Blocked => &["network-disconnect", "network-offline", "dialog-cancel"],
-            Self::Held => &["media-playback-pause"],
-            Self::Following => &["media-playback-start"],
+            Self::Unresponsive => &["dialog-warning", "emblem-important"],
+            Self::Unreachable => &["network-disconnect", "network-offline", "dialog-cancel"],
+            Self::Paused => &["media-playback-pause"],
+            Self::Automated => &["media-playback-start"],
         }
     }
 
@@ -104,18 +104,18 @@ impl Badge {
     /// next name's is another drawing.
     const fn form(self) -> Variant {
         match self {
-            Self::NoDaemon | Self::Broken => Variant::Color,
-            Self::Blocked | Self::Held | Self::Following => Variant::Symbolic,
+            Self::NoDaemon | Self::Unresponsive => Variant::Color,
+            Self::Unreachable | Self::Paused | Self::Automated => Variant::Symbolic,
         }
     }
 
     /// The color the glyph is drawn in.
     pub(crate) const fn color(self) -> &'static str {
         match self {
-            Self::NoDaemon | Self::Broken => "#da4453",
-            Self::Blocked => "#fdbc4b",
-            Self::Held => "#3daee9",
-            Self::Following => "#2eb85c",
+            Self::NoDaemon | Self::Unresponsive => "#da4453",
+            Self::Unreachable => "#fdbc4b",
+            Self::Paused => "#3daee9",
+            Self::Automated => "#2eb85c",
         }
     }
 
@@ -136,14 +136,14 @@ impl Badge {
     pub(crate) const fn row(self, off: bool) -> Option<&'static str> {
         Some(match (self, off) {
             (Self::NoDaemon, _) => return None,
-            (Self::Broken, false) => "tisvlay-row-broken",
-            (Self::Broken, true) => "tisvlay-row-broken-off",
-            (Self::Blocked, false) => "tisvlay-row-blocked",
-            (Self::Blocked, true) => "tisvlay-row-blocked-off",
-            (Self::Held, false) => "tisvlay-row-held",
-            (Self::Held, true) => "tisvlay-row-held-off",
-            (Self::Following, false) => "tisvlay-row-following",
-            (Self::Following, true) => "tisvlay-row-following-off",
+            (Self::Unresponsive, false) => "tisvlay-row-unresponsive",
+            (Self::Unresponsive, true) => "tisvlay-row-unresponsive-off",
+            (Self::Unreachable, false) => "tisvlay-row-unreachable",
+            (Self::Unreachable, true) => "tisvlay-row-unreachable-off",
+            (Self::Paused, false) => "tisvlay-row-paused",
+            (Self::Paused, true) => "tisvlay-row-paused-off",
+            (Self::Automated, false) => "tisvlay-row-automated",
+            (Self::Automated, true) => "tisvlay-row-automated-off",
         })
     }
 }
@@ -151,7 +151,7 @@ impl Badge {
 /// What a notification says with a mark over the display, where it isn't
 /// one of the tray icon's own: the glyph says what it is about, a plug
 /// for the connection, a link for pairing, a power sign for a wake, and
-/// the color how it went. A TV disconnecting takes [`Badge::Blocked`]'s
+/// the color how it went. A TV disconnecting takes [`Badge::Unreachable`]'s
 /// icon and the daemon going away [`Badge::NoDaemon`]'s.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Notice {
@@ -725,16 +725,16 @@ mod tests {
     #[test]
     fn a_glyph_is_recolored_shape_by_shape_and_ids_are_kept_apart() {
         const BOXED: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="none"/><path fill="#2e3436" d="M2 2v12l12-6z"/><path fill="none" stroke="#2e3436" stroke-width="2" d="M1 15h14"/></svg>"##;
-        let svg = compose(DISPLAY, BOXED, Badge::Following.color()).unwrap();
+        let svg = compose(DISPLAY, BOXED, Badge::Automated.color()).unwrap();
         // The display's gray, the edge's dark and the badge's green: the
         // theme's own color is gone from fills and strokes alike.
-        let mut expected = vec!["#888888", EDGE_COLOR, Badge::Following.color()];
+        let mut expected = vec!["#888888", EDGE_COLOR, Badge::Automated.color()];
         expected.sort_unstable();
         assert_eq!(colors(&svg), expected, "{svg}");
         // The box and the line are unfilled still, in each of the
         // glyph's two copies, and one shape of each copy is filled.
         assert_eq!(svg.matches(r#"fill="none""#).count(), 4, "{svg}");
-        let green = format!(r#"fill="{}""#, Badge::Following.color());
+        let green = format!(r#"fill="{}""#, Badge::Automated.color());
         assert_eq!(svg.matches(green.as_str()).count(), 1, "{svg}");
 
         let masked = recolored(
@@ -760,7 +760,7 @@ mod tests {
 
         // A display and a glyph that each name a gradient `a`.
         const SHADED: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><linearGradient id="a"><stop offset="0" stop-color="#111"/><stop offset="1" stop-color="#eee"/></linearGradient><path fill="url(#a)" d="M0 0h16v16H0z"/></svg>"##;
-        let svg = compose(SHADED, SHADED, Badge::Held.color()).unwrap();
+        let svg = compose(SHADED, SHADED, Badge::Paused.color()).unwrap();
         let mut ids: Vec<&str> = svg
             .match_indices(" id=\"")
             .filter_map(|(at, opening)| {
@@ -788,7 +788,7 @@ mod tests {
         assert_eq!(svg.matches(r##"fill="#ffffff""##).count(), 1, "{svg}");
 
         const ALL_WHITE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22"><path fill="#fff" d="M3 3v16l16-8z"/></svg>"##;
-        let svg = compose(DISPLAY, ALL_WHITE, Badge::Following.color()).unwrap();
+        let svg = compose(DISPLAY, ALL_WHITE, Badge::Automated.color()).unwrap();
         assert!(!svg.contains(WHITE), "{svg}");
     }
 
@@ -807,8 +807,8 @@ mod tests {
             br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path"#,
         ] {
             assert!(drawing(not, "").is_none(), "{not:?}");
-            assert!(compose(not, GLYPH, Badge::Following.color()).is_none());
-            assert!(compose(DISPLAY, not, Badge::Following.color()).is_none());
+            assert!(compose(not, GLYPH, Badge::Automated.color()).is_none());
+            assert!(compose(DISPLAY, not, Badge::Automated.color()).is_none());
         }
     }
 
@@ -828,9 +828,9 @@ mod tests {
         // The theme has the play and the pause, a bitmap for the warning,
         // and nothing else: no outline either.
         let theme = |names: Icon, _form: Variant| {
-            if names == Badge::Following.glyph() || names == Badge::Held.glyph() {
+            if names == Badge::Automated.glyph() || names == Badge::Paused.glyph() {
                 Some(glyph.clone())
-            } else if names == Badge::Broken.glyph() {
+            } else if names == Badge::Unresponsive.glyph() {
                 Some(bitmap.clone())
             } else {
                 None
@@ -838,44 +838,50 @@ mod tests {
         };
         let icons = Icons::from(&out, Some(&display), None, theme);
         assert_eq!(icons.dir(), out);
-        assert_eq!(icons.name(Badge::Following), Some("tisvlay-following"));
-        assert_eq!(icons.name(Badge::Held), Some("tisvlay-held"));
-        assert_eq!(icons.name(Badge::Broken), None);
-        assert_eq!(icons.name(Badge::Blocked), None);
-        let held = std::fs::read_to_string(out.join("tisvlay-held.svg")).unwrap();
-        assert_eq!(held, compose(DISPLAY, GLYPH, Badge::Held.color()).unwrap());
-        assert!(!out.join("tisvlay-broken.svg").exists());
+        assert_eq!(icons.name(Badge::Automated), Some("tisvlay-automated"));
+        assert_eq!(icons.name(Badge::Paused), Some("tisvlay-paused"));
+        assert_eq!(icons.name(Badge::Unresponsive), None);
+        assert_eq!(icons.name(Badge::Unreachable), None);
+        let paused = std::fs::read_to_string(out.join("tisvlay-paused.svg")).unwrap();
+        assert_eq!(
+            paused,
+            compose(DISPLAY, GLYPH, Badge::Paused.color()).unwrap()
+        );
+        assert!(!out.join("tisvlay-unresponsive.svg").exists());
         // The display alone is made beside them, at the same size.
         assert_eq!(icons.plain(), Some("tisvlay-display"));
         let plain = std::fs::read_to_string(out.join("tisvlay-display.svg")).unwrap();
         assert_eq!(plain, alone(DISPLAY).unwrap());
         assert!(plain.contains(r#"viewBox="0 0 64 64""#));
         assert!(plain.contains(r#"<g transform="scale(2)">"#));
-        assert!(held.starts_with(plain.trim_end_matches("</svg>")));
+        assert!(paused.starts_with(plain.trim_end_matches("</svg>")));
         assert_eq!(
-            icons.badge_file(Badge::Held),
-            Some(out.join("tisvlay-held.svg"))
+            icons.badge_file(Badge::Paused),
+            Some(out.join("tisvlay-paused.svg"))
         );
-        assert_eq!(icons.badge_file(Badge::Blocked), None);
+        assert_eq!(icons.badge_file(Badge::Unreachable), None);
 
         // A row's glyph is made alone, as it is and dimmed, for each
         // standing whose glyph there is; an unmanaged TV's needs the
         // outline, which this theme hasn't.
-        assert_eq!(icons.row(Standing::Held, false), Some("tisvlay-row-held"));
         assert_eq!(
-            icons.row(Standing::Held, true),
-            Some("tisvlay-row-held-off")
+            icons.row(Standing::Paused, false),
+            Some("tisvlay-row-paused")
         );
-        assert_eq!(icons.row(Standing::Broken, false), None);
+        assert_eq!(
+            icons.row(Standing::Paused, true),
+            Some("tisvlay-row-paused-off")
+        );
+        assert_eq!(icons.row(Standing::Unresponsive, false), None);
         assert_eq!(icons.row(Standing::Unmanaged, false), None);
-        let row = std::fs::read_to_string(out.join("tisvlay-row-held.svg")).unwrap();
-        let off = std::fs::read_to_string(out.join("tisvlay-row-held-off.svg")).unwrap();
+        let row = std::fs::read_to_string(out.join("tisvlay-row-paused.svg")).unwrap();
+        let off = std::fs::read_to_string(out.join("tisvlay-row-paused-off.svg")).unwrap();
         // Full size, in the badge's color alone, with no display under it.
         assert!(
             row.contains(r#"<g transform="scale(4)" opacity="1">"#),
             "{row}"
         );
-        assert_eq!(colors(&row), vec![Badge::Held.color()], "{row}");
+        assert_eq!(colors(&row), vec![Badge::Paused.color()], "{row}");
         assert!(off.contains(r#"opacity="0.4""#), "{off}");
 
         // A notification's icon needs its own glyph, which this theme
@@ -911,7 +917,7 @@ mod tests {
             assert_eq!(none.dir(), Path::new(""));
             assert!(Badge::ALL.iter().all(|badge| none.name(*badge).is_none()));
             assert_eq!(none.plain(), None);
-            assert_eq!(none.row(Standing::Held, false), None);
+            assert_eq!(none.row(Standing::Paused, false), None);
             assert_eq!(none.notice_file(Notice::Paired), None);
         }
     }

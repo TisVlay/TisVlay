@@ -20,16 +20,17 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
   | Standing | Meaning |
   |---|---|
-  | Broken | The last action on the TV didn't take effect |
-  | Blocked | The next action can't land: an automated TV waits for its network or its device |
-  | Held | The automation is suspended on purpose: a stream arms the TV, or the TV is on another input than its primary |
-  | Following | Automated and reachable; nothing to say |
+  | Unresponsive | The last action on the TV didn't take effect |
+  | Unreachable | The next action can't land: an automated TV waits for its network or its device |
+  | Paused | The automation is suspended on purpose: a stream arms the TV, or the TV is on another input than its primary |
+  | Automated | Automated and reachable; nothing to say |
   | Unmanaged | The profiles don't act on the TV |
 
+- **The standings' names are what a person is told,** one word each: Automated, Paused, Unreachable, Unresponsive, Unmanaged. They were following, held, blocked, broken and unmanaged while the daemon and the tray were built, and were renamed everywhere at once, the wire's tokens and the CLI's output with the window's labels: nothing had been released under the first names, and one thing has one name here.
 - **Unmanaging a TV isn't holding it.** Its standing is Unmanaged, the lowest, and it never raises the indicator.
-- **Any automated TV that can't be reached is Blocked,** whatever its profiles hold: a dead TV is never silent, and the rule needs no reading of a profile. To be reassessed in QA, against the other rule considered, that only a TV whose resolved profile has an action that must reach it counts.
-- **Both kinds of Held show in the tray's icon,** a TV on another input as a stream's hold does: the icon says the automation is standing down, whatever the reason. A TV left on a console's input holds the icon for as long, which QA is to weigh as well.
-- **Broken lasts until the next action on that TV succeeds.** A failure is an event, and something has to own clearing it; the next success does, so no timer is added.
+- **Any automated TV that can't be reached is Unreachable,** whatever its profiles hold: a dead TV is never silent, and the rule needs no reading of a profile. To be reassessed in QA, against the other rule considered, that only a TV whose resolved profile has an action that must reach it counts.
+- **Both kinds of Paused show in the tray's icon,** a TV on another input as a stream's hold does: the icon says the automation is standing down, whatever the reason. A TV left on a console's input holds the icon for as long, which QA is to weigh as well.
+- **Unresponsive lasts until the next action on that TV succeeds.** A failure is an event, and something has to own clearing it; the next success does, so no timer is added.
 - **The daemon publishes the standing,** one per TV, and every client reads that answer. The session reports its part to the daemon, as it already reports the TVs a stream arms, and the daemon combines. A CLI with nobody logged in gets the same answer.
 - **With several TVs the worst standing wins** for the tray's icon, and the tooltip, the menu and the rows say each TV's own.
 - **No daemon is said apart from any standing:** nothing is known then, and the clients already know it from the daemon's liveliness and release.
@@ -38,15 +39,15 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
   | | Mark | The theme's glyph |
   |---|---|---|
   | No daemon | Red square with a cross | `dialog-error` |
-  | Broken | Red warning triangle | `dialog-warning` |
-  | Blocked | Amber disconnected plug, drawn larger than the others | `network-disconnect` |
-  | Held | Blue pause, for a stream and for another input alike | `media-playback-pause` |
-  | Following | Green play | `media-playback-start` |
+  | Unresponsive | Red warning triangle | `dialog-warning` |
+  | Unreachable | Amber disconnected plug, drawn larger than the others | `network-disconnect` |
+  | Paused | Blue pause, for a stream and for another input alike | `media-playback-pause` |
+  | Automated | Green play | `media-playback-start` |
   | Unmanaged | None: the display alone | |
 
-  No daemon and Broken are both red and apart by shape. The first sheet's remap had Broken amber and the two sharing the triangle; the maintainer then took `dialog-error` for no daemon, from a lineup of the theme's glyphs, and red for Broken.
+  No daemon and Unresponsive are both red and apart by shape. The first sheet's remap had Unresponsive amber and the two sharing the triangle; the maintainer then took `dialog-error` for no daemon, from a lineup of the theme's glyphs, and red for Unresponsive.
 
-  The display is the theme's colored one in every case. The flat outline the tray shows today for nothing connected goes: with no TV paired, or before the tray's first view of the daemon, the icon is the display alone, as for Unmanaged. Following always carries its mark, so a bare display means nothing is managed.
+  The display is the theme's colored one in every case. The flat outline the tray shows today for nothing connected goes: with no TV paired, or before the tray's first view of the daemon, the icon is the display alone, as for Unmanaged. Automated always carries its mark, so a bare display means nothing is managed.
 - **The marks go to two more places in the tray,** before the window is touched:
   - *A TV's row in the menu* takes its standing's glyph alone, full size and in the standing's color, in place of the display that says connected, automated or off. The menu is the tray's own, so the display under the glyph has nothing to add there.
   - *Every notification the tray sends* takes a composed icon, the display with an overlay for what happened, where each has a theme icon of its own today (a display, a warning, an error, a shield, a gear). A notification is then recognizably this application's, and says what it is about. That needs overlays the standings don't have: a pairing that succeeded or failed, a wake under way, and the like.
@@ -57,7 +58,7 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
   | Notification | Overlay | The theme's glyph |
   |---|---|---|
   | A TV connected | Green joined plug | `network-connect` |
-  | A TV disconnected | Amber parted plug, the tray icon's mark for Blocked | `network-disconnect` |
+  | A TV disconnected | Amber parted plug, the tray icon's mark for Unreachable | `network-disconnect` |
   | Paired, pairing failed | Green link, red link | `link` |
   | Waking, awake, waking failed | Blue, green and red power sign | `system-shutdown` |
   | The daemon went offline | Red error sign, the tray icon's mark for no daemon | `dialog-error` |
@@ -66,7 +67,7 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
   Green went well, red didn't, blue is under way, amber wants something of the user.
 - **The window's part is decided after the tray's,** once the icon has been looked at on a desktop.
-- **Broken is for a profile's action,** not a person's. Someone who asked from the tray, the window or the CLI is answered or shown the progress; nobody watches for a profile.
+- **Unresponsive is for a profile's action,** not a person's. Someone who asked from the tray, the window or the CLI is answered or shown the progress; nobody watches for a profile.
 - **The standing is a field of `meta/config`,** beside `automated` and `stream_armed`, the two projections it is derived from: no key more for a client to combine, and no order between keys to wait on.
 - **A wire change, so a `feat`.**
 
@@ -75,8 +76,10 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 - **Fallback names** for a theme without one of the glyphs above.
 
+- **`Automated` the standing against `automated` the flag.** `meta/config` has carried an `automated` flag since before this plan: managed, and the profile's `automate_when` holds. A TV that is Paused by a stream or Unreachable has that flag set, so the flag is true of three standings and the word names one. Rename the flag, or let the two stand.
+- **The noun.** `standing` is the field's, the CLI verb's and this plan's word, chosen to be none of the project's states and statuses. With the new names it reads as the automation's status; `automation` is the other candidate.
 - **Whether a standing raises a notification of its own.** Nothing notifies today when a profile's action fails or a TV becomes unreachable. Undecided, and apart from the icons.
-- **Blocked against Held for a TV both apply to.** A TV on another input is not automated, so by the rule above it can't be Blocked; whether an unreachable TV that a stream arms is Blocked or Held follows the order, Blocked.
+- **Unreachable against Paused for a TV both apply to.** A TV on another input is not automated, so by the rule above it can't be Unreachable; whether an unreachable TV that a stream arms is Unreachable or Paused follows the order, Unreachable.
 
 ## Found
 
@@ -84,16 +87,16 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
   - *A screen action* is answered when it is sent, then verified against the TV's reported power state, retried within the backend's budget, and for a screen-on escalated to a wake. It ends as verified, or as an `event/dispatch-failed`. That tier is the world's, whoever asked.
   - *A power-on* that needs a wake ends in a `progress/power` phase, `connected` or `failed`, judged by the world from what the TV reports after the wake.
   - *The session's profile actions* go through the same two rpcs as a person's (`set-screen`, `power-on`) and are answered as sent. The session learns nothing more than a person's client would, and the daemon couldn't tell the two apart: nothing on the request said a profile had asked. So the session has no part to report beyond `armed`; what was missing was the origin on the request.
-  - *Blocked and Held* are read from `Link.waiting_for`, `automated` and `stream_armed`, all the world's already.
+  - *Unreachable and Paused* are read from `Link.waiting_for`, `automated` and `stream_armed`, all the world's already.
 - **`meta/config` already carries two derived, read-only projections** of this kind: `automated`, which the world's derive pass writes from `managed` and the resolved `automate_when`, and `stream_armed`, mirrored from the session. A standing is a third, built on those two.
-- **The tray already mirrors what Blocked and Held are read from:** `Link.waiting_for` (network or device), `automated` and `stream_armed`. Broken has no level today: a failed power-on is a `PowerProgress` with phase `failed`, an event.
+- **The tray already mirrors what Unreachable and Paused are read from:** `Link.waiting_for` (network or device), `automated` and `stream_armed`. Unresponsive has no level today: a failed power-on is a `PowerProgress` with phase `failed`, an event.
 - **The maintainer's look at the staged tray on Plasma 6:** the icon's marks read at a quarter, the plug among them; the menu's rows show their colored glyphs, so Plasma's menu does find a row's icon by the tray's icon theme path, as it finds the tray's own; and the notifications' icons read as they are, the thin glyphs included.
 - **What Plasma draws of a tray icon's overlay,** from CtrlAssist's plan: nothing of one sent by name, and a blurred icon under one sent as pixels (KDE bug 520235). CtrlAssist composes one SVG as its tray starts, from the theme's own icon and a glyph of the theme's in the state's color, and names that as the icon. Not tried on another desktop.
 
 ## Steps
 
 1. **What each service knows.** Read how actions are dispatched and acknowledged for both scopes, and settle the second open item. No code. Verified by the plan's Found section saying, for each standing, which service holds the facts.
-2. **The standing, derived and published.** The payload and its key in `tisvlay-protocol`; the world derives it beside `automated`, with Broken set by a failed action and cleared by the next success; whatever step 1 found the session must report. Verified by the world's tests over each standing and their order, and a daemon wire test that a client sees each.
+2. **The standing, derived and published.** The payload and its key in `tisvlay-protocol`; the world derives it beside `automated`, with Unresponsive set by a failed action and cleared by the next success; whatever step 1 found the session must report. Verified by the world's tests over each standing and their order, and a daemon wire test that a client sees each.
 3. **The SDK and the CLI.** The standing on the SDK's TV view; a read-only `standing <tv>` verb and a column in `list`. Verified by the SDK's conformance test and the CLI's workflow test.
 4. **The tray.** The icon from the worst standing, composed as CtrlAssist's is; the tooltip and the menu say each TV's. **Stops for the maintainer's look on Plasma,** with a recipe that stages one TV in each standing on the mock backend. Verified by the tray's unit tests over each standing.
 5. **The menu's rows and the notifications.** The composer makes a glyph alone as well as over the display, and the overlays the notifications need; the rows and the nine notifications name them. Verified by the tray's unit tests over each row and each notification's icon, and by the staged tray.
@@ -107,12 +110,12 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 - **The test notification** from the window's settings keeps the theme's display.
 - **The two signs are the theme's colored ones, and keep their symbol white.** `dialog-error` and `dialog-warning` are asked for in their colored form: Breeze has no symbolic form of either name, and the next name's symbolic glyph is another drawing (a circle with a bar, a bare exclamation mark). A colored sign is a filled shape with a white symbol in it, so the composer recolors the shape and leaves the white, where a symbolic glyph is recolored whole.
 - **The marks, rendered from Breeze Dark as the tray composes them,** were looked at as pictures at 22, 44 and 176 pixels on a dark and a light ground: each reads as chosen, the two red signs apart by shape at 44 and by little at 22. Not yet looked at on a panel.
-- **The tray is active whenever it has a mark,** which with Following's is whenever a TV is managed; it was active only while a TV was connected. Before its first view of the daemon it says nothing of the daemon, so a tray starting beside a daemon that is there doesn't flash the error sign.
-- **A TV's standing leads its menu** as a line that can't be clicked, with the mark's glyph, and follows its name in the tooltip, in words: where it isn't simply following.
-- **`just tray-stage <standing>`** stages each standing, and `no-daemon`, with a daemon, a session service and a tray of their own under `target/tray-stage`. The mock backend gained an `ignore_blank` setting for it: the knob a test sets through the mock's handle, which a daemon run by hand can't reach. Broken is staged through the session service, a user profile's action on a stream starting, so it runs the whole path from `apply_action` to the icon.
+- **The tray is active whenever it has a mark,** which with Automated's is whenever a TV is managed; it was active only while a TV was connected. Before its first view of the daemon it says nothing of the daemon, so a tray starting beside a daemon that is there doesn't flash the error sign.
+- **A TV's standing leads its menu** as a line that can't be clicked, with the mark's glyph, and follows its name in the tooltip, in words: where it isn't simply automated.
+- **`just tray-stage <standing>`** stages each standing, and `no-daemon`, with a daemon, a session service and a tray of their own under `target/tray-stage`. The mock backend gained an `ignore_blank` setting for it: the knob a test sets through the mock's handle, which a daemon run by hand can't reach. Unresponsive is staged through the session service, a user profile's action on a stream starting, so it runs the whole path from `apply_action` to the icon.
 - **The session reports nothing new; the two requests say who asked.** The plan had the session report its part to the daemon. Step 1 found it holds none: `set-screen` and `power-on` gained a `from_profile` flag, which the SDK's `apply_action` sets and a manual call doesn't, and the world keeps it as a marker on the TV until the action is concluded.
-- **Broken covers screen actions and power-ons.** A profile's power-off is sent without a verify, and a refused PC sleep (`on_tv_power_off`, `on_remote_power`) is the PC's failure and not the TV's: neither sets it. Both already have an event or an rpc error of their own.
-- **An action that is refused at once doesn't break.** A blank sent to a TV that is off, or a wake to one that can't be woken, is turned away as it is dispatched, which the world logs and expects; only an action that was sent and then didn't take effect is Broken.
-- **A wake held for a missing network or device, and expired, is Broken** and stays so after the TV is reachable again, until an action takes: what the profile asked for never happened.
+- **Unresponsive covers screen actions and power-ons.** A profile's power-off is sent without a verify, and a refused PC sleep (`on_tv_power_off`, `on_remote_power`) is the PC's failure and not the TV's: neither sets it. Both already have an event or an rpc error of their own.
+- **An action that is refused at once doesn't break.** A blank sent to a TV that is off, or a wake to one that can't be woken, is turned away as it is dispatched, which the world logs and expects; only an action that was sent and then didn't take effect is Unresponsive.
+- **A wake held for a missing network or device, and expired, is Unresponsive** and stays so after the TV is reachable again, until an action takes: what the profile asked for never happened.
 - **A TV whose settings a client hasn't received reads as Unmanaged,** the lowest, in the SDK's view of it.
-- **`list` says a standing other than following** in the place it said `[unmanaged]`.
+- **`list` says a standing other than automated** in the place it said `[unmanaged]`.

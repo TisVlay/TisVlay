@@ -19,19 +19,23 @@ pub(super) fn derive_stream_armed(
 
 /// How a TV's automation stands, from the facts the world holds: the worst
 /// that applies. An unmanaged TV is out of play whatever else is true of
-/// it. A TV that isn't automated can't be blocked, since no action is on
-/// its way to it: managed and on another input, it is held.
-fn standing(meta: &payload::Meta, link: Option<&payload::Link>, broken: bool) -> payload::Standing {
+/// it. A TV that isn't automated can't be unreachable, since no action is on
+/// its way to it: managed and on another input, it is paused.
+fn standing(
+    meta: &payload::Meta,
+    link: Option<&payload::Link>,
+    unresponsive: bool,
+) -> payload::Standing {
     if !meta.managed {
         payload::Standing::Unmanaged
-    } else if broken {
-        payload::Standing::Broken
+    } else if unresponsive {
+        payload::Standing::Unresponsive
     } else if meta.automated && link.is_some_and(|link| link.waiting_for.is_some()) {
-        payload::Standing::Blocked
+        payload::Standing::Unreachable
     } else if meta.stream_armed || !meta.automated {
-        payload::Standing::Held
+        payload::Standing::Paused
     } else {
-        payload::Standing::Following
+        payload::Standing::Automated
     }
 }
 
@@ -45,11 +49,11 @@ pub(super) fn derive_standing(
     mut q: Query<(
         &mut State<payload::Meta>,
         Option<&State<payload::Link>>,
-        Has<Broken>,
+        Has<Unresponsive>,
     )>,
 ) {
-    for (mut meta, link, broken) in &mut q {
-        let now = standing(&meta, link.map(|link| &link.0), broken);
+    for (mut meta, link, unresponsive) in &mut q {
+        let now = standing(&meta, link.map(|link| &link.0), unresponsive);
         if meta.standing != now {
             meta.standing = now;
         }
