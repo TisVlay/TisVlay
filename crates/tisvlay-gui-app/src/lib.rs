@@ -2869,15 +2869,24 @@ mod tests {
         let completed_in_timer = completed.clone();
         let weak = app.as_weak();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let quit = std::cell::Cell::new(false);
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(5),
             move || {
+                // Quit once: a second quit, queued by a tick that fires
+                // before the loop has stopped, would end the next wait's
+                // loop as it starts.
+                if quit.get() {
+                    return;
+                }
                 if ready(&weak.upgrade().unwrap()) {
                     completed_in_timer.set(true);
+                    quit.set(true);
                     slint::quit_event_loop().unwrap();
                 } else if std::time::Instant::now() >= deadline {
+                    quit.set(true);
                     slint::quit_event_loop().unwrap();
                 }
             },
