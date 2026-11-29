@@ -527,6 +527,8 @@ fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
             primary_input: raw.primary_input,
             managed: raw.managed,
             eligible: raw.eligible,
+            automation: raw.automation,
+            automation_why: raw.automation_why,
             hw_manufacturer: raw.hw_manufacturer,
             hw_model: raw.hw_model,
             hw_serial: raw.hw_serial,
@@ -558,6 +560,11 @@ fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
     // in a pure-binding context, so the GUI's master-list header
     // reads this precomputed value.
     let connected_count = tvs.iter().filter(|t| t.connected).count() as i32;
+    // How many the automation is at work on, for the list's caption.
+    let automated_count = tvs
+        .iter()
+        .filter(|t| t.automation == tisvlay::Automation::Automated.as_str())
+        .count() as i32;
     // The list is sorted by name, so a rename, pair or removal can move
     // the selected TV: the selection follows its id, not its index.
     let selected = usize::try_from(app.get_selected_tv_index())
@@ -585,6 +592,7 @@ fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
         app.set_selected_tv_index(crate::nav::resolve_tv_index(app, &uuid));
     }
     app.set_tvs_connected_count(connected_count);
+    app.set_tvs_automated_count(automated_count);
     sync_vec_model(&app.get_system_profiles(), snapshot.system_profiles, |m| {
         app.set_system_profiles(m);
     });
@@ -703,6 +711,7 @@ fn profile_row_into_slint(raw: ProfileRowRaw) -> ProfileRow {
             uuid: r.uuid,
             name: r.name,
             eligible: r.eligible,
+            automation: r.automation,
         })
         .collect();
     ProfileRow {
@@ -924,6 +933,8 @@ mod version_banner_tests {
             primary_input: SharedString::from("HDMI_1"),
             managed: true,
             eligible: connected,
+            automation: SharedString::from(if connected { "automated" } else { "unmanaged" }),
+            automation_why: SharedString::default(),
             hw_manufacturer: SharedString::from("Maker"),
             hw_model: SharedString::from("Model"),
             hw_serial: SharedString::from("Serial"),
@@ -1051,6 +1062,7 @@ mod version_banner_tests {
                         uuid: SharedString::from("tv-1"),
                         name: SharedString::from("Office"),
                         eligible: true,
+                        automation: SharedString::from("automated"),
                     }],
                     referenced_by_summary: SharedString::from("Office"),
                     active: true,
