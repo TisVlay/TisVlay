@@ -82,6 +82,13 @@ pub(crate) struct TvViewRaw {
     pub primary_input: SharedString,
     pub managed: bool,
     pub eligible: bool,
+    /// How the TV's automation stands, as the daemon judges it
+    /// (`TvInfo::automation`): its wire token, which the `Automation`
+    /// global turns into a word, a color and a glyph.
+    pub automation: SharedString,
+    /// Why, in a sentence, for the STATUS card: what the one word leaves
+    /// out.
+    pub automation_why: SharedString,
     pub hw_manufacturer: SharedString,
     pub hw_model: SharedString,
     pub hw_serial: SharedString,
@@ -112,6 +119,47 @@ pub(crate) struct ProfileTvRefRaw {
     pub uuid: SharedString,
     pub name: SharedString,
     pub eligible: bool,
+    /// The TV's automation, as on its own row (`TvViewRaw::automation`).
+    pub automation: SharedString,
+}
+
+/// Why a TV's automation stands as it does, for the STATUS card. The
+/// daemon publishes the one word; what it is read from says the rest.
+fn automation_why(tv: &TvInfo) -> String {
+    use tisvlay::{Automation, LinkWait};
+    // An input's label, as the TV names it, or its id.
+    let input = |id: &str| {
+        tv.inputs
+            .iter()
+            .find(|(input, _)| input == id)
+            .map_or_else(|| id.to_string(), |(_, label)| label.clone())
+    };
+    match tv.automation {
+        Automation::Automated => gettext("The profiles act on this TV."),
+        Automation::Paused if tv.stream_armed => gettext(
+            "A stream is live, so the actions that don't run while streaming are held back.",
+        ),
+        Automation::Paused => match tv.current_input.as_deref() {
+            Some(current) if !tv.primary_input.is_empty() => gettext(
+                "The TV is on {0}, and its profile automates it only on its primary input, {1}.",
+            )
+            .replace("{0}", &input(current))
+            .replace("{1}", &input(&tv.primary_input)),
+            _ => gettext("The TV is on another input than its primary."),
+        },
+        Automation::Unreachable => match tv.waiting_for {
+            Some(LinkWait::Device) => {
+                gettext("The TV waits for its adapter, so the next action can't reach it.")
+            }
+            _ => gettext("The TV waits for the network, so the next action can't reach it."),
+        },
+        Automation::Unresponsive => gettext(
+            "A profile's last action on this TV didn't take effect. This clears when the next action on it does.",
+        ),
+        Automation::Unmanaged => {
+            gettext("The profiles don't act on this TV. It still takes manual control.")
+        }
+    }
 }
 
 /// One profile row for the Profiles-pane master list. Mirrors the
@@ -326,6 +374,8 @@ pub(crate) fn convert_snapshot(inputs: SnapshotInputs) -> StateSnapshot {
             primary_input: SharedString::from(tv.primary_input.as_str()),
             managed: tv.managed,
             eligible: tv.eligible,
+            automation: SharedString::from(tv.automation.as_str()),
+            automation_why: SharedString::from(automation_why(tv)),
             hw_manufacturer: SharedString::from(
                 tv.hardware_id.manufacturer.clone().unwrap_or_default(),
             ),
@@ -355,9 +405,14 @@ pub(crate) fn convert_snapshot(inputs: SnapshotInputs) -> StateSnapshot {
     // Per-TV (uuid → (display-name, eligible)) lookup used to
     // resolve `referenced_by` chips and the `active` flag without
     // re-iterating the full TV list per row.
-    let tv_meta: HashMap<Uuid, (String, bool)> = tvs
+    let tv_meta: HashMap<Uuid, (String, bool, &'static str)> = tvs
         .iter()
-        .map(|tv| (tv.uuid, (tv.name.clone(), tv.eligible)))
+        .map(|tv| {
+            (
+                tv.uuid,
+                (tv.name.clone(), tv.eligible, tv.automation.as_str()),
+            )
+        })
         .collect();
 
     // ---- Profile rows: system, then user. The default UUID always
@@ -416,7 +471,7 @@ fn build_profile_rows<B>(
     bodies: &HashMap<Uuid, B>,
     default_uuid: Uuid,
     tv_assignments: &[TvAssignment],
-    tv_meta: &HashMap<Uuid, (String, bool)>,
+    tv_meta: &HashMap<Uuid, (String, bool, &'static str)>,
     kind: ProfileKindForRefs,
 ) -> Vec<ProfileRowRaw>
 where
@@ -444,11 +499,12 @@ where
         let mut referenced_by = Vec::with_capacity(referenced_uuids.len());
         let mut active = false;
         for tv_uuid in &referenced_uuids {
-            if let Some((name, eligible)) = tv_meta.get(tv_uuid) {
+            if let Some((name, eligible, automation)) = tv_meta.get(tv_uuid) {
                 referenced_by.push(ProfileTvRefRaw {
                     uuid: SharedString::from(tv_uuid.to_string()),
                     name: SharedString::from(name.as_str()),
                     eligible: *eligible,
+                    automation: SharedString::from(*automation),
                 });
                 if *eligible {
                     active = true;

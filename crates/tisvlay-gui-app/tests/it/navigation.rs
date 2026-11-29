@@ -1546,10 +1546,16 @@ fn up_and_down_jump_rows_in_the_tv_detail() {
     app.set_selected_tv_index(0);
     make_tall(&app);
 
-    // Into the detail (Power), then Down: Managed, then the System
-    // select, past Managed's "i".
+    // Into the detail (Power), then Down: the Automation row, whose one
+    // stop is its "i", Managed, then the System select, past Managed's
+    // "i".
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
+    assert!(
+        ring_on(&app, "tv-detail-tv-1-help-automation"),
+        "Down reached the Automation row"
+    );
     press(&app, Key::DownArrow);
     assert!(
         ring_on(&app, "tv-detail-tv-1-managed"),
@@ -1673,12 +1679,12 @@ fn in_couch_mode_a_slider_adjusts_only_once_entered() {
     app.global::<Daemon>()
         .on_set_backlight(move |_, value| sink.borrow_mut().push(value));
 
-    // Down the rows to the Backlight slider: Power, Managed, System,
-    // User, the three FROM THE TV rows, Backlight.
+    // Down the rows to the Backlight slider: Power, Automation, Managed,
+    // System, User, the three FROM THE TV rows, Backlight.
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
     press(&app, Key::Return);
-    for _ in 0..7 {
+    for _ in 0..8 {
         press(&app, Key::DownArrow);
     }
     // Idle: Right walks the row (to the "i"), writing nothing; Left
@@ -1722,9 +1728,11 @@ fn escape_walks_from_an_icon_to_the_row_to_the_sidebar_and_stops_on_a_desktop() 
     app.global::<Nav>()
         .on_close(move || *sink.borrow_mut() += 1);
 
-    // Into the detail, down to the System row, out to its pencil.
+    // Into the detail, down past Automation and Managed to the System
+    // row, out to its pencil.
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
@@ -1861,8 +1869,10 @@ fn an_anchor_finds_its_stop_again_by_id_after_the_pane_was_recreated() {
 
     // On the System row's pencil, as a click-through leaves it; the
     // pane switch destroys the pane, and coming back re-creates it.
+    // Down from Power: the Automation row, Managed, then System.
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
@@ -1917,8 +1927,11 @@ fn boot_on_managed_row() -> AppWindow {
     )])));
     app.set_selected_tv_index(0);
     make_tall(&app);
+    // Down from Power, past the Automation row, whose one stop is its
+    // help.
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     assert!(ring_on(&app, "tv-detail-tv-1-managed"));
     app
@@ -1979,7 +1992,9 @@ fn menu_toggles_the_focused_rows_help_without_moving_focus() {
     );
     press(&app, Key::Menu);
     assert!(!help.get_shown(), "Menu again closed it");
-    // A row without help, like the Power row: nothing opens.
+    // A row without help, like the Power row, above the Automation row:
+    // nothing opens.
+    press(&app, Key::UpArrow);
     press(&app, Key::UpArrow);
     press(&app, Key::Menu);
     assert!(!help.get_shown());
@@ -2582,6 +2597,7 @@ fn a_profile_used_by_four_tvs_names_them_all() {
             uuid: SharedString::from(format!("tv-{i}")),
             name: SharedString::from(*name),
             eligible: false,
+            automation: SharedString::from("paused"),
         })
         .collect();
     let mut row = profiles.get_selected_row();

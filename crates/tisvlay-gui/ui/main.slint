@@ -366,6 +366,7 @@ export component AppWindow inherits Window {
     // model in pure-binding context. Drives the master-list header's
     // "N/M CONNECTED" ratio.
     in property <int> tvs-connected-count;
+    in property <int> tvs-automated-count;
     in property <bool> daemon-available: false;
     // Up, but its TVs and profiles haven't all arrived yet.
     in property <bool> daemon-loading: false;
@@ -757,7 +758,7 @@ export component AppWindow inherits Window {
                         width: 100%;
                         height: 100%;
                         tvs: root.tvs;
-                        tvs-connected-count: root.tvs-connected-count;
+                        tvs-automated-count: root.tvs-automated-count;
                         selected-index <=> root.selected-tv-index;
                         daemon-available: root.daemon-available;
                         daemon-loading: root.daemon-loading;

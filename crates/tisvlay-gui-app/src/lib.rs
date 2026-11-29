@@ -642,6 +642,22 @@ pub fn run() -> Result<()> {
     // (suppressed) state. `network-connect` / `network-disconnect` are
     // the Breeze names; the `network-wired` pair covers Adwaita / Yaru.
     icons.set_stream_gate_on(load_symbolic_icon(&["network-connect", "network-wired"]));
+    // How a TV's automation stands: the glyphs the tray icon's marks are
+    // drawn from. The window tints them, so each is the symbolic form;
+    // the warning's falls back to another warning glyph where the theme
+    // has the sign in color alone.
+    icons.set_automation_automated(load_symbolic_icon(&["media-playback-start"]));
+    icons.set_automation_paused(load_symbolic_icon(&["media-playback-pause"]));
+    icons.set_automation_unreachable(load_symbolic_icon(&[
+        "network-disconnect",
+        "network-offline",
+    ]));
+    icons.set_automation_unresponsive(load_symbolic_icon(&[
+        "dialog-warning",
+        "state-warning",
+        "emblem-important",
+    ]));
+    icons.set_automation_unmanaged(load_symbolic_icon(&["video-display", "video-television"]));
     icons.set_stream_gate_off(load_symbolic_icon(&[
         "network-disconnect",
         "network-wired-disconnected",

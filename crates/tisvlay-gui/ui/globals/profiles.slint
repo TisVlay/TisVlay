@@ -32,6 +32,9 @@ export struct ProfileTvRef {
     uuid: string,
     name: string,
     eligible: bool,
+    /// How the TV's automation stands: the wire token the `Automation`
+    /// global turns into a word, a color and a glyph.
+    automation: string,
 }
 
 /// One inheritable field rendered as a row in the detail editor.
