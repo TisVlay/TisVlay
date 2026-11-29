@@ -516,9 +516,10 @@ cli *args:
 
 # --- Packaging ----------------------------------------------------------
 
-# Min glibc the produced binaries support. Coverage table and bump
+# Min glibc the produced binaries support, and what each package declares
+# as its dependency. Coverage table and bump
 # rationale: packaging/README.md.
-glibc_baseline := "2.34"
+glibc_baseline := "2.39"
 
 # Architecture the distro packages target: the host's by default, so each
 # CI runner builds its own natively. ARCH=aarch64 on an x86_64 host
@@ -608,7 +609,7 @@ _package_checks := '''
 
 # Needs docker. Each package is installed by its distribution's own
 # package manager, which also resolves the libraries it declares, in a
-# container that has never seen the build. Ubuntu 22.04 is the oldest
+# container that has never seen the build. Ubuntu 24.04 is the oldest
 # glibc the baseline covers. The containers have no systemd, so the units
 # are checked for being there, not for starting. The newest package of
 # each kind is the one installed, the directory keeping earlier releases'.
@@ -627,10 +628,10 @@ package-test: package-all
         docker run --rm -v "$PWD/$dist:/dist:ro" "$image" sh -c "$install && $checks"
     }
     checks={{ quote(_package_checks) }}
-    try debian:12 "apt-get update -qq && apt-get install -y -qq /dist/$deb >/dev/null"
+    try debian:13 "apt-get update -qq && apt-get install -y -qq /dist/$deb >/dev/null"
     # Ubuntu's image tells dpkg to leave out /usr/share/doc; a real
     # install doesn't, so that is lifted before installing.
-    try ubuntu:22.04 "rm -f /etc/dpkg/dpkg.cfg.d/excludes && apt-get update -qq && apt-get install -y -qq /dist/$deb >/dev/null"
+    try ubuntu:24.04 "rm -f /etc/dpkg/dpkg.cfg.d/excludes && apt-get update -qq && apt-get install -y -qq /dist/$deb >/dev/null"
     try fedora:latest "dnf install -y -q /dist/$rpm >/dev/null"
     # Arch's image does the same through pacman's NoExtract, and comes
     # with no package database, which the window's libraries are

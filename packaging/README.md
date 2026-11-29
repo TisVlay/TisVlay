@@ -47,17 +47,19 @@ The two ingredients that make this work cleanly from a NixOS host are:
 
 ### Glibc baseline
 
-Set in [`justfile`](../justfile) as `glibc_baseline := "2.34"`. Coverage as of 2026-05-03:
+Set in [`justfile`](../justfile) as `glibc_baseline := "2.39"`, with the same floor declared in each package's dependencies. Coverage as of 2026-11-29:
 
 | baseline | covers (distros with glibc ≥ baseline, in-support) | notes |
 |---|---|---|
 | 2.28 | RHEL / AlmaLinux / Rocky 8 (maint. until 2029-05); everything newer | [`manylinux_2_28`](https://github.com/pypa/manylinux) floor. Enterprise-only — no consumer desktop distro still ships this. |
-| 2.31 | + Debian 11 (LTS until 2026-08), Ubuntu 20.04 (ESM-only since 2025-04) | Adds only legacy/paid users beyond what 2.34 covers; Debian 11 LTS ended in August 2026. |
-| **2.34** | + RHEL / AlmaLinux / Rocky 9 (maint. until 2032-05), Ubuntu 22.04 LTS (until 2027-04), Fedora 35+ | Currently configured. Every in-standard-support enterprise + desktop distro. Clear of Zig's older-anchor undefined-symbol bugs. |
-| 2.36 | Debian 12 (LTS until 2028-06), Ubuntu 24.04+, Fedora 36+, RHEL 10+ — drops RHEL 9 | Drops RHEL 9 (maint. through 2032) for no real-world gain. Avoid. |
-| 2.39 | RHEL 10 (since 2025-05), Debian 13 (since 2025-08), Ubuntu 24.04+, Fedora 41+ — drops RHEL 9, Ubuntu 22.04 | Too aggressive for a 2026 release. |
+| 2.31 | + Debian 11, Ubuntu 20.04 (ESM-only since 2025-04) | Adds only legacy/paid users; Debian 11 LTS ended in August 2026. |
+| 2.34 | + RHEL / AlmaLinux / Rocky 9 (maint. until 2032-05), Ubuntu 22.04 LTS (until 2027-04), Fedora 35+ | The baseline through 0.7.0. |
+| 2.36 | + Debian 12 (LTS until 2028-06) | Would keep Debian 12, but is older than what the build runners' libraries need; see below. |
+| **2.39** | RHEL 10, Debian 13, Ubuntu 24.04+, Fedora 40+, Arch and everything rolling | Currently configured. Drops RHEL 9, Ubuntu 22.04 and Debian 12. |
 
-Bumping the baseline is a one-line change in `glibc_baseline`. The 2.34 anchor was picked because Ubuntu 20.04 went ESM-only in April 2025 and Debian 11 LTS ended in August 2026, so 2.31 (and below) now adds only legacy/paid users — while keeping the bar at 2.34 still covers RHEL 9 active through 2032. Going below 2.28 starts hitting [zig #15486](https://github.com/ziglang/zig/issues/15486), [#5882](https://github.com/ziglang/zig/issues/5882), [#9485](https://github.com/ziglang/zig/issues/9485) (undefined `__isoc23_strtoul`, `fcntl64`, `aligned_alloc`).
+The floor can't be chosen by coverage alone. The linker checks the undefined symbols of every shared library the binaries link, not only the binaries' own, so a system library on the build machine that needs a newer glibc than the target fails the link. The release's runners follow Ubuntu's newest image, whose libraries are built against its own glibc. CtrlAssist, whose packaging was copied from this one, had a tagged release fail that way at 2.34 once its runners' libudev and libsystemd needed 2.39. This build links only fontconfig from the runner and built at 2.34 through 0.7.0, so 2.39 was chosen ahead of a failure, not after one: it is the glibc of the oldest Ubuntu LTS whose libraries a runner still ships, and ci.yml's `packages` job would show the next such break on a pull request.
+
+Bumping the baseline means `glibc_baseline`, the three `depends` lists in [`crates/tisvlay-cli/Cargo.toml`](../crates/tisvlay-cli/Cargo.toml) and `package-test`'s container images. Going below 2.28 starts hitting [zig #15486](https://github.com/ziglang/zig/issues/15486), [#5882](https://github.com/ziglang/zig/issues/5882), [#9485](https://github.com/ziglang/zig/issues/9485) (undefined `__isoc23_strtoul`, `fcntl64`, `aligned_alloc`).
 
 ### Runtime dependencies
 
@@ -302,7 +304,7 @@ The build host produces the package, but only the target distro proves it instal
 
 ### Installing each package in a clean container
 
-`just package-test` builds the three packages and installs each with its distribution's own package manager in a container that has never seen the build: the `.deb` in Debian 12 and Ubuntu 22.04 (the oldest glibc the baseline covers), the `.rpm` in Fedora, the Arch package in Arch. Each is then asked that the command and the window run and say their release, that the command completes its own words, and that every file the package ships is in place. It needs docker. The containers have no systemd, so the units are checked for being there, not for starting.
+`just package-test` builds the three packages and installs each with its distribution's own package manager in a container that has never seen the build: the `.deb` in Debian 13 and Ubuntu 24.04 (the oldest glibc the baseline covers), the `.rpm` in Fedora, the Arch package in Arch. Each is then asked that the command and the window run and say their release, that the command completes its own words, and that every file the package ships is in place. It needs docker. The containers have no systemd, so the units are checked for being there, not for starting.
 
 ### Quick local smoke test (Docker / Podman)
 
