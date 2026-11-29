@@ -25,10 +25,12 @@ tracing = { workspace = true }
 tisvlay-protocol = { workspace = true }
 tisvlay = { workspace = true }
 uuid = { workspace = true }
+usvg = { workspace = true }
 zenoh = { workspace = true }
 zenoh-ext = { workspace = true }
 
 [dev-dependencies]
+tempfile = { workspace = true }
 tisvlay-test = { workspace = true }
 serde = { workspace = true }
 tisvlay-mock = { workspace = true }

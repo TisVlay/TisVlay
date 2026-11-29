@@ -39,6 +39,9 @@ pub struct TvView {
     /// A stream currently arms this TV — surfaced as a read-only tray
     /// indicator.
     pub stream_armed: bool,
+    /// Whether the TV's automation can do its job, as the daemon judges
+    /// it: what the icon's mark and the TV's line in the menu say.
+    pub standing: payload::Standing,
     pub system_profile: Option<Uuid>,
     pub user_profile: Option<Uuid>,
 }
@@ -64,6 +67,7 @@ impl TvView {
             managed: tv.managed,
             automated: tv.automated,
             stream_armed: tv.stream_armed,
+            standing: tv.standing,
             system_profile: tv.system_profile,
             user_profile,
         }

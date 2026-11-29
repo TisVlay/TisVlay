@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info};
 use uuid::Uuid;
 
+use crate::badge::{Badge, Icons};
 use crate::state::{TvView, View};
 
 /// Resolve `names` to the icon name that exists in the active desktop's
@@ -88,6 +89,12 @@ pub struct TvTray {
     pub scroll_target: Option<ScrollTarget>,
     /// TV the wheel adjusts; middle-click cycles it.
     pub scroll_tv: Option<Uuid>,
+    /// The icon with each mark drawn into it, once
+    /// [`compose_icons`](Self::compose_icons) has made them.
+    icons: Icons,
+    /// Whether a view has been taken yet: until one has, nothing is
+    /// known of the daemon, and the icon says nothing of it.
+    pub heard: bool,
     /// Coalescer for the Settings menu item — set when an `OpenGui`
     /// is enqueued, cleared by the processor once the Activate call
     /// returns. Drops further clicks while one is in flight so a
@@ -106,8 +113,40 @@ impl TvTray {
             cmd_tx,
             scroll_target: None,
             scroll_tv: None,
+            icons: Icons::default(),
+            heard: false,
             open_gui_pending,
         }
+    }
+
+    /// Make the icon with each mark in it from the desktop's theme, into
+    /// `dir`. Until this is called, or where the theme hasn't what it
+    /// takes, the icon is the theme's display in every state.
+    pub fn compose_icons(&mut self, dir: &std::path::Path) {
+        self.icons = Icons::make(dir);
+    }
+
+    /// Whether the daemon is known not to be there, or to be another
+    /// release.
+    fn no_daemon(&self) -> bool {
+        self.heard && (!self.view.daemon_alive || self.view.daemon_mismatch.is_some())
+    }
+
+    /// What the icon's mark says: that there's no daemon, or the worst
+    /// standing of any TV. `None` for nothing to say: no TV is managed.
+    fn badge(&self) -> Option<Badge> {
+        if self.no_daemon() {
+            return Some(Badge::NoDaemon);
+        }
+        if !self.view.daemon_alive {
+            return None;
+        }
+        self.view
+            .tvs
+            .values()
+            .map(|tv| tv.standing)
+            .max()
+            .and_then(Badge::of)
     }
 
     /// The capability the wheel drives: the user's explicit menu pick if
@@ -196,18 +235,28 @@ impl Tray for TvTray {
         }
     }
 
+    /// The display with the mark for what there is to say, where it was
+    /// made, and the theme's own display otherwise.
     fn icon_name(&self) -> String {
-        if self.view.daemon_alive && self.view.tvs.values().any(|tv| tv.connected) {
-            // Connected: the colored device glyph as a status signal.
-            themed(&["video-display"], Variant::Color)
-        } else {
-            // Idle/offline: the flat symbolic glyph.
-            themed(&["video-display"], Variant::Symbolic)
-        }
+        let made = match self.badge() {
+            Some(badge) => self.icons.name(badge),
+            None => self.icons.plain(),
+        };
+        made.map_or_else(
+            || themed(&["video-display"], Variant::Color),
+            ToString::to_string,
+        )
     }
 
+    fn icon_theme_path(&self) -> String {
+        self.icons.dir().to_string_lossy().into_owned()
+    }
+
+    /// Active while there is a mark to show, so that a desktop that tucks
+    /// passive items out of sight keeps it in view: a TV is managed, or
+    /// the daemon is away.
     fn status(&self) -> ksni::Status {
-        if self.view.daemon_alive && self.view.tvs.values().any(|tv| tv.connected) {
+        if self.badge().is_some() {
             ksni::Status::Active
         } else {
             ksni::Status::Passive
@@ -228,13 +277,17 @@ impl Tray for TvTray {
                 .map(|(id, tv)| {
                     let active = |t| scroll_tv == Some(*id) && scroll_target == Some(t);
                     let marker = |t| if active(t) { "►" } else { " " };
+                    let name = match standing_words(tv) {
+                        Some(words) => format!("{} ({words})", tv.name),
+                        None => tv.name.clone(),
+                    };
                     if !tv.connected {
                         let state = match tv.waiting_for {
                             Some(payload::LinkWait::Device) => "waiting for its adapter",
                             Some(payload::LinkWait::Network) => "waiting for the network",
                             None => "off",
                         };
-                        return format!("{}\n  {state}", tv.name);
+                        return format!("{name}\n  {state}");
                     }
                     let volume = tv.volume.map(|v| {
                         let muted = if tv.muted == Some(true) {
@@ -249,8 +302,7 @@ impl Tray for TvTray {
                         .filter(|_| tv.has_backlight)
                         .map(|b| format!("\n{} backlight {b}", marker(ScrollTarget::Backlight)));
                     format!(
-                        "{}:{}{}",
-                        tv.name,
+                        "{name}:{}{}",
                         volume.unwrap_or_default(),
                         backlight.unwrap_or_default()
                     )
@@ -383,11 +435,17 @@ impl TvTray {
     fn tv_submenu(&self, id: Uuid, tv: &TvView) -> MenuItem<Self> {
         // Key on powered-on, not merely connected: a CEC TV reachable in
         // standby is connected-but-off and must offer wake, not power-off.
-        let submenu = if tv.connected && tv.is_on {
+        let mut submenu = if tv.connected && tv.is_on {
             self.live_tv_menu(id, tv)
         } else {
             self.down_tv_menu(id, tv)
         };
+        // The TV's standing leads its menu where there is something to
+        // say, with the glyph the icon's mark is drawn from.
+        if let (Some(words), Some(badge)) = (standing_words(tv), Badge::of(tv.standing)) {
+            submenu.insert(0, MenuItem::Separator);
+            submenu.insert(0, status_line(&capitalized(words), badge.glyph()));
+        }
         // Colored device glyph as a status signal when reachable (the
         // Breeze tv* names fall back to the plain video-display glyph on
         // themes that lack them); the flat symbolic glyph when off.
@@ -716,6 +774,27 @@ fn status_line(label: &str, icon: &[&str]) -> MenuItem<TvTray> {
         ..Default::default()
     }
     .into()
+}
+
+/// A TV's standing in words, where it isn't simply following: for its
+/// line in the tooltip and the head of its menu.
+fn standing_words(tv: &TvView) -> Option<&'static str> {
+    match tv.standing {
+        payload::Standing::Broken => Some("the last action didn't take effect"),
+        payload::Standing::Blocked => Some("can't be reached"),
+        payload::Standing::Held if tv.stream_armed => Some("held by a stream"),
+        payload::Standing::Held => Some("held on another input"),
+        payload::Standing::Unmanaged => Some("unmanaged"),
+        payload::Standing::Following => None,
+    }
+}
+
+/// `words` with its first letter in upper case, for a menu's line.
+fn capitalized(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 /// What the menu and tooltip say about a daemon on release `theirs` this
@@ -1060,9 +1139,11 @@ mod tests {
         connected.volume = Some(42);
         connected.muted = Some(true);
         connected.backlight = Some(50);
+        connected.standing = payload::Standing::Following;
         let down = TvView {
             name: "Bedroom".into(),
             connected: false,
+            standing: payload::Standing::Following,
             ..Default::default()
         };
         let mut tray = tray_with(&[(connected_id, connected), (down_id, down)]);
@@ -1081,14 +1162,147 @@ mod tests {
         let waiting = TvView {
             name: "Den".into(),
             waiting_for: Some(payload::LinkWait::Device),
+            standing: payload::Standing::Blocked,
             ..Default::default()
         };
         let mut tray = tray_with(&[(Uuid::from_u128(3), waiting)]);
         tray.view.daemon_alive = true;
         assert_eq!(
             tray.tool_tip().description,
-            "Den\n  waiting for its adapter"
+            "Den (can't be reached)\n  waiting for its adapter"
         );
+    }
+
+    /// A TV with a given standing, and a stream arming it or not.
+    fn standing_tv(name: &str, standing: payload::Standing, stream_armed: bool) -> TvView {
+        TvView {
+            name: name.into(),
+            connected: true,
+            standing,
+            stream_armed,
+            ..Default::default()
+        }
+    }
+
+    /// The icon's mark is the worst standing of any TV: none while nothing
+    /// is managed, and the daemon's absence above them all once a view has
+    /// been taken.
+    #[test]
+    fn the_mark_is_the_worst_standing_of_any_tv() {
+        use payload::Standing;
+        let ids = [1, 2, 3].map(Uuid::from_u128);
+        let with = |standings: &[Standing]| {
+            let tvs: Vec<_> = standings
+                .iter()
+                .zip(ids)
+                .map(|(standing, id)| (id, standing_tv("TV", *standing, false)))
+                .collect();
+            let mut tray = tray_with(&tvs);
+            tray.view.daemon_alive = true;
+            tray.heard = true;
+            tray
+        };
+        for (standings, badge) in [
+            (&[][..], None),
+            (&[Standing::Unmanaged][..], None),
+            (
+                &[Standing::Unmanaged, Standing::Following][..],
+                Some(Badge::Following),
+            ),
+            (
+                &[Standing::Following, Standing::Held][..],
+                Some(Badge::Held),
+            ),
+            (
+                &[Standing::Held, Standing::Blocked, Standing::Following][..],
+                Some(Badge::Blocked),
+            ),
+            (
+                &[Standing::Blocked, Standing::Broken][..],
+                Some(Badge::Broken),
+            ),
+        ] {
+            let tray = with(standings);
+            assert_eq!(tray.badge(), badge, "{standings:?}");
+            let status = if badge.is_some() {
+                ksni::Status::Active
+            } else {
+                ksni::Status::Passive
+            };
+            assert_eq!(tray.status(), status, "{standings:?}");
+        }
+
+        // No daemon outranks every standing, but only once a view has
+        // been taken: before that nothing is known of it.
+        let mut away = with(&[Standing::Broken]);
+        away.view.daemon_alive = false;
+        assert_eq!(away.badge(), Some(Badge::NoDaemon));
+        away.heard = false;
+        assert_eq!(away.badge(), None);
+        let mut other = with(&[Standing::Following]);
+        other.view.daemon_mismatch = Some("99.0.0".into());
+        assert_eq!(other.badge(), Some(Badge::NoDaemon));
+    }
+
+    /// The icon is the tray's own file with the mark in it where the theme
+    /// had what that takes, and the theme's display otherwise.
+    #[test]
+    fn the_icon_is_the_composed_file_where_one_was_made() {
+        let mut tray = tray_with(&[(
+            Uuid::from_u128(1),
+            standing_tv("Den", payload::Standing::Held, true),
+        )]);
+        tray.view.daemon_alive = true;
+        assert_eq!(tray.icon_theme_path(), "");
+        let themes = tray.icon_name();
+        assert!(!themes.starts_with("tisvlay-"));
+
+        let dir = tempfile::tempdir().unwrap();
+        tray.compose_icons(dir.path());
+        if dir.path().join("tisvlay-held.svg").exists() {
+            assert_eq!(tray.icon_name(), "tisvlay-held");
+            assert_eq!(tray.icon_theme_path(), dir.path().to_string_lossy());
+        } else {
+            assert_eq!(tray.icon_name(), themes);
+        }
+    }
+
+    /// A TV's standing leads its menu and follows its name in the tooltip,
+    /// in words, where it isn't simply following.
+    #[test]
+    fn a_tvs_standing_is_said_in_words() {
+        use payload::Standing;
+        for (standing, stream, words) in [
+            (
+                Standing::Broken,
+                false,
+                "The last action didn't take effect",
+            ),
+            (Standing::Blocked, false, "Can't be reached"),
+            (Standing::Held, true, "Held by a stream"),
+            (Standing::Held, false, "Held on another input"),
+        ] {
+            let id = Uuid::from_u128(1);
+            let mut tray = tray_with(&[(id, standing_tv("Den", standing, stream))]);
+            tray.view.daemon_alive = true;
+            let MenuItem::SubMenu(mut den) = tray.tv_submenu(id, &tray.view.tvs[&id]) else {
+                panic!("a TV's entry is a submenu");
+            };
+            let line = find_standard_item(&mut den.submenu, words).expect("the standing's line");
+            assert!(!line.enabled, "{words}");
+            let said = words.to_lowercase();
+            assert!(
+                tray.tool_tip()
+                    .description
+                    .starts_with(&format!("Den ({said})")),
+                "{}",
+                tray.tool_tip().description
+            );
+        }
+        let id = Uuid::from_u128(1);
+        let mut tray = tray_with(&[(id, standing_tv("Den", Standing::Following, false))]);
+        tray.view.daemon_alive = true;
+        assert!(tray.tool_tip().description.starts_with("Den:"));
     }
 
     #[test]

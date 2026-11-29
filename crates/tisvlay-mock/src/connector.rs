@@ -110,6 +110,9 @@ impl TvConnector for MockConnector {
         // `power_on` skipped the teardown/reconnect.
         let (delay, hardware_id, connect_counter, unreachable, key_rejected) = {
             let mut state = self.state.lock();
+            if config.ignore_blank {
+                state.screen_off_noop.insert(config.address.clone());
+            }
             let counter = state
                 .connect_calls
                 .entry(config.address.clone())

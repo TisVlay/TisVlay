@@ -2,8 +2,8 @@
 
 ## State
 
-- **Status:** steps 1 to 3 built: the daemon publishes the standing and the CLI reads it. The tray is next.
-- **Next action:** step 4, which stops for the maintainer's look on Plasma.
+- **Status:** steps 1 to 4 built: the daemon publishes the standing, the CLI reads it, and the tray's icon, tooltip and menu show it.
+- **Next action:** the maintainer's look at the tray on Plasma, with `just tray-stage <standing>`; the window's part (step 5) is decided there.
 
 ## Goal
 
@@ -80,6 +80,11 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 ## Deviations
 
+- **The two signs are the theme's colored ones, and keep their symbol white.** `dialog-error` and `dialog-warning` are asked for in their colored form: Breeze has no symbolic form of either name, and the next name's symbolic glyph is another drawing (a circle with a bar, a bare exclamation mark). A colored sign is a filled shape with a white symbol in it, so the composer recolors the shape and leaves the white, where a symbolic glyph is recolored whole.
+- **The marks, rendered from Breeze Dark as the tray composes them,** were looked at as pictures at 22, 44 and 176 pixels on a dark and a light ground: each reads as chosen, the two red signs apart by shape at 44 and by little at 22. Not yet looked at on a panel.
+- **The tray is active whenever it has a mark,** which with Following's is whenever a TV is managed; it was active only while a TV was connected. Before its first view of the daemon it says nothing of the daemon, so a tray starting beside a daemon that is there doesn't flash the error sign.
+- **A TV's standing leads its menu** as a line that can't be clicked, with the mark's glyph, and follows its name in the tooltip, in words: where it isn't simply following.
+- **`just tray-stage <standing>`** stages each standing, and `no-daemon`, with a daemon, a session service and a tray of their own under `target/tray-stage`. The mock backend gained an `ignore_blank` setting for it: the knob a test sets through the mock's handle, which a daemon run by hand can't reach. Broken is staged through the session service, a user profile's action on a stream starting, so it runs the whole path from `apply_action` to the icon.
 - **The session reports nothing new; the two requests say who asked.** The plan had the session report its part to the daemon. Step 1 found it holds none: `set-screen` and `power-on` gained a `from_profile` flag, which the SDK's `apply_action` sets and a manual call doesn't, and the world keeps it as a marker on the TV until the action is concluded.
 - **Broken covers screen actions and power-ons.** A profile's power-off is sent without a verify, and a refused PC sleep (`on_tv_power_off`, `on_remote_power`) is the PC's failure and not the TV's: neither sets it. Both already have an event or an rpc error of their own.
 - **An action that is refused at once doesn't break.** A blank sent to a TV that is off, or a wake to one that can't be woken, is turned away as it is dispatched, which the world logs and expects; only an action that was sent and then didn't take effect is Broken.

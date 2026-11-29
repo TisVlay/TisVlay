@@ -2,6 +2,7 @@
 //! from the SDK clients' mirrors of the daemon (plus the session
 //! service's user keys when its socket exists); every click is an rpc.
 
+mod badge;
 pub mod notify;
 pub mod service;
 pub mod state;
@@ -158,11 +159,13 @@ pub async fn run(options: TrayOptions) -> Result<()> {
     // enabled, or a desktop like KDE that ships one). Only a genuine D-Bus
     // failure errors here; we log and stay up on the settings service above
     // rather than let `Restart=on-failure` crash-loop the process.
-    let handle = match TvTray::new(cmd_tx, Arc::clone(&open_gui_pending))
-        .assume_sni_available(true)
-        .spawn()
-        .await
-    {
+    let mut tray = TvTray::new(cmd_tx, Arc::clone(&open_gui_pending));
+    // Beside the user socket, in the user's own runtime directory: a
+    // desktop reads the icons from there by the path the tray names.
+    if let Some(beside) = options.user_socket.parent() {
+        tray.compose_icons(&beside.join("tray-icons"));
+    }
+    let handle = match tray.assume_sni_available(true).spawn().await {
         Ok(handle) => TrayHandle::Desktop(handle),
         Err(e) => {
             warn!(%e, "tray icon unavailable; running headless (settings service only)");
@@ -269,6 +272,7 @@ async fn follow_services(
             .update(move |tray| {
                 let changes = view.connection_changes(&tray.view);
                 tray.view = view;
+                tray.heard = true;
                 changes
             })
             .await
