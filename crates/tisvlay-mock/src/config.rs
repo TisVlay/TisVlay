@@ -140,6 +140,13 @@ pub struct MockVendorConfig {
     /// (network-shaped) so existing mock-based tests are unaffected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_device: Option<String>,
+
+    /// When `true`, a blank is acknowledged and ignored, as
+    /// [`MockHandle::set_screen_off_noop`](crate::handle::MockHandle::set_screen_off_noop)
+    /// does from inside a test: the knob a daemon run by hand is given,
+    /// to stage an action that doesn't take effect. Default `false`.
+    #[serde(default)]
+    pub ignore_blank: bool,
 }
 
 fn default_wake() -> bool {
@@ -197,6 +204,7 @@ impl Default for MockVendorConfig {
             reachable_in_standby: false,
             emulate_screen_via_power: false,
             local_device: None,
+            ignore_blank: false,
         }
     }
 }

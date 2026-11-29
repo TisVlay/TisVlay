@@ -454,6 +454,79 @@ tray-start:
             --socket "{{ socket }}" --user-socket "{{ user_socket }}" \
             --site "{{ site }}"
 
+# A daemon, a session service and a tray of their own, under
+# target/tray-stage and apart from the dev stack's and the packaged ones:
+# their own sockets, nothing kept, and one TV on the mock backend, put into
+# the standing asked for (following, held, blocked, broken, unmanaged), or
+# `no-daemon` for a tray whose daemon has gone. Look for a second tray icon
+# on the panel. Ctrl-C ends it all.
+#
+# Stage a mock TV in a standing, for a look at the tray's icon
+[group('dev')]
+tray-stage standing="following":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ standing }}" in
+        following | held | blocked | broken | unmanaged | no-daemon) ;;
+        *)
+            echo "tray-stage: the standing is following, held, blocked, broken, unmanaged or no-daemon, not '{{ standing }}'" >&2
+            exit 2
+            ;;
+    esac
+    stage="{{ justfile_directory() }}/target/tray-stage"
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    cargo build --quiet --profile test --bin tisvlay
+    bin=target/debug/tisvlay
+    at=(--socket "$stage/zenoh.sock" --user-socket "$stage/session.sock" --site stage)
+    cli() { "$bin" "${at[@]}" "$@"; }
+    # Polls a command until it succeeds: the services answer once they're up.
+    until_ok() { until "$@" > /dev/null 2>&1; do sleep 0.2; done; }
+    trap 'kill $(jobs -p) 2> /dev/null || true' EXIT
+    "$bin" service daemon --socket "$stage/zenoh.sock" --site stage \
+        --ephemeral --ssdp-port 0 2> "$stage/daemon.log" &
+    daemon=$!
+    until_ok cli status
+    "$bin" service session --system-socket "$stage/zenoh.sock" \
+        --user-socket "$stage/session.sock" --site stage --ephemeral 2> "$stage/session.log" &
+    "$bin" service tray "${at[@]}" --config "$stage/tray.toml" 2> "$stage/tray.log" &
+    # Only the broken stage's mock ignores a blank: the stock profile
+    # blanks a TV as a stream starts, which would break the held one too.
+    ignores=false
+    if [ "{{ standing }}" = broken ]; then ignores=true; fi
+    params='{"address":"mock://stage","pairing":"accept","ignore_blank":'"$ignores"'}'
+    tv=$(cli pair "Stage" --vendor mock --params "$params" | tail -1)
+    until_ok cli standing "$tv"
+    case "{{ standing }}" in
+        unmanaged) cli managed "$tv" off ;;
+        held)
+            until_ok cli stream status
+            cli stream start
+            ;;
+        blocked)
+            # A device node the mock can't open: the TV waits for it.
+            cli config "$tv" '{"local_device":"/dev/tisvlay-stage-absent","device_unavailable":true}'
+            ;;
+        broken)
+            # A profile that blanks the TV as a stream starts, on a mock
+            # that ignores the blank.
+            until_ok cli stream status
+            body='{"on_stream_start":{"action":"screen_off","restore_input":false,"while_streaming":true}}'
+            profile=$(cli profile user create "Stage" --body "$body")
+            cli user-profile "$tv" "$profile"
+            cli stream start
+            ;;
+        no-daemon) kill "$daemon" ;;
+        following) ;;
+    esac
+    echo "Staged: {{ standing }}. The icons are in $stage/tray-icons; Ctrl-C ends it."
+    if [ "{{ standing }}" != no-daemon ]; then
+        # The daemon's own word for it, once it has settled.
+        sleep 4
+        cli standing "$tv"
+    fi
+    wait
+
 # Start the GUI (paired with `daemon-start`). GUI_MCP / GUI_LIVE toggle
 # the Slint MCP server and in-app .slint hot reload; both are slint
 # dependency features passed on the command line, so a plain build never

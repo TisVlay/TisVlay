@@ -136,6 +136,10 @@ directories = "6"
 # NetworkManager's connection-uuid pattern.
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 
+# Reads the theme icons the tray joins into its own: the release the
+# window's toolkit already brings in, without its text features.
+usvg = { version = "0.49", default-features = false, features = ["svgz", "writer"] }
+
 # SSDP discovery support (the multicast transport itself lives in
 # the in-workspace `tisvlay-ssdp` crate).
 urlencoding = "2"
