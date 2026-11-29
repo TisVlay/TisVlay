@@ -1,11 +1,11 @@
 # Intermittent test failures
 
-**Priority:** low. **Found:** 2026-10-24 and 2026-10-31, under full-suite load.
+**Priority:** low. **Found:** 2026-10-24, 2026-10-31 and 2026-11-29, under full-suite load.
 
 ## Observations
 
 - **`tisvlay-session` `unarmed_screencast_publishes_but_fires_no_connect_action`** fails about one run in 20 when run alone (1/20 on zenoh 1.10.1, 0/20 on 1.10.2 in one sample each, 2026-10-31), with `capture-armed screencast never fired the connect action`. The test toggles a screencast report off and on every 500 ms for 10 s, waiting for the capture-armed profile's `screen_off` to reach the mock TV; in a failing run none of the 20 toggles produced it.
-- **`tisvlay-gui-app` `registered_callbacks_round_trip_gui_workflows`** failed once under full-suite load (2026-10-24) and passed in every other run. Not investigated.
+- **`tisvlay-gui-app` `registered_callbacks_round_trip_gui_workflows`** failed once under full-suite load (2026-10-24) and again in a full `prek run -a` (2026-11-29), passing six times alone straight after. The second time the wait that ran out was the one after `create_user_profile` on the test's session client: for ten seconds the new user profile never showed in the window's list, with the daemon available and its TV connected. The session service had been started a few lines earlier, so the window's session mirror was newly subscribed. Run alone it then failed 2 times in 30, at different waits each time, and the failing runs ended sooner than the passing ones: the wait was returning early, not running out. Its timer could ask the event loop to quit twice, when a second tick fired before the loop had stopped, and the second request ended the next wait's loop as it started. The wait now quits once, and the test passed 60 runs in 60 after; at 2 in 30 before, that is likely the cause and not yet certain.
 
 ## Risk
 

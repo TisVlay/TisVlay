@@ -2,6 +2,17 @@
 
 The user guide is this mdBook, published on [Read the Docs](https://tisvlay.readthedocs.io/). Everything else under `docs/` is for developers. `just docs-serve` previews it live, and `just docs-links` checks its links and anchors.
 
+## Who it is for, and why it is shaped this way
+
+The rules below were each learned by getting it wrong first. The reasons are here so a rule isn't dropped by someone who doesn't know what it prevents.
+
+- **It is for someone who has never seen the project,** and may be new to Linux. Everything else under `docs/` is for people changing the code. Keeping the guide apart, under `docs/book/`, and published where a search finds it, lets each be written for its reader, and keeps the README short.
+- **It leads with the app.** A reader who wants something done looks for a window to do it in. So the guide walks through the window and the tray first, by the labels they show, and puts the command line and the files under Advanced. A terminal on the main path loses the reader the guide most needs to keep.
+- **What can be generated is.** A flag, a default or a release number copied by hand into prose is wrong within a few merges and nobody notices. Each is written from the code behind a gate that fails CI when it is stale.
+- **One home per fact,** because the guide grows by accretion: each fact is added where it is first needed and then restated wherever a reader might look. In time one change in behavior needs edits on several pages, some are missed, and the pages disagree.
+- **What drifts is left out,** for the same reason: a count beside the list it counts, another project's menu path, a list of models tried. Each is true the day it is written and unowned after.
+- **Links and anchors are checked** in CI, since moving a fact to its one home is done by linking to it, and a guide of links is only as good as its links.
+
 ## Rules
 
 - **One canonical home per fact.** Elsewhere, keep only the consequence the reader needs at that point, in a clause, plus a link.

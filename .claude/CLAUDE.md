@@ -143,7 +143,7 @@ Stream detection quirks (session-side detectors — see docs/streams/detection.m
 
 Zenoh stack findings: the full list, with the reasons, is [docs/architecture.md](../docs/architecture.md) § Empirical zenoh laws. Violating one produces silent wrong behavior, so read it before touching links, caches or rpcs. The ones code changes trip most:
 
-- A connect-only peer can consume but can't serve to *other* leaves through a hub; servers use client-mode links into a router (architecture.md § Link modes and the serve-side law).
+- A connect-only peer can consume but can't serve to *other* leaves through a hub; servers use client-mode links into a router (architecture.md § Link modes and the serve-side law). The client-mode link is what does it: a peer hub relays a client-mode leaf's too.
 - A zenoh client keeps a single link, so each user client opens two sessions, one per socket.
 - Publishers guarantee no cross-key ordering, and history replay races live samples: tests wait on combined predicates in one drain.
 - A `get` matching zero queryables returns no reply at once: clients gate rpcs on querier matching, not on liveliness.

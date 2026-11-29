@@ -2869,15 +2869,24 @@ mod tests {
         let completed_in_timer = completed.clone();
         let weak = app.as_weak();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let quit = std::cell::Cell::new(false);
         let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(5),
             move || {
+                // Quit once: a second quit, queued by a tick that fires
+                // before the loop has stopped, would end the next wait's
+                // loop as it starts.
+                if quit.get() {
+                    return;
+                }
                 if ready(&weak.upgrade().unwrap()) {
                     completed_in_timer.set(true);
+                    quit.set(true);
                     slint::quit_event_loop().unwrap();
                 } else if std::time::Instant::now() >= deadline {
+                    quit.set(true);
                     slint::quit_event_loop().unwrap();
                 }
             },
@@ -3542,7 +3551,22 @@ mod tests {
         .await;
 
         let controls = app.global::<Daemon>();
-        let input = daemon.list_tvs().unwrap()[0].inputs[1].0.clone();
+        // The inputs are a key of their own, which the waits above
+        // didn't cover.
+        wait_for_tvs(&daemon, |tvs| {
+            tvs.iter()
+                .any(|info| info.uuid == tv && info.inputs.len() > 1)
+        })
+        .await;
+        let input = daemon
+            .list_tvs()
+            .unwrap()
+            .into_iter()
+            .find(|info| info.uuid == tv)
+            .expect("the wait above saw this TV")
+            .inputs[1]
+            .0
+            .clone();
         controls.invoke_set_volume(tv.to_string().into(), 64);
         controls.invoke_set_backlight(tv.to_string().into(), 24);
         controls.invoke_set_mute(tv.to_string().into(), true);

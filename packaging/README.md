@@ -300,6 +300,10 @@ The daemon keeps its TVs (credentials included) and system profiles in `/var/lib
 
 The build host produces the package, but only the target distro proves it installs and runs.
 
+### Installing each package in a clean container
+
+`just package-test` builds the three packages and installs each with its distribution's own package manager in a container that has never seen the build: the `.deb` in Debian 12 and Ubuntu 22.04 (the oldest glibc the baseline covers), the `.rpm` in Fedora, the Arch package in Arch. Each is then asked that the command and the window run and say their release, that the command completes its own words, and that every file the package ships is in place. It needs docker. The containers have no systemd, so the units are checked for being there, not for starting.
+
 ### Quick local smoke test (Docker / Podman)
 
 The [`docker/Dockerfile`](docker/Dockerfile) provides a clean Ubuntu 26.04 environment that mirrors the GitHub Actions `ubuntu-latest` runner:

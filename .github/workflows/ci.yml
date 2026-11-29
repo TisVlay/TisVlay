@@ -32,6 +32,7 @@ jobs:
     outputs:
       code: ${{ steps.classify.outputs.code }}
       book: ${{ steps.classify.outputs.book }}
+      packaging: ${{ steps.classify.outputs.packaging }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,7 +48,7 @@ jobs:
         run: |
           # Fail open: no diff, or an empty one, runs everything.
           if ! files=$(git diff --name-only "$BASE" HEAD) || [ -z "$files" ]; then
-            printf 'code=true\nbook=true\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\nbook=true\npackaging=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Docs-only paths. Crate READMEs are not: they're doctests.
@@ -57,6 +58,12 @@ jobs:
           code=false; grep -qvE "$docs" <<< "$files" && code=true
           has_book=false; grep -qE "$book" <<< "$files" && has_book=true
           printf 'code=%s\nbook=%s\n' "$code" "$has_book" >> "$GITHUB_OUTPUT"
+          # What the packages are built from besides the crates' own code:
+          # the recipes, what is packaged, the dependencies and their
+          # metadata, the toolchain, and the workflows that build them.
+          packaging='^(justfile$|packaging/|Cargo\.lock$|(.*/)?Cargo\.toml$|rust-toolchain\.toml$|\.github/workflows/(ci|build-packages|release)\.yml$)'
+          built=false; grep -qE "$packaging" <<< "$files" && built=true
+          printf 'packaging=%s\n' "$built" >> "$GITHUB_OUTPUT"
 
   # File checks, typos and the workflow linters on every run, drafts and
   # docs-only PRs included. On code changes the ci job's lint step repeats
@@ -114,6 +121,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       # The OIDC token the Codecov upload authenticates with.
@@ -223,6 +231,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -262,6 +271,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -300,6 +310,7 @@ jobs:
     needs: changes
     if: (needs.changes.outputs.code == 'true' || needs.changes.outputs.book == 'true') && !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -335,12 +346,67 @@ jobs:
       - name: Build book and check links
         run: just docs-links
 
+  # The packages, built as the release builds them and not signed, when a
+  # change touches what they are built from: a tag is otherwise the first
+  # to find that they no longer build. Its steps are build-packages.yml's
+  # build job's, and the pins are kept in step with it; that workflow
+  # can't be called from here, since its signing jobs ask for a token this
+  # one doesn't grant. No cache, as there.
+  packages:
+    needs: changes
+    if: needs.changes.outputs.packaging == 'true' && !github.event.pull_request.draft
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig1-dev uuid-runtime
+
+      - name: Toolchain
+        run: rustup show
+
+      - name: Setup
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: |
+            cargo-about@0.9.1
+            cargo-auditable@0.7.7
+            cargo-cyclonedx@0.5.10
+            cargo-nfpm@0.1.3
+            cargo-zigbuild@0.23.4
+            just
+            rust-audit-info@0.5.4
+
+      - name: Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.16.0
+          use-cache: false
+
+      - name: Package
+        run: just package-all
+
+      - name: SBOMs
+        run: just sbom-check
+
   # One stable check to require on main: fails if any job failed or was
   # cancelled. Jobs the gate skipped count as passing.
   ci-result:
     name: CI result
     if: always()
-    needs: [changes, checks, ci, msrv, features, docs]
+    needs: [changes, checks, ci, msrv, features, docs, packages]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

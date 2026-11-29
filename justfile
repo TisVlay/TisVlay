@@ -318,6 +318,8 @@ _cov-collect:
     #!/usr/bin/env bash
     set -uo pipefail
     export CARGO_PROFILE_DEV_DEBUG=line-tables-only
+    # A binary left by an earlier build counts as code never run.
+    cargo llvm-cov clean --workspace
     status=0
     cargo llvm-cov --no-report nextest --workspace --all-features --no-fail-fast || status=$?
     cargo test --workspace --all-features --doc || { rc=$?; [ "$status" = 0 ] && status=$rc; }
@@ -572,6 +574,68 @@ package-archlinux: licenses-html completions package-build
 # Build all package formats
 [group('package')]
 package-all: package-deb package-rpm package-archlinux
+
+# What each container is asked after installing its package: the command
+# runs on that distribution's glibc and finds its libraries, and
+# completes its own words; the window's binary runs as far as saying its
+# release, which needs fontconfig, which it links, and not the libraries
+# it loads at run time to draw with; and everything the package ships is
+# in place. CtrlAssist's recipe.
+_package_checks := '''
+    set -eu
+    tisvlay --version
+    COMPLETE=fish tisvlay -- tisvlay st | grep -q status
+    tisvlay-gui --version
+    for file in \
+        /usr/share/applications/org.tisvlay.Gui.desktop \
+        /usr/share/dbus-1/services/org.tisvlay.Gui.service \
+        /usr/lib/systemd/system/tisvlay-daemon.service \
+        /usr/lib/systemd/system/tisvlay-wakeup.service \
+        /usr/lib/systemd/user/tisvlay-session.service \
+        /usr/lib/systemd/user/tisvlay-tray.service \
+        /usr/lib/systemd/user/tisvlay-greeter.service \
+        /usr/lib/systemd/user/tisvlay-greeter-gdm.service \
+        /usr/lib/udev/hwdb.d/70-tisvlay-rc-cec.hwdb \
+        /usr/share/polkit-1/rules.d/50-tisvlay.rules \
+        /usr/share/bash-completion/completions/tisvlay \
+        /usr/share/zsh/site-functions/_tisvlay \
+        /usr/share/fish/vendor_completions.d/tisvlay.fish \
+        /usr/share/doc/tisvlay/NOTICE \
+        /usr/share/doc/tisvlay/THIRD-PARTY-LICENSES.html
+    do test -s "$file" || { echo "missing: $file"; exit 1; }; done
+    echo "installed and working"
+'''
+
+# Needs docker. Each package is installed by its distribution's own
+# package manager, which also resolves the libraries it declares, in a
+# container that has never seen the build. Ubuntu 22.04 is the oldest
+# glibc the baseline covers. The containers have no systemd, so the units
+# are checked for being there, not for starting. The newest package of
+# each kind is the one installed, the directory keeping earlier releases'.
+#
+# Install each package in a clean container of its distribution and try it
+[group('package')]
+package-test: package-all
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dist=target/{{ _package_triple }}/dist
+    newest() { basename "$(ls -t "$dist"/$1 | head -1)"; }
+    deb=$(newest 'tisvlay_*.deb') rpm=$(newest 'tisvlay-*.rpm') arch=$(newest 'tisvlay-*.pkg.tar.zst')
+    try() {
+        local image=$1 install=$2
+        echo "--- $image"
+        docker run --rm -v "$PWD/$dist:/dist:ro" "$image" sh -c "$install && $checks"
+    }
+    checks={{ quote(_package_checks) }}
+    try debian:12 "apt-get update -qq && apt-get install -y -qq /dist/$deb >/dev/null"
+    # Ubuntu's image tells dpkg to leave out /usr/share/doc; a real
+    # install doesn't, so that is lifted before installing.
+    try ubuntu:22.04 "rm -f /etc/dpkg/dpkg.cfg.d/excludes && apt-get update -qq && apt-get install -y -qq /dist/$deb >/dev/null"
+    try fedora:latest "dnf install -y -q /dist/$rpm >/dev/null"
+    # Arch's image does the same through pacman's NoExtract, and comes
+    # with no package database, which the window's libraries are
+    # resolved from.
+    try archlinux:latest "sed -i '/^NoExtract/d' /etc/pacman.conf && pacman -Sy --noconfirm >/dev/null && pacman -U --noconfirm /dist/$arch >/dev/null"
 
 sbom_dir := "target/sbom"
 
