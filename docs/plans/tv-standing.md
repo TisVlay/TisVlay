@@ -3,7 +3,7 @@
 ## State
 
 - **Status:** steps 1 to 4 built: the daemon publishes the standing, the CLI reads it, and the tray's icon, tooltip and menu show it.
-- **Next action:** the maintainer's look at the tray on Plasma, with `just tray-stage <standing>`; the window's part (step 5) is decided there.
+- **Next action:** the maintainer's choices for the menu's rows and the notifications' icons, from a sheet of them; then step 5. The window's part (step 6) is decided at the look on Plasma, with `just tray-stage <standing>`.
 
 ## Goal
 
@@ -47,6 +47,9 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
   No daemon and Broken are both red and apart by shape. The first sheet's remap had Broken amber and the two sharing the triangle; the maintainer then took `dialog-error` for no daemon, from a lineup of the theme's glyphs, and red for Broken.
 
   The display is the theme's colored one in every case. The flat outline the tray shows today for nothing connected goes: with no TV paired, or before the tray's first view of the daemon, the icon is the display alone, as for Unmanaged. Following always carries its mark, so a bare display means nothing is managed.
+- **The marks go to two more places in the tray,** before the window is touched:
+  - *A TV's row in the menu* takes its standing's glyph alone, full size and in the standing's color, in place of the display that says connected, automated or off. The menu is the tray's own, so the display under the glyph has nothing to add there.
+  - *Every notification the tray sends* takes a composed icon, the display with an overlay for what happened, where each has a theme icon of its own today (a display, a warning, an error, a shield, a gear). A notification is then recognizably this application's, and says what it is about. That needs overlays the standings don't have: a pairing that succeeded or failed, a wake under way, and the like.
 - **The window's part is decided after the tray's,** once the icon has been looked at on a desktop.
 - **Broken is for a profile's action,** not a person's. Someone who asked from the tray, the window or the CLI is answered or shown the progress; nobody watches for a profile.
 - **The standing is a field of `meta/config`,** beside `automated` and `stream_armed`, the two projections it is derived from: no key more for a client to combine, and no order between keys to wait on.
@@ -56,6 +59,9 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 - **Whether two red marks read apart at a panel's size.** A square with a cross and a triangle with an exclamation mark, each with its symbol in white: to be looked at on a panel at step 4, on a dark and a light one.
 - **Fallback names** for a theme without one of the glyphs above.
+- **What a row says of a TV's power and link,** once its icon is the standing: nothing, a dimmed glyph for a TV that is off, words beside the name, or a display kept for a TV that is simply following. And what an unmanaged TV's row shows.
+- **The notifications' overlays:** a glyph for the subject with a color for how it went (a plug, a lock, a power sign, a server; ten files), or a glyph for how it went alone (a check, an error sign, a spinner; five files).
+- **Whether a standing raises a notification of its own.** Nothing notifies today when a profile's action fails or a TV becomes unreachable. Undecided, and apart from the icons.
 - **Blocked against Held for a TV both apply to.** A TV on another input is not automated, so by the rule above it can't be Blocked; whether an unreachable TV that a stream arms is Blocked or Held follows the order, Blocked.
 
 ## Found
@@ -75,8 +81,9 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 2. **The standing, derived and published.** The payload and its key in `tisvlay-protocol`; the world derives it beside `automated`, with Broken set by a failed action and cleared by the next success; whatever step 1 found the session must report. Verified by the world's tests over each standing and their order, and a daemon wire test that a client sees each.
 3. **The SDK and the CLI.** The standing on the SDK's TV view; a read-only `standing <tv>` verb and a column in `list`. Verified by the SDK's conformance test and the CLI's workflow test.
 4. **The tray.** The icon from the worst standing, composed as CtrlAssist's is; the tooltip and the menu say each TV's. **Stops for the maintainer's look on Plasma,** with a recipe that stages one TV in each standing on the mock backend. Verified by the tray's unit tests over each standing.
-5. **The window,** in the shape chosen at step 4's look. Verified by the window's tests and a screenshot.
-6. **The guide.** The tray and window pages say what each mark means; the screenshots are made again; this plan is retired into `docs/architecture.md`.
+5. **The menu's rows and the notifications.** The composer makes a glyph alone as well as over the display, and the overlays the notifications need; the rows and the nine notifications name them. Verified by the tray's unit tests over each row and each notification's icon, and by the staged tray.
+6. **The window,** in the shape chosen at the look on Plasma. Verified by the window's tests and a screenshot.
+7. **The guide.** The tray and window pages say what each mark means; the screenshots are made again; this plan is retired into `docs/architecture.md`.
 
 ## Deviations
 
