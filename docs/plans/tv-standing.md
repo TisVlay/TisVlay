@@ -33,13 +33,25 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 - **The daemon publishes the standing,** one per TV, and every client reads that answer. The session reports its part to the daemon, as it already reports the TVs a stream arms, and the daemon combines. A CLI with nobody logged in gets the same answer.
 - **With several TVs the worst standing wins** for the tray's icon, and the tooltip, the menu and the rows say each TV's own.
 - **No daemon is said apart from any standing:** nothing is known then, and the clients already know it from the daemon's liveliness and release.
+- **The marks,** as the maintainer chose from a sheet of them, each a glyph of the theme's in a color, drawn into the icon at its lower right:
+
+  | | Mark |
+  |---|---|
+  | No daemon | Red warning triangle |
+  | Broken | Amber warning triangle |
+  | Blocked | Amber disconnected plug, drawn larger than the others |
+  | Held | Blue pause, for a stream and for another input alike |
+  | Following | Green play |
+  | Unmanaged | None: the display alone |
+
+  The display is the theme's colored one in every case. The flat outline the tray shows today for nothing connected goes: with no TV paired, or before the tray's first view of the daemon, the icon is the display alone, as for Unmanaged. Following always carries its mark, so a bare display means nothing is managed.
 - **The window's part is decided after the tray's,** once the icon has been looked at on a desktop.
 - **A wire change, so a `feat`.**
 
 ## Open
 
 - **What the session has to report beyond `armed`.** A session's actions reach a TV through the daemon's rpcs, so the daemon may already see every failure whoever asked. Not checked: whether anything session-scoped, such as a user profile's action that was never sent because its TV was unreachable, is invisible to the daemon.
-- **The marks.** Which glyph and color each standing gets, drawn into the icon as CtrlAssist's are, chosen from a sheet of them.
+- **No daemon and Broken share the triangle,** apart by color alone, which is hard to tell at a panel's size and for red-green color blindness. The maintainer is choosing from a lineup of the theme's other glyphs under freedesktop names.
 - **Blocked against Held for a TV both apply to.** A TV on another input is not automated, so by the rule above it can't be Blocked; whether an unreachable TV that a stream arms is Blocked or Held follows the order, Blocked.
 
 ## Found
