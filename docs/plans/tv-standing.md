@@ -21,12 +21,14 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
   | Standing | Meaning |
   |---|---|
   | Broken | The last action on the TV didn't take effect |
-  | Blocked | The next action can't land: the TV waits for its network or its device |
+  | Blocked | The next action can't land: an automated TV waits for its network or its device |
   | Held | The automation is suspended on purpose: a stream arms the TV, or the TV is on another input than its primary |
   | Following | Automated and reachable; nothing to say |
-  | Not in play | Unmanaged |
+  | Unmanaged | The profiles don't act on the TV |
 
-- **Unmanaging a TV isn't holding it.** It takes the TV out of play: such a TV never raises the indicator.
+- **Unmanaging a TV isn't holding it.** Its standing is Unmanaged, the lowest, and it never raises the indicator.
+- **Any automated TV that can't be reached is Blocked,** whatever its profiles hold: a dead TV is never silent, and the rule needs no reading of a profile. To be reassessed in QA, against the other rule considered, that only a TV whose resolved profile has an action that must reach it counts.
+- **Both kinds of Held show in the tray's icon,** a TV on another input as a stream's hold does: the icon says the automation is standing down, whatever the reason. A TV left on a console's input holds the icon for as long, which QA is to weigh as well.
 - **Broken lasts until the next action on that TV succeeds.** A failure is an event, and something has to own clearing it; the next success does, so no timer is added.
 - **The daemon publishes the standing,** one per TV, and every client reads that answer. The session reports its part to the daemon, as it already reports the TVs a stream arms, and the daemon combines. A CLI with nobody logged in gets the same answer.
 - **With several TVs the worst standing wins** for the tray's icon, and the tooltip, the menu and the rows say each TV's own.
@@ -36,11 +38,9 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 ## Open
 
-- **Whether Blocked depends on the profile.** Either any automated TV that can't be reached is blocked, or only one whose resolved system or user profile has an action that would have to reach it. The second is truer and leaves a dead TV with an empty profile silent. With the daemon publishing, the clients don't pay for it either way.
 - **What the session has to report beyond `armed`.** A session's actions reach a TV through the daemon's rpcs, so the daemon may already see every failure whoever asked. Not checked: whether anything session-scoped, such as a user profile's action that was never sent because its TV was unreachable, is invisible to the daemon.
-- **Whether a TV on another input is Held or Not in play.** Decided as Held; today it is `automated: false` and silent, and a TV left on a console's input for a week would hold the indicator for a week. To be looked at once it is running.
-- **The marks.** Which glyph and color each standing gets, drawn into the icon as CtrlAssist's are. A first sheet was made for a different set of states and is to be redone for this one.
-- **Names.** `standing`, its key and its five tokens are working names.
+- **The marks.** Which glyph and color each standing gets, drawn into the icon as CtrlAssist's are, chosen from a sheet of them.
+- **Blocked against Held for a TV both apply to.** A TV on another input is not automated, so by the rule above it can't be Blocked; whether an unreachable TV that a stream arms is Blocked or Held follows the order, Blocked.
 
 ## Found
 
