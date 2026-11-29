@@ -1413,7 +1413,7 @@ async fn automation_wake_restores_the_primary_input() {
     .await;
 }
 
-/// The greeter timeout follows the derived `automated` flag in the same
+/// The greeter timeout follows the derived `eligible` flag in the same
 /// step an input change flips it: gated off the primary input, the timer
 /// reads disabled; switching onto the primary arms it.
 #[tokio::test]

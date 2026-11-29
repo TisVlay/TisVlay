@@ -365,8 +365,8 @@ pub enum Command {
         /// `primary_input` once the action completes. Manual clients
         /// never set it.
         restore_input: bool,
-        /// A profile asked, not a person: a failure is then the TV's
-        /// standing's to say.
+        /// A profile asked, not a person: a failure is then for the TV's
+        /// automation to say.
         from_profile: bool,
         reply: Option<Reply<tv::SetScreen>>,
     },

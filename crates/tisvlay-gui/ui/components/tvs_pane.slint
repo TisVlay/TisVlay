@@ -95,7 +95,7 @@ export struct TvViewModel {
     user-profile-uuid: string,
     primary-input: string,
     managed: bool,
-    automated: bool,
+    eligible: bool,
     hw-manufacturer: string,
     hw-model: string,
     hw-serial: string,
@@ -275,10 +275,10 @@ component TvListRow inherits ListRow {
                 Text {
                     text: !root.tv.managed
                         ? @tr("Unmanaged")
-                        : (root.tv.automated ? @tr("Automated") : @tr("Managed"));
+                        : (root.tv.eligible ? @tr("Automated") : @tr("Managed"));
                     color: !root.tv.managed
                         ? Theme.warn-text
-                        : (root.tv.automated ? Theme.success-text : Theme.info-text);
+                        : (root.tv.eligible ? Theme.success-text : Theme.info-text);
                     font-size: Design.font-mini;
                 }
             }
@@ -726,10 +726,10 @@ component TvDetailHeader inherits Rectangle {
                 Chip {
                     label: !root.tv.managed
                         ? @tr("Unmanaged")
-                        : (root.tv.automated ? @tr("Automated") : @tr("Managed"));
+                        : (root.tv.eligible ? @tr("Automated") : @tr("Managed"));
                     tone: !root.tv.managed
                         ? "warn"
-                        : (root.tv.automated ? "success" : "info");
+                        : (root.tv.eligible ? "success" : "info");
                 }
             }
         }

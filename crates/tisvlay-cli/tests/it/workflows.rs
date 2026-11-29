@@ -252,8 +252,8 @@ async fn tv_attributes_set_read_back_and_toggle() {
     assert_eq!(rig.json(&["managed", tv]).await, false);
 
     rig.until_listed(tv, "Renamed office", false).await;
-    rig.eventually(&["standing", tv], "unmanaged").await;
-    assert_eq!(rig.json(&["standing", tv]).await, "unmanaged");
+    rig.eventually(&["automation", tv], "unmanaged").await;
+    assert_eq!(rig.json(&["automation", tv]).await, "unmanaged");
     let state = rig.json(&["list"]).await;
     assert_eq!(state[tv]["meta/identity"]["name"], "Renamed office");
     assert_eq!(state[tv]["state/volume"]["level"], 64);

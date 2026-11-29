@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use tisvlay_icons::Variant;
 use tracing::debug;
 
-use tisvlay::Standing;
+use tisvlay::Automation;
 
 /// The theme's names for an icon, the first it has being the one used.
 type Icon = &'static [&'static str];
@@ -38,7 +38,7 @@ const DISPLAY_NAMES: Icon = &["video-display"];
 const OUTLINE_NAMES: Icon = &["video-display", "video-television"];
 
 /// What the tray's icon says with a mark at its lower right: the worst
-/// standing of any TV, or that there's no daemon to ask. A TV nothing
+/// of any TV's automation, or that there's no daemon to ask. A TV nothing
 /// acts on has no mark, the display alone saying it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Badge {
@@ -48,7 +48,7 @@ pub(crate) enum Badge {
     /// A profile's last action on a TV didn't take effect: a red warning
     /// triangle.
     Unresponsive,
-    /// An automated TV can't be reached: an amber disconnected plug.
+    /// An eligible TV can't be reached: an amber disconnected plug.
     Unreachable,
     /// A stream arms a TV, or it is on another input: a blue pause.
     Paused,
@@ -65,14 +65,14 @@ impl Badge {
         Self::Automated,
     ];
 
-    /// The badge for the worst standing among the TVs.
-    pub(crate) const fn of(standing: Standing) -> Option<Self> {
-        match standing {
-            Standing::Unresponsive => Some(Self::Unresponsive),
-            Standing::Unreachable => Some(Self::Unreachable),
-            Standing::Paused => Some(Self::Paused),
-            Standing::Automated => Some(Self::Automated),
-            Standing::Unmanaged => None,
+    /// The badge for the worst of the TVs' automation.
+    pub(crate) const fn of(automation: Automation) -> Option<Self> {
+        match automation {
+            Automation::Unresponsive => Some(Self::Unresponsive),
+            Automation::Unreachable => Some(Self::Unreachable),
+            Automation::Paused => Some(Self::Paused),
+            Automation::Automated => Some(Self::Automated),
+            Automation::Unmanaged => None,
         }
     }
 
@@ -537,7 +537,7 @@ impl Icons {
         // desktop picks the file for its panel's size, which in Breeze
         // is a line drawing where the one the states are drawn into is
         // in color, and the icon would change its looks with the
-        // standing.
+        // automation.
         let mut made = BTreeSet::new();
         let mut keep = |name: &'static str, svg: Option<String>| {
             if write(name, svg) {
@@ -558,7 +558,7 @@ impl Icons {
                 .and_then(|glyph| compose(&display, &glyph, overlay.color));
             keep(overlay.name, composed);
         }
-        // A TV's row in the menu: its standing's glyph alone, as it is
+        // A TV's row in the menu: its automation's glyph alone, as it is
         // and dimmed.
         for badge in Badge::ALL {
             let glyph = read(badge.glyph(), badge.form());
@@ -604,10 +604,10 @@ impl Icons {
         self.made(badge.name())
     }
 
-    /// The name of the icon for the row of a TV in `standing`, on or
+    /// The name of the icon for the row of a TV in `automation`, on or
     /// `off`, if it was made.
-    pub(crate) fn row(&self, standing: Standing, off: bool) -> Option<&'static str> {
-        match Badge::of(standing) {
+    pub(crate) fn row(&self, automation: Automation, off: bool) -> Option<&'static str> {
+        match Badge::of(automation) {
             Some(badge) => self.made(badge.row(off)?),
             None => self.made(ROW_UNMANAGED),
         }
@@ -862,18 +862,18 @@ mod tests {
         assert_eq!(icons.badge_file(Badge::Unreachable), None);
 
         // A row's glyph is made alone, as it is and dimmed, for each
-        // standing whose glyph there is; an unmanaged TV's needs the
+        // one whose glyph there is; an unmanaged TV's needs the
         // outline, which this theme hasn't.
         assert_eq!(
-            icons.row(Standing::Paused, false),
+            icons.row(Automation::Paused, false),
             Some("tisvlay-row-paused")
         );
         assert_eq!(
-            icons.row(Standing::Paused, true),
+            icons.row(Automation::Paused, true),
             Some("tisvlay-row-paused-off")
         );
-        assert_eq!(icons.row(Standing::Unresponsive, false), None);
-        assert_eq!(icons.row(Standing::Unmanaged, false), None);
+        assert_eq!(icons.row(Automation::Unresponsive, false), None);
+        assert_eq!(icons.row(Automation::Unmanaged, false), None);
         let row = std::fs::read_to_string(out.join("tisvlay-row-paused.svg")).unwrap();
         let off = std::fs::read_to_string(out.join("tisvlay-row-paused-off.svg")).unwrap();
         // Full size, in the badge's color alone, with no display under it.
@@ -897,7 +897,7 @@ mod tests {
         let paired = std::fs::read_to_string(out.join("tisvlay-paired.svg")).unwrap();
         assert_eq!(paired, compose(DISPLAY, GLYPH, GOOD).unwrap());
         assert_eq!(
-            with_links.row(Standing::Unmanaged, true),
+            with_links.row(Automation::Unmanaged, true),
             Some("tisvlay-row-unmanaged")
         );
 
@@ -917,7 +917,7 @@ mod tests {
             assert_eq!(none.dir(), Path::new(""));
             assert!(Badge::ALL.iter().all(|badge| none.name(*badge).is_none()));
             assert_eq!(none.plain(), None);
-            assert_eq!(none.row(Standing::Paused, false), None);
+            assert_eq!(none.row(Automation::Paused, false), None);
             assert_eq!(none.notice_file(Notice::Paired), None);
         }
     }

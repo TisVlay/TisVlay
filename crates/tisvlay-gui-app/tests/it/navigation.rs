@@ -2581,7 +2581,7 @@ fn a_profile_used_by_four_tvs_names_them_all() {
         .map(|(i, name)| ProfileTvRef {
             uuid: SharedString::from(format!("tv-{i}")),
             name: SharedString::from(*name),
-            automated: false,
+            eligible: false,
         })
         .collect();
     let mut row = profiles.get_selected_row();

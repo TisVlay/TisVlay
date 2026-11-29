@@ -25,13 +25,13 @@ export enum ProfileKind {
 /// One TV that references a profile. Carries the UUID for
 /// click-through navigation (`Profiles.open-tv(uuid)`), the
 /// friendly name for the Used-by-row LinkText, and the per-TV
-/// `automated` state — drives the LinkText's `text-color` tint
+/// `eligible` state — drives the LinkText's `text-color` tint
 /// (success/info) so the Used-by row reads the same 3-state
 /// classification the master-list row aggregate uses.
 export struct ProfileTvRef {
     uuid: string,
     name: string,
-    automated: bool,
+    eligible: bool,
 }
 
 /// One inheritable field rendered as a row in the detail editor.
@@ -143,7 +143,7 @@ export struct ProfileRow {
     /// — Slint has no array-join expression, so Rust pre-computes
     /// the summary.
     referenced-by-summary: string,
-    /// True iff at least one referencing TV is currently automated.
+    /// True iff at least one referencing TV is currently eligible.
     /// Combined with `referenced-by.length` to derive the 3-state
     /// row classification: Unassigned (empty), Assigned (non-empty,
     /// `!active`), Active (non-empty, `active`).

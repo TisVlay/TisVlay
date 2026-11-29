@@ -81,7 +81,7 @@ pub(crate) struct TvViewRaw {
     pub user_profile_uuid: SharedString,
     pub primary_input: SharedString,
     pub managed: bool,
-    pub automated: bool,
+    pub eligible: bool,
     pub hw_manufacturer: SharedString,
     pub hw_model: SharedString,
     pub hw_serial: SharedString,
@@ -103,7 +103,7 @@ pub(crate) struct TvViewRaw {
 
 /// One TV referencing a profile, in the thread-safe shape Rust passes
 /// through to the Slint `ProfileTvRef` struct on the event-loop side.
-/// `automated` mirrors the per-TV `TvInfo::automated` flag — drives
+/// `eligible` mirrors the per-TV `TvInfo::eligible` flag — drives
 /// the Used-by row's per-TV color tint (Active/success vs
 /// Assigned/info), matching the 3-state classification the master
 /// list row uses for the row-level aggregate.
@@ -111,7 +111,7 @@ pub(crate) struct TvViewRaw {
 pub(crate) struct ProfileTvRefRaw {
     pub uuid: SharedString,
     pub name: SharedString,
-    pub automated: bool,
+    pub eligible: bool,
 }
 
 /// One profile row for the Profiles-pane master list. Mirrors the
@@ -325,7 +325,7 @@ pub(crate) fn convert_snapshot(inputs: SnapshotInputs) -> StateSnapshot {
             user_profile_uuid: SharedString::from(user_profile_uuid),
             primary_input: SharedString::from(tv.primary_input.as_str()),
             managed: tv.managed,
-            automated: tv.automated,
+            eligible: tv.eligible,
             hw_manufacturer: SharedString::from(
                 tv.hardware_id.manufacturer.clone().unwrap_or_default(),
             ),
@@ -352,12 +352,12 @@ pub(crate) fn convert_snapshot(inputs: SnapshotInputs) -> StateSnapshot {
         })
         .collect();
 
-    // Per-TV (uuid → (display-name, automated)) lookup used to
+    // Per-TV (uuid → (display-name, eligible)) lookup used to
     // resolve `referenced_by` chips and the `active` flag without
     // re-iterating the full TV list per row.
     let tv_meta: HashMap<Uuid, (String, bool)> = tvs
         .iter()
-        .map(|tv| (tv.uuid, (tv.name.clone(), tv.automated)))
+        .map(|tv| (tv.uuid, (tv.name.clone(), tv.eligible)))
         .collect();
 
     // ---- Profile rows: system, then user. The default UUID always
@@ -444,13 +444,13 @@ where
         let mut referenced_by = Vec::with_capacity(referenced_uuids.len());
         let mut active = false;
         for tv_uuid in &referenced_uuids {
-            if let Some((name, automated)) = tv_meta.get(tv_uuid) {
+            if let Some((name, eligible)) = tv_meta.get(tv_uuid) {
                 referenced_by.push(ProfileTvRefRaw {
                     uuid: SharedString::from(tv_uuid.to_string()),
                     name: SharedString::from(name.as_str()),
-                    automated: *automated,
+                    eligible: *eligible,
                 });
-                if *automated {
+                if *eligible {
                     active = true;
                 }
             }
@@ -1034,7 +1034,7 @@ mod tests {
         let tv = {
             let mut t = sample_tv(&tv_uuid.to_string(), "Unassigned-TV");
             t.system_profile = None;
-            t.automated = true;
+            t.eligible = true;
             t
         };
         let inputs = SnapshotInputs {
@@ -1058,7 +1058,7 @@ mod tests {
         );
         assert_eq!(row.referenced_by[0].name.as_str(), "Unassigned-TV");
         assert_eq!(row.referenced_by_summary.as_str(), "Unassigned-TV");
-        assert!(row.active, "automated TV should mark the row active");
+        assert!(row.active, "eligible TV should mark the row active");
     }
 
     #[test]

@@ -283,9 +283,9 @@ pub(crate) async fn mute(
     Ok(())
 }
 
-/// `standing`: read-only, the daemon's judgment of whether the TV's
+/// `automation`: read-only, the daemon's judgment of whether the TV's
 /// automation can do its job.
-pub(crate) async fn standing(
+pub(crate) async fn automation(
     session: &Session,
     caller: &Caller,
     site: &str,
@@ -293,11 +293,11 @@ pub(crate) async fn standing(
     json_out: bool,
 ) -> Result<()> {
     let snapshot = read_tv(session, caller, site, &tv, &[payload::Meta::PATH]).await?;
-    let standing = snapshot
+    let automation = snapshot
         .meta
-        .map(|meta| meta.standing)
-        .ok_or_else(|| anyhow!("the daemon hasn't published the TV's standing"))?;
-    emit(json_out, standing.as_str(), json!(standing))?;
+        .map(|meta| meta.automation)
+        .ok_or_else(|| anyhow!("the daemon hasn't published the TV's automation"))?;
+    emit(json_out, automation.as_str(), json!(automation))?;
     Ok(())
 }
 

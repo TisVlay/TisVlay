@@ -180,7 +180,7 @@ pub struct SessionStack {
     /// the test Rig both report through it.
     pub stream: StreamClient,
     /// Resolved user idle timeouts as `(locked, unlocked)` seconds —
-    /// each the min enabled across automated TVs, 0 = disabled — the
+    /// each the min enabled across eligible TVs, 0 = disabled — the
     /// wayland idle adapter re-registers on change.
     pub idle_timeouts: watch::Receiver<(u64, u64)>,
     /// Shared lock state: the lock watcher writes it (`LockedHint` seed +
@@ -700,7 +700,7 @@ impl Core {
     /// A panel lit itself while an idle action holds (a stray remote
     /// press at the lock screen): give it one idle-timeout of grace,
     /// then re-assert the idle action. Gated exactly like the original
-    /// dispatch — `automated` carries the automate_when/primary-input
+    /// dispatch — `eligible` carries the automate_when/primary-input
     /// policy, a backgrounded session drives nothing, and a stream's gate
     /// holds — and only dark intents re-assert.
     fn arm_drift(&mut self, tv: Uuid) {
@@ -710,7 +710,7 @@ impl Core {
         if !self.is_active.load(Ordering::SeqCst) {
             return;
         }
-        if !self.tvs.get(&tv).is_some_and(|m| m.automated) {
+        if !self.tvs.get(&tv).is_some_and(|m| m.eligible) {
             return;
         }
         let resolved = self.resolve_for(&tv);
@@ -733,7 +733,7 @@ impl Core {
             .insert(tv, tokio::time::Instant::now() + Duration::from_secs(grace));
     }
 
-    /// Fire due drift re-asserts: still idle, still lit, still automated
+    /// Fire due drift re-asserts: still idle, still lit, still eligible
     /// → re-dispatch the idle action through the normal rpc rail.
     fn reassert_due(&mut self) {
         let now = tokio::time::Instant::now();
@@ -748,7 +748,7 @@ impl Core {
             if self.idle_fired.is_none()
                 || !self.is_active.load(Ordering::SeqCst)
                 || self.screen_on.get(&tv) != Some(&true)
-                || !self.tvs.get(&tv).is_some_and(|m| m.automated)
+                || !self.tvs.get(&tv).is_some_and(|m| m.eligible)
             {
                 continue;
             }
@@ -947,7 +947,7 @@ impl Core {
     /// Run the user profile's PC action for a going-off event, for a
     /// managed TV and the seat's active user only, and never while a stream
     /// arms the TV. The TV powering off by itself is also gated on the TV's
-    /// input (`automated`), like the seat-local events; the remote's power
+    /// input (`eligible`), like the seat-local events; the remote's power
     /// key is addressed to the PC, so it isn't.
     async fn going_off(&mut self, tv: Uuid, event: GoingOff) {
         let profile = self.resolve_for(&tv);
@@ -971,7 +971,7 @@ impl Core {
             debug!(%tv, ?event, "not managed");
             return;
         }
-        if event == GoingOff::TvPowerOff && !meta.automated {
+        if event == GoingOff::TvPowerOff && !meta.eligible {
             debug!(%tv, ?event, "automation gated off");
             return;
         }
@@ -1047,7 +1047,7 @@ impl Core {
             return;
         }
         for (tv, meta) in &self.tvs {
-            if !meta.automated {
+            if !meta.eligible {
                 debug!(%tv, ?event, "automation gated off");
                 continue;
             }
@@ -1142,7 +1142,7 @@ impl Core {
     }
 
     /// Shortest enabled idle timeouts (locked, unlocked) across
-    /// automated TVs' resolved profiles — the wayland adapter's
+    /// eligible TVs' resolved profiles — the wayland adapter's
     /// registration values.
     fn recompute_idle(&self) {
         let mut timeouts = (0u64, 0u64);
@@ -1152,7 +1152,7 @@ impl Core {
             }
         };
         for (tv, meta) in &self.tvs {
-            if !meta.automated {
+            if !meta.eligible {
                 continue;
             }
             let resolved = self.resolve_for(tv);

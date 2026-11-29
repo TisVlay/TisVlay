@@ -526,7 +526,7 @@ fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
             user_profile_uuid: raw.user_profile_uuid,
             primary_input: raw.primary_input,
             managed: raw.managed,
-            automated: raw.automated,
+            eligible: raw.eligible,
             hw_manufacturer: raw.hw_manufacturer,
             hw_model: raw.hw_model,
             hw_serial: raw.hw_serial,
@@ -627,7 +627,7 @@ fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
     // write `selected-row` as a value-copy at click time (for
     // same-frame detail-pane materialization); without this re-
     // resolve any field the detail header binds — Used-by chips +
-    // their per-TV automated tint, `active` aggregate,
+    // their per-TV eligible tint, `active` aggregate,
     // `referenced_by_summary`, `display-name` after rename — would
     // stale until the user picked the row again. By looking up
     // matching `selected-uuid` in the new rows here, every refresh
@@ -702,7 +702,7 @@ fn profile_row_into_slint(raw: ProfileRowRaw) -> ProfileRow {
         .map(|r| ProfileTvRef {
             uuid: r.uuid,
             name: r.name,
-            automated: r.automated,
+            eligible: r.eligible,
         })
         .collect();
     ProfileRow {
@@ -923,7 +923,7 @@ mod version_banner_tests {
             user_profile_uuid: SharedString::from("user-profile"),
             primary_input: SharedString::from("HDMI_1"),
             managed: true,
-            automated: connected,
+            eligible: connected,
             hw_manufacturer: SharedString::from("Maker"),
             hw_model: SharedString::from("Model"),
             hw_serial: SharedString::from("Serial"),
@@ -1050,7 +1050,7 @@ mod version_banner_tests {
                     referenced_by: vec![crate::state::ProfileTvRefRaw {
                         uuid: SharedString::from("tv-1"),
                         name: SharedString::from("Office"),
-                        automated: true,
+                        eligible: true,
                     }],
                     referenced_by_summary: SharedString::from("Office"),
                     active: true,
@@ -1079,7 +1079,7 @@ mod version_banner_tests {
             .row_data(0)
             .expect("the profile reference is projected");
         assert_eq!(reference.name, "Office");
-        assert!(reference.automated);
+        assert!(reference.eligible);
         assert_eq!(profiles.get_selected_row().display_name, "Work *");
         assert_eq!(
             app.get_system_profiles().row_data(0).as_deref(),
@@ -1164,7 +1164,7 @@ mod version_banner_tests {
         assert_eq!(office.brand, "Mock");
         assert_eq!(office.current_input, "HDMI_1");
         assert!(office.has_volume);
-        assert!(office.automated);
+        assert!(office.eligible);
         assert!(office.power_cycle_phase.is_empty());
         let inputs = office.available_input_ids;
         assert_eq!(inputs.row_count(), 2);
@@ -1177,7 +1177,7 @@ mod version_banner_tests {
         let bedroom = tvs.row_data(1).expect("the second TV row is projected");
         assert!(!bedroom.connected);
         assert!(!bedroom.is_on);
-        assert!(!bedroom.automated);
+        assert!(!bedroom.eligible);
     }
 
     #[test]

@@ -19,33 +19,33 @@ pub(super) fn derive_stream_armed(
 
 /// How a TV's automation stands, from the facts the world holds: the worst
 /// that applies. An unmanaged TV is out of play whatever else is true of
-/// it. A TV that isn't automated can't be unreachable, since no action is on
+/// it. A TV that isn't eligible can't be unreachable, since no action is on
 /// its way to it: managed and on another input, it is paused.
-fn standing(
+fn automation(
     meta: &payload::Meta,
     link: Option<&payload::Link>,
     unresponsive: bool,
-) -> payload::Standing {
+) -> payload::Automation {
     if !meta.managed {
-        payload::Standing::Unmanaged
+        payload::Automation::Unmanaged
     } else if unresponsive {
-        payload::Standing::Unresponsive
-    } else if meta.automated && link.is_some_and(|link| link.waiting_for.is_some()) {
-        payload::Standing::Unreachable
-    } else if meta.stream_armed || !meta.automated {
-        payload::Standing::Paused
+        payload::Automation::Unresponsive
+    } else if meta.eligible && link.is_some_and(|link| link.waiting_for.is_some()) {
+        payload::Automation::Unreachable
+    } else if meta.stream_armed || !meta.eligible {
+        payload::Automation::Paused
     } else {
-        payload::Standing::Automated
+        payload::Automation::Automated
     }
 }
 
-/// Keep the published `standing` in step with the link, the automation
-/// flags and whether a profile's last action failed.
+/// Keep the published `automation` in step with the link, the two
+/// flags it is derived from and whether a profile's last action failed.
 #[expect(
     clippy::type_complexity,
     reason = "bevy system: its Query types spell out the components it reads"
 )]
-pub(super) fn derive_standing(
+pub(super) fn derive_automation(
     mut q: Query<(
         &mut State<payload::Meta>,
         Option<&State<payload::Link>>,
@@ -53,29 +53,29 @@ pub(super) fn derive_standing(
     )>,
 ) {
     for (mut meta, link, unresponsive) in &mut q {
-        let now = standing(&meta, link.map(|link| &link.0), unresponsive);
-        if meta.standing != now {
-            meta.standing = now;
+        let now = automation(&meta, link.map(|link| &link.0), unresponsive);
+        if meta.automation != now {
+            meta.automation = now;
         }
     }
 }
 
-/// Keep the published `automated` flag — and the `automate_when`
+/// Keep the published `eligible` flag — and the `automate_when`
 /// projection clients read — in step with profile edits and input
 /// changes.
-pub(super) fn derive_automated(
+pub(super) fn derive_eligible(
     mut q: Query<(&mut State<payload::Meta>, Option<&State<payload::Input>>)>,
     profile_index: Res<ProfileIndex>,
     bodies: Query<&ProfileBody>,
 ) {
     for (mut meta, input) in &mut q {
         let when = resolve_automate_when(&meta, &profile_index, &bodies);
-        let automated = is_automated(&meta, input.map(|input| &input.0), when);
+        let eligible = is_eligible(&meta, input.map(|input| &input.0), when);
         if meta.automate_when != when {
             meta.automate_when = when;
         }
-        if meta.automated != automated {
-            meta.automated = automated;
+        if meta.eligible != eligible {
+            meta.eligible = eligible;
         }
     }
 }
@@ -125,10 +125,10 @@ pub(super) fn publish_wake_list(
     }
 }
 
-/// Publish the shortest enabled greeter idle timeout across automated TVs
+/// Publish the shortest enabled greeter idle timeout across eligible TVs
 /// (`{seconds}`, 0 = disabled) — the cached key `tisvlay-greeter` sizes its
-/// `ext-idle-notify` registration from. Runs after `derive_automated`, so
-/// `meta.automated` is this step's verdict.
+/// `ext-idle-notify` registration from. Runs after `derive_eligible`, so
+/// `meta.eligible` is this step's verdict.
 pub(super) fn publish_greeter_timeout(
     mut outbox: ResMut<Outbox>,
     site: Res<Site>,
@@ -139,7 +139,7 @@ pub(super) fn publish_greeter_timeout(
 ) {
     let mut timeout = 0u64;
     for meta in &q {
-        if !meta.automated {
+        if !meta.eligible {
             continue;
         }
         let seconds = resolve_system_field(Some(&meta.0), &profile_index, &bodies, |body| {

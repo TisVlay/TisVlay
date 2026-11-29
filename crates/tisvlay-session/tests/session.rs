@@ -359,7 +359,7 @@ async fn gateway_isolates_the_user_subtree() {
     assert!(alive, "second session service declares its own liveliness");
 }
 
-/// Lock/unlock drive the hard-default user actions on every automated TV,
+/// Lock/unlock drive the hard-default user actions on every eligible TV,
 /// with the observability tap on the system socket.
 #[tokio::test(flavor = "multi_thread")]
 async fn lock_and_unlock_dispatch_default_actions() {
@@ -1921,7 +1921,7 @@ async fn the_remote_power_key_requests_a_lock_without_automation() {
         .await
         .expect("primary ok");
     wait_tv_state(&sub, &rig.site, tv, "meta/config", |v| {
-        v["automated"] == false
+        v["eligible"] == false
     })
     .await;
     create_and_assign(

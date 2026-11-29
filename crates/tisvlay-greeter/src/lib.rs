@@ -2,7 +2,7 @@
 //!
 //! Runs inside the greeter session and watches the greeter compositor's
 //! `ext-idle-notify-v1`. Idle/resume edges become `{idle}` puts on
-//! `tisvlay/<site>/greeter/idle`; the daemon maps them to each automated
+//! `tisvlay/<site>/greeter/idle`; the daemon maps them to each eligible
 //! TV's system-profile `on_idle_timeout` / `on_idle_resume`. This is the
 //! only component running before login, so it's what protects an OLED
 //! panel at an unattended login screen.

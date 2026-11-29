@@ -490,10 +490,10 @@ pub(super) fn publish_dispatch_failed(
 }
 
 /// Map system events (DPMS, sleep, greeter idle) through the profile onto
-/// every automated TV — screen actions ride the reliable tier, and
+/// every eligible TV — screen actions ride the reliable tier, and
 /// wake-capable power/screen-on reach even disconnected TVs via the wake
 /// dial. Connector-scoped events apply only to TVs matched to exactly
-/// that connector; global events (no connector) reach every automated
+/// that connector; global events (no connector) reach every eligible
 /// TV.
 #[expect(
     clippy::type_complexity,
@@ -535,7 +535,7 @@ pub(super) fn dispatch_system_events(
             {
                 continue;
             }
-            if meta.is_some_and(|m| !m.automated) {
+            if meta.is_some_and(|m| !m.eligible) {
                 tracing::debug!(tv = %id.0, ?event, "automation gated off");
                 continue;
             }
@@ -619,7 +619,7 @@ pub(super) fn dispatch_system_events(
 
 /// This step's going-off events: run each one's system-profile sleep for a
 /// managed TV, never while a stream arms the TV. The TV powering off by
-/// itself is also gated on the TV's input (`automated`), since it says
+/// itself is also gated on the TV's input (`eligible`), since it says
 /// nothing about the PC unless the TV was showing it; the remote's power
 /// key is addressed to the PC, so it isn't. Also reports a sleep the daemon
 /// couldn't take as `event/dispatch-failed`.
@@ -672,7 +672,7 @@ pub(super) fn dispatch_going_off(
             tracing::debug!(%tv, ?event, "not managed");
             continue;
         }
-        if event == GoingOffEvent::TvPowerOff && meta.is_some_and(|m| !m.automated) {
+        if event == GoingOffEvent::TvPowerOff && meta.is_some_and(|m| !m.eligible) {
             tracing::debug!(%tv, ?event, "automation gated off");
             continue;
         }

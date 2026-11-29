@@ -457,19 +457,19 @@ tray-start:
 # A daemon, a session service and a tray of their own, under
 # target/tray-stage and apart from the dev stack's and the packaged ones:
 # their own sockets, nothing kept, and one TV on the mock backend, put into
-# the standing asked for (automated, paused, unreachable, unresponsive, unmanaged), or
+# the state asked for (automated, paused, unreachable, unresponsive, unmanaged), or
 # `no-daemon` for a tray whose daemon has gone. Look for a second tray icon
 # on the panel. Ctrl-C ends it all.
 #
-# Stage a mock TV in a standing, for a look at the tray's icon
+# Stage a mock TV with its automation in a given state, for a look at the tray's icon
 [group('dev')]
-tray-stage standing="automated":
+tray-stage automation="automated":
     #!/usr/bin/env bash
     set -euo pipefail
-    case "{{ standing }}" in
+    case "{{ automation }}" in
         automated | paused | unreachable | unresponsive | unmanaged | no-daemon) ;;
         *)
-            echo "tray-stage: the standing is automated, paused, unreachable, unresponsive, unmanaged or no-daemon, not '{{ standing }}'" >&2
+            echo "tray-stage: the automation is automated, paused, unreachable, unresponsive, unmanaged or no-daemon, not '{{ automation }}'" >&2
             exit 2
             ;;
     esac
@@ -493,11 +493,11 @@ tray-stage standing="automated":
     # Only the unresponsive stage's mock ignores a blank: the stock profile
     # blanks a TV as a stream starts, which would break the paused one too.
     ignores=false
-    if [ "{{ standing }}" = unresponsive ]; then ignores=true; fi
+    if [ "{{ automation }}" = unresponsive ]; then ignores=true; fi
     params='{"address":"mock://stage","pairing":"accept","ignore_blank":'"$ignores"'}'
     tv=$(cli pair "Stage" --vendor mock --params "$params" | tail -1)
-    until_ok cli standing "$tv"
-    case "{{ standing }}" in
+    until_ok cli automation "$tv"
+    case "{{ automation }}" in
         unmanaged) cli managed "$tv" off ;;
         paused)
             until_ok cli stream status
@@ -519,11 +519,11 @@ tray-stage standing="automated":
         no-daemon) kill "$daemon" ;;
         automated) ;;
     esac
-    echo "Staged: {{ standing }}. The icons are in $stage/tray-icons; Ctrl-C ends it."
-    if [ "{{ standing }}" != no-daemon ]; then
+    echo "Staged: {{ automation }}. The icons are in $stage/tray-icons; Ctrl-C ends it."
+    if [ "{{ automation }}" != no-daemon ]; then
         # The daemon's own word for it, once it has settled.
         sleep 4
-        cli standing "$tv"
+        cli automation "$tv"
     fi
     wait
 
