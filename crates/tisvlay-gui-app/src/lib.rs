@@ -4127,6 +4127,235 @@ mod tests {
         watcher_refreshes_services_and_models().await;
     }
 
+    /// A daemon and a session on temp sockets, each holding a profile with
+    /// one field set, and a window over their clients.
+    struct ProfileBench {
+        daemon: Arc<DaemonClient>,
+        client: SessionClient,
+        session: Arc<RwLock<Option<SessionClient>>>,
+        editor: ProfileEditor,
+        app: AppWindow,
+        system_source: uuid::Uuid,
+        user_source: uuid::Uuid,
+        _stacks: (tisvlay_daemon::Stack, tisvlay_session::SessionStack),
+        _directory: tempfile::TempDir,
+    }
+
+    async fn profile_bench() -> ProfileBench {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let user_socket = directory.path().join("session.sock");
+        let (connector, discovery, _mock) = tisvlay_mock::new_test_parts();
+        let stack = tisvlay_daemon::serve(
+            &socket,
+            "main",
+            vec![
+                tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                    .with_discovery(Arc::new(discovery)),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        let session_stack = tisvlay_session::serve(tisvlay_session::SessionOptions {
+            system_socket: socket.clone(),
+            user_socket: user_socket.clone(),
+            site: "main".into(),
+            store: None,
+            sunshine: tisvlay_session::sunshine::StaticProbe::absent(),
+        })
+        .await
+        .unwrap();
+        ENDPOINTS.get_or_init(|| Endpoints {
+            system_socket: socket.clone(),
+            user_socket: user_socket.clone(),
+            site: "main".into(),
+        });
+        let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
+        let client = SessionClient::connect(&user_socket, "main").await.unwrap();
+        let mut watcher =
+            tisvlay::StateWatcher::new(&daemon, Some(&client), None, Default::default());
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !(daemon.is_available() && client.is_available()) {
+                watcher.next().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        let system_source = daemon.create_system_profile("Source").await.unwrap();
+        daemon
+            .update_system_profile(
+                system_source,
+                tisvlay::SystemProfileBody {
+                    name: "Source".into(),
+                    idle_timeout_seconds: Some(90),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let user_source = client.create_user_profile("Source").await.unwrap();
+        client
+            .update_user_profile(
+                user_source,
+                tisvlay::UserProfileBody {
+                    name: "Source".into(),
+                    locked_idle_timeout_seconds: Some(120),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        ProfileBench {
+            daemon,
+            session: Arc::new(RwLock::new(Some(client.clone()))),
+            client,
+            editor: new_editor(),
+            app: AppWindow::new().unwrap(),
+            system_source,
+            user_source,
+            _stacks: (stack, session_stack),
+            _directory: directory,
+        }
+    }
+
+    /// Whether the editor shows the field the bench's source profile of
+    /// `kind` sets, as set.
+    fn shows_copied_field(app: &AppWindow, kind: ProfileKind) -> bool {
+        let (field, value) = match kind {
+            ProfileKind::System => ("idle_timeout_seconds", 90),
+            _ => ("locked_idle_timeout_seconds", 120),
+        };
+        app.global::<Profiles>()
+            .get_editor_fields()
+            .iter()
+            .find(|row| row.field_name == field)
+            .is_some_and(|row| row.is_locally_set && row.number_value == value)
+    }
+
+    /// A copy opens showing the values it copied, through the window's own
+    /// callbacks and watch loop.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_duplicated_profile_opens_with_its_copied_values() {
+        let bench = profile_bench().await;
+        let app = &bench.app;
+        let tray = Arc::new(RwLock::new(None));
+        let nav = nav::wire(
+            app,
+            bench.daemon.clone(),
+            bench.session.clone(),
+            bench.editor.clone(),
+        );
+        register_callbacks(
+            app,
+            bench.daemon.clone(),
+            bench.session.clone(),
+            tray.clone(),
+            Reconcilers::default(),
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(None)),
+            bench.editor.clone(),
+            &nav,
+        );
+        let _watch = tokio::spawn(state_watch::watch(
+            bench.daemon.clone(),
+            bench.session.clone(),
+            tray,
+            Reconcilers::default(),
+            app.as_weak(),
+            Arc::new(std::sync::RwLock::new(Vec::new())),
+            bench.editor.clone(),
+        ));
+
+        let profiles = app.global::<Profiles>();
+        for (kind, source) in [
+            (ProfileKind::System, bench.system_source),
+            (ProfileKind::User, bench.user_source),
+        ] {
+            for round in 0..10 {
+                let before = profiles.get_selected_uuid();
+                // Emptied, so only this copy's rows can satisfy the wait.
+                profiles.set_editor_fields(ModelRc::default());
+                profiles.invoke_confirm_duplicate(
+                    kind,
+                    source.to_string().into(),
+                    format!("Copy {round}").into(),
+                );
+                wait_for_ui(app, move |app| {
+                    app.global::<Profiles>().get_selected_uuid() != before
+                        && shows_copied_field(app, kind)
+                });
+            }
+        }
+    }
+
+    /// The order a create or duplicate takes when the rpc's reply outruns
+    /// the new profile's sample: the profile is selected with its body
+    /// unknown, then its added event lands.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_selected_profile_redraws_when_its_added_event_lands() {
+        let bench = profile_bench().await;
+        let mut watcher = tisvlay::StateWatcher::new(
+            &bench.daemon,
+            Some(&bench.client),
+            None,
+            Default::default(),
+        );
+
+        let system_copy = bench
+            .daemon
+            .duplicate_system_profile(bench.system_source, "Copy")
+            .await
+            .unwrap();
+        let user_copy = bench
+            .client
+            .duplicate_user_profile(bench.user_source, "Copy")
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while bench.daemon.get_system_profile(system_copy).is_none()
+                || bench.client.get_user_profile(user_copy).is_none()
+            {
+                watcher.next().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+
+        bench.editor.lock().selection = profiles::Selection {
+            kind: Some(EditorKind::System),
+            uuid: Some(system_copy),
+        };
+        profiles::handle_system_added(
+            bench.editor.clone(),
+            bench.daemon.clone(),
+            bench.session.clone(),
+            bench.app.as_weak(),
+            system_copy,
+        )
+        .await;
+        wait_for_ui(&bench.app, |app| {
+            shows_copied_field(app, ProfileKind::System)
+        });
+
+        bench.editor.lock().selection = profiles::Selection {
+            kind: Some(EditorKind::User),
+            uuid: Some(user_copy),
+        };
+        profiles::handle_user_added(
+            bench.editor.clone(),
+            bench.daemon.clone(),
+            bench.session.clone(),
+            bench.app.as_weak(),
+            user_copy,
+        )
+        .await;
+        wait_for_ui(&bench.app, |app| shows_copied_field(app, ProfileKind::User));
+    }
+
     fn outcome(
         file: &str,
         result: Option<tisvlay::Result<tisvlay::ReloadReport>>,
