@@ -102,9 +102,19 @@ async fn sdk_mirrors_rpcs_and_watches() {
 
     // Writes round-trip and land back in the mirror.
     daemon.set_volume(tv, 12).await.unwrap();
+    // Each fact asserted below is its own key, and keys arrive in no
+    // order: wait for all of them, not for the volume alone.
     wait_for(&daemon, |tvs| {
-        tvs.iter()
-            .any(|info| info.uuid == tv && info.volume == Some(12))
+        tvs.iter().any(|info| {
+            info.uuid == tv
+                && info.volume == Some(12)
+                && info
+                    .capabilities
+                    .contains(tisvlay_core::Capabilities::VOLUME)
+                && info.power_state == tisvlay_core::PowerState::Active
+                && !info.vendor_config.is_empty()
+                && !info.primary_descriptor.is_empty()
+        })
     })
     .await;
     let info = daemon
@@ -153,7 +163,14 @@ async fn sdk_mirrors_rpcs_and_watches() {
         ))
     );
 
-    assert!(session.is_available());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !session.is_available() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "session never became available"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let user_profile = session.create_user_profile("Quiet").await.unwrap();
     session
         .set_tv_user_profile(tv, Some(user_profile))
@@ -161,12 +178,15 @@ async fn sdk_mirrors_rpcs_and_watches() {
         .unwrap();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        if session.get_tv_user_profile(tv) == Some(user_profile) {
+        // The assignment and the profile's body are two keys.
+        if session.get_tv_user_profile(tv) == Some(user_profile)
+            && session.get_user_profile(user_profile).is_some()
+        {
             break;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "assignment never mirrored"
+            "assignment and profile never mirrored"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }

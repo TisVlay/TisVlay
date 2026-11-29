@@ -38,13 +38,17 @@ Three checks take minutes cold or need the network, so they run as CI jobs rathe
 
 - **Docs-only:** `docs/`, `.claude/`, the root `README.md`, `LICENSE`, `.config/.readthedocs.yaml`, and the guide, security policy and templates under `.github/` (not its workflows or `dependabot.yml`). Crate READMEs don't count: each is its crate's rustdoc, and its examples run as doctests.
 - **Book inputs:** `docs/book/`, `docs/screenshots/`, `docs/artwork/`, the root `README.md` (the book's introduction includes it) and `.config/.readthedocs.yaml`.
+- **Packaging inputs:** the `justfile`, `packaging/`, any `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, and the `ci`, `build-packages` and `release` workflows.
 
 | Change | Jobs |
 |---|---|
 | Docs-only | `checks` (file checks, typos and the workflow linters) |
 | Docs-only, touching the book | `checks`, `docs` |
 | Anything else | `checks`, `ci`, `msrv`, `features`, `docs` |
+| Touching a packaging input | also `packages`: the packages and their SBOMs build as the release builds them, unsigned, on both architectures (`just package-all`, `just sbom-check`) |
 | Draft PR | `checks` only; marking it ready starts the full run |
+
+A tag is otherwise the first to find that the packages no longer build, which is what `packages` is for. Its steps and tool pins are those of the `build` job in `build-packages.yml`, kept in step by hand: that workflow can't be called from `ci.yml`, since its signing jobs ask for a token `ci.yml` doesn't grant.
 
 If the diff can't be computed, everything runs. A new push to a PR cancels its in-progress run; pushes to main never cancel each other. The `CI result` job fails if any job failed or was cancelled, and counts gated-off jobs as passing, so it's the one check to require if main gets branch protection.
 

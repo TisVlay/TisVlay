@@ -173,6 +173,26 @@ impl CliDaemon {
         created.id.to_string()
     }
 
+    /// Wait until `list` reports the TV's name and whether it's managed.
+    /// Their rpcs answer before the daemon publishes the change, and the
+    /// getters answer by rpc, so only `list` shows what a cache holds.
+    async fn until_listed(&self, tv: &str, name: &str, managed: bool) {
+        let deadline = tokio::time::Instant::now() + SETTLE;
+        loop {
+            let state = self.json(&["list"]).await;
+            if state[tv]["meta/identity"]["name"] == name
+                && state[tv]["meta/config"]["managed"] == managed
+            {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{tv} never listed as {name:?}, managed {managed}: {state}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
     /// Wait until `list` reports the TV's link down.
     async fn until_disconnected(&self, tv: &str) {
         let deadline = tokio::time::Instant::now() + SETTLE;
@@ -231,6 +251,7 @@ async fn tv_attributes_set_read_back_and_toggle() {
     assert_eq!(rig.success(&["managed", tv]).await, "off\n");
     assert_eq!(rig.json(&["managed", tv]).await, false);
 
+    rig.until_listed(tv, "Renamed office", false).await;
     let state = rig.json(&["list"]).await;
     assert_eq!(state[tv]["meta/identity"]["name"], "Renamed office");
     assert_eq!(state[tv]["state/volume"]["level"], 64);

@@ -11,6 +11,7 @@ Items that aren't bugs but represent fragility, suboptimal patterns, or deferred
 ## Testing
 
 - [Intermittent test failures (a session screencast test, a GUI callbacks test)](intermittent-tests.md)
+- [Reads of a client's mirror that an rpc's answer can outrun (the window's fetch after creating a profile; two session tests that sleep)](mirror-reads-behind-an-rpc.md)
 - [Stream detectors not yet field-validated (krdp, RustDesk, PipeWire, logind)](stream-detector-validation.md)
 - [An LG C3 may ignore CEC `<Standby>` just after waking (unconfirmed)](cec-standby-ignored-after-wake.md)
 
@@ -30,6 +31,7 @@ Items that aren't bugs but represent fragility, suboptimal patterns, or deferred
 - [Slint `unstable-winit-030` feature dependency](slint-unstable-winit-030.md)
 - [Slint `ComboBox` dropdown clipped by the window](slint-combobox-popup-clipped.md)
 - [Slint compiler/runtime gotchas hit building the GUI (all worked around)](slint-gotchas.md)
+- [`ThemedSwitch` writes its own value, so a switch can stop following its setting (found in CtrlAssist's copy; five uses here unchecked)](themed-switch-own-value.md)
 
 ## Packaging & deployment
 

@@ -1028,16 +1028,18 @@ fn prepare_editor_rows(
 /// `ModelRc`); the `ModelRc::new` step happens inside the event-loop
 /// closure since `ModelRc` is `!Send`. Mirrors the
 /// `TvViewRaw → TvViewModel` pattern in `state.rs`.
+///
+/// The hop is queued with the editor still locked, so pushes reach the
+/// event loop in the order their rows were built: two tasks pushing at
+/// once can't leave the older state's rows showing.
 fn push_editor_rows(
     editor: &ProfileEditor,
     app_weak: slint::Weak<AppWindow>,
     kind: EditorKind,
     uuid: Uuid,
 ) {
-    let prepared = {
-        let mut state = editor.lock();
-        prepare_editor_rows(&mut state, kind, uuid)
-    };
+    let mut state = editor.lock();
+    let prepared = prepare_editor_rows(&mut state, kind, uuid);
 
     on_ui(&app_weak, move |app| {
         let profiles = app.global::<Profiles>();
@@ -1390,6 +1392,23 @@ fn refresh_editor_if_selected(editor: &ProfileEditor, app_weak: slint::Weak<AppW
     push_editor_rows(editor, app_weak, kind, uuid);
 }
 
+/// Rebuild the editor rows if `(kind, uuid)` is the current selection.
+fn refresh_editor_if_showing(
+    editor: &ProfileEditor,
+    app_weak: slint::Weak<AppWindow>,
+    kind: EditorKind,
+    uuid: Uuid,
+) {
+    let showing = editor.lock().selection
+        == Selection {
+            kind: Some(kind),
+            uuid: Some(uuid),
+        };
+    if showing {
+        push_editor_rows(editor, app_weak, kind, uuid);
+    }
+}
+
 /// Handle a `SystemProfileChanged(uuid)` signal: refresh the cached
 /// body (or the default-body slot if it's the reserved UUID) and, if
 /// the changed profile is the current selection, rebuild the editor
@@ -1439,7 +1458,9 @@ pub(crate) async fn handle_system_changed(
 /// hit the cache without a fetch, and select it again if it was the
 /// selection when it left (see [`ProfileEditorState::held`]). The master
 /// list redraws in the watch loop's render (`state_watch.rs`); the editor
-/// doesn't redraw here otherwise.
+/// redraws only when the profile is already the selection, which a create
+/// or duplicate makes it when the rpc's reply outruns the profile's
+/// sample: its rows were then built without the body.
 pub(crate) async fn handle_system_added(
     editor: ProfileEditor,
     daemon: Arc<DaemonClient>,
@@ -1454,6 +1475,7 @@ pub(crate) async fn handle_system_added(
             // routes it to the inherit-chain slot so inheriting rows
             // stop resolving against the built-in fallback.
             editor.lock().system.cache_body(uuid, body);
+            refresh_editor_if_showing(&editor, app_weak.clone(), EditorKind::System, uuid);
         }
         None => {
             // Non-fatal — the next select on this UUID will re-fetch
@@ -1532,6 +1554,7 @@ pub(crate) async fn handle_user_added(
         match fetch_user_profile_body(client, uuid).await {
             Some(body) => {
                 editor.lock().user.cache_body(uuid, body);
+                refresh_editor_if_showing(&editor, app_weak.clone(), EditorKind::User, uuid);
             }
             None => {
                 debug!(uuid = %uuid, "Added user profile body not in the mirror yet");
@@ -2267,12 +2290,11 @@ pub(crate) async fn dispatch_select_after_create(
     kind: EditorKind,
     uuid: Uuid,
 ) {
-    // Eager fetch so the auto-select doesn't race the
-    // `*ProfileAdded` signal-handler's cache insert. The fetch
-    // result is mirrored straight into the editor cache; the
-    // subsequent `select` call still runs the lazy-prime branch
-    // (and finds the cache populated, so it skips the second
-    // fetch).
+    // Eager fetch, so that the `select` below usually finds the body
+    // cached and skips its own. The rpc's reply can outrun the
+    // profile's sample, and then both fetches miss: the rows are built
+    // without the body, and the `*ProfileAdded` handler redraws them
+    // once it has cached it.
     match kind {
         EditorKind::System => {
             if let Some(body) = fetch_system_profile_body(&daemon, uuid).await {
