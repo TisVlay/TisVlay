@@ -87,7 +87,8 @@ preremove = "packaging/scripts/preremove.sh"
 # `overrides.rpm` is the field nfpm applies per `--packager`.
 [package.metadata.nfpm.overrides.deb]
 depends = [
-    "libc6",
+    # The floor `glibc_baseline` in the justfile builds for.
+    "libc6 (>= 2.39)",
     "libfontconfig1",
     "libgl1",
     "libegl1",
@@ -108,7 +109,7 @@ suggests = ["gnome-shell-extension-appindicator"]
 
 [package.metadata.nfpm.overrides.rpm]
 depends = [
-    "glibc",
+    "glibc >= 2.39",
     "fontconfig",
     "mesa-libGL",
     "mesa-libEGL",
@@ -131,7 +132,7 @@ suggests = ["gnome-shell-extension-appindicator"]
 # packaging/README instead.
 [package.metadata.nfpm.overrides.archlinux]
 depends = [
-    "glibc",
+    "glibc>=2.39",
     "fontconfig",
     "libglvnd",
     "wayland",
