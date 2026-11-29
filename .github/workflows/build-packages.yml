@@ -26,7 +26,9 @@ jobs:
   # One leg per architecture, each natively on its own runner (`just
   # package-*` targets the host's architecture). Zig still pins the glibc
   # baseline; building natively avoids cross sysroots for the GUI's
-  # fontconfig link.
+  # fontconfig link. ci.yml's `packages` job repeats these steps up to
+  # SBOMs on a PR that touches what the packages are built from; keep its
+  # pins in step with these.
   build:
     strategy:
       matrix:
