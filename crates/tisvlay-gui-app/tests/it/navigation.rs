@@ -2474,6 +2474,65 @@ fn a_column_request_for_the_sidebar_isnt_answered_by_a_tv_list_with_no_selection
     );
 }
 
+/// The sidebar's rows for the managed TVs are on the rail between About
+/// and Reload, an unmanaged TV's having none, and Return on one opens
+/// TVs with its TV selected.
+#[test]
+fn the_sidebars_tv_rows_are_on_the_rail_and_open_their_tv() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_daemon_available(true);
+    let tv = |uuid: &str, managed: bool, automation: &str| TvViewModel {
+        uuid: SharedString::from(uuid),
+        name: SharedString::from(format!("TV {uuid}")),
+        connected: true,
+        managed,
+        automation: SharedString::from(automation),
+        ..Default::default()
+    };
+    app.set_tvs(ModelRc::new(VecModel::from(vec![
+        tv("tv-1", true, "automated"),
+        tv("tv-2", false, "unmanaged"),
+        tv("tv-3", true, "paused"),
+    ])));
+    app.set_active_pane(Pane::Settings);
+    bind_key_router(&app);
+    let navigated = record_navigation(&app);
+
+    // Down the rail from Settings: About, the first TV's row, past the
+    // unmanaged TV to the third's, then Reload.
+    press(&app, Key::Tab);
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "sidebar-about"));
+    press(&app, Key::DownArrow);
+    assert!(
+        ring_on(&app, "sidebar-tv-tv-1"),
+        "past About, the first row"
+    );
+    press(&app, Key::DownArrow);
+    assert!(
+        ring_on(&app, "sidebar-tv-tv-3"),
+        "an unmanaged TV has no row to stop on"
+    );
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "sidebar-reload"));
+    // And back up the same way.
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "sidebar-tv-tv-3"));
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "sidebar-tv-tv-1"));
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "sidebar-about"));
+
+    // Return on a row opens TVs on its TV.
+    press(&app, Key::DownArrow);
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "sidebar-tv-tv-3"));
+    press(&app, Key::Return);
+    assert_eq!(navigated.borrow().last(), Some(&Pane::Tvs));
+    assert_eq!(app.get_selected_tv_index(), 2);
+}
+
 #[test]
 fn the_rail_stops_at_both_ends_and_the_couch_cycle_wraps() {
     i_slint_backend_testing::init_no_event_loop();
