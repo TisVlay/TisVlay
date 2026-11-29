@@ -143,7 +143,7 @@ pub struct SetScreen {
     #[serde(default)]
     pub restore_input: bool,
     /// A profile asked, not a person: if the action doesn't take effect,
-    /// the TV's standing says so (`payload::Standing::Broken`). Manual
+    /// the TV's standing says so (`payload::Standing::Unresponsive`). Manual
     /// clients leave it false.
     #[serde(default)]
     pub from_profile: bool,

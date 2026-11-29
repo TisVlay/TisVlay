@@ -112,7 +112,7 @@ async fn sdk_mirrors_rpcs_and_watches() {
                     .capabilities
                     .contains(tisvlay_core::Capabilities::VOLUME)
                 && info.power_state == tisvlay_core::PowerState::Active
-                && info.standing == tisvlay::Standing::Following
+                && info.standing == tisvlay::Standing::Automated
                 && !info.vendor_config.is_empty()
                 && !info.primary_descriptor.is_empty()
         })

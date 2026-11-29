@@ -245,7 +245,7 @@ pub struct Meta {
 }
 
 /// How a TV's automation stands, on [`Meta::standing`]: the worst that
-/// applies, from [`Self::Broken`] down. `Ord` follows that order, so the
+/// applies, from [`Self::Unresponsive`] down. `Ord` follows that order, so the
 /// worst of several TVs is their maximum.
 #[derive(
     Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash,
@@ -257,16 +257,16 @@ pub enum Standing {
     #[default]
     Unmanaged,
     /// Automated and reachable: nothing to say.
-    Following,
+    Automated,
     /// The automation is suspended on purpose: a stream arms the TV, or
     /// the TV is on another input than its primary.
-    Held,
+    Paused,
     /// The next action can't land: an automated TV waits for its network
     /// or its device.
-    Blocked,
+    Unreachable,
     /// The last action a profile took on the TV didn't take effect. It
     /// lasts until an action on the TV does.
-    Broken,
+    Unresponsive,
 }
 
 impl Standing {
@@ -274,10 +274,10 @@ impl Standing {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Unmanaged => "unmanaged",
-            Self::Following => "following",
-            Self::Held => "held",
-            Self::Blocked => "blocked",
-            Self::Broken => "broken",
+            Self::Automated => "automated",
+            Self::Paused => "paused",
+            Self::Unreachable => "unreachable",
+            Self::Unresponsive => "unresponsive",
         }
     }
 }
@@ -298,7 +298,7 @@ impl Meta {
             stream_armed: false,
             // What the derive pass makes of the two flags above.
             standing: if managed {
-                Standing::Following
+                Standing::Automated
             } else {
                 Standing::Unmanaged
             },

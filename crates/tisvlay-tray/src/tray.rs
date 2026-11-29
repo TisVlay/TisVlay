@@ -792,16 +792,16 @@ fn status_line(label: &str, icon: &[&str]) -> MenuItem<TvTray> {
     .into()
 }
 
-/// A TV's standing in words, where it isn't simply following: for its
+/// A TV's standing in words, where it isn't simply automated: for its
 /// line in the tooltip and the head of its menu.
 fn standing_words(tv: &TvView) -> Option<&'static str> {
     match tv.standing {
-        payload::Standing::Broken => Some("the last action didn't take effect"),
-        payload::Standing::Blocked => Some("can't be reached"),
-        payload::Standing::Held if tv.stream_armed => Some("held by a stream"),
-        payload::Standing::Held => Some("held on another input"),
+        payload::Standing::Unresponsive => Some("the last action didn't take effect"),
+        payload::Standing::Unreachable => Some("can't be reached"),
+        payload::Standing::Paused if tv.stream_armed => Some("paused by a stream"),
+        payload::Standing::Paused => Some("paused on another input"),
         payload::Standing::Unmanaged => Some("unmanaged"),
-        payload::Standing::Following => None,
+        payload::Standing::Automated => None,
     }
 }
 
@@ -1155,11 +1155,11 @@ mod tests {
         connected.volume = Some(42);
         connected.muted = Some(true);
         connected.backlight = Some(50);
-        connected.standing = payload::Standing::Following;
+        connected.standing = payload::Standing::Automated;
         let down = TvView {
             name: "Bedroom".into(),
             connected: false,
-            standing: payload::Standing::Following,
+            standing: payload::Standing::Automated,
             ..Default::default()
         };
         let mut tray = tray_with(&[(connected_id, connected), (down_id, down)]);
@@ -1178,7 +1178,7 @@ mod tests {
         let waiting = TvView {
             name: "Den".into(),
             waiting_for: Some(payload::LinkWait::Device),
-            standing: payload::Standing::Blocked,
+            standing: payload::Standing::Unreachable,
             ..Default::default()
         };
         let mut tray = tray_with(&[(Uuid::from_u128(3), waiting)]);
@@ -1222,20 +1222,20 @@ mod tests {
             (&[][..], None),
             (&[Standing::Unmanaged][..], None),
             (
-                &[Standing::Unmanaged, Standing::Following][..],
-                Some(Badge::Following),
+                &[Standing::Unmanaged, Standing::Automated][..],
+                Some(Badge::Automated),
             ),
             (
-                &[Standing::Following, Standing::Held][..],
-                Some(Badge::Held),
+                &[Standing::Automated, Standing::Paused][..],
+                Some(Badge::Paused),
             ),
             (
-                &[Standing::Held, Standing::Blocked, Standing::Following][..],
-                Some(Badge::Blocked),
+                &[Standing::Paused, Standing::Unreachable, Standing::Automated][..],
+                Some(Badge::Unreachable),
             ),
             (
-                &[Standing::Blocked, Standing::Broken][..],
-                Some(Badge::Broken),
+                &[Standing::Unreachable, Standing::Unresponsive][..],
+                Some(Badge::Unresponsive),
             ),
         ] {
             let tray = with(standings);
@@ -1250,12 +1250,12 @@ mod tests {
 
         // No daemon outranks every standing, but only once a view has
         // been taken: before that nothing is known of it.
-        let mut away = with(&[Standing::Broken]);
+        let mut away = with(&[Standing::Unresponsive]);
         away.view.daemon_alive = false;
         assert_eq!(away.badge(), Some(Badge::NoDaemon));
         away.heard = false;
         assert_eq!(away.badge(), None);
-        let mut other = with(&[Standing::Following]);
+        let mut other = with(&[Standing::Automated]);
         other.view.daemon_mismatch = Some("99.0.0".into());
         assert_eq!(other.badge(), Some(Badge::NoDaemon));
     }
@@ -1266,7 +1266,7 @@ mod tests {
     fn the_icon_is_the_composed_file_where_one_was_made() {
         let mut tray = tray_with(&[(
             Uuid::from_u128(1),
-            standing_tv("Den", payload::Standing::Held, true),
+            standing_tv("Den", payload::Standing::Paused, true),
         )]);
         tray.view.daemon_alive = true;
         assert_eq!(tray.icon_theme_path(), "");
@@ -1275,8 +1275,8 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         tray.compose_icons(dir.path());
-        if dir.path().join("tisvlay-held.svg").exists() {
-            assert_eq!(tray.icon_name(), "tisvlay-held");
+        if dir.path().join("tisvlay-paused.svg").exists() {
+            assert_eq!(tray.icon_name(), "tisvlay-paused");
             assert_eq!(tray.icon_theme_path(), dir.path().to_string_lossy());
         } else {
             assert_eq!(tray.icon_name(), themes);
@@ -1288,40 +1288,40 @@ mod tests {
     #[test]
     fn a_tvs_row_is_its_standings_glyph() {
         let id = Uuid::from_u128(1);
-        let mut held = standing_tv("Den", payload::Standing::Held, true);
-        held.is_on = true;
-        let mut tray = tray_with(&[(id, held.clone())]);
+        let mut paused = standing_tv("Den", payload::Standing::Paused, true);
+        paused.is_on = true;
+        let mut tray = tray_with(&[(id, paused.clone())]);
         let row = |tray: &TvTray, tv: &TvView| {
             let MenuItem::SubMenu(row) = tray.tv_submenu(id, tv) else {
                 panic!("a TV's entry is a submenu");
             };
             row.icon_name
         };
-        assert!(!row(&tray, &held).starts_with("tisvlay-"));
+        assert!(!row(&tray, &paused).starts_with("tisvlay-"));
 
         let dir = tempfile::tempdir().unwrap();
         tray.compose_icons(dir.path());
-        if dir.path().join("tisvlay-row-held.svg").exists() {
-            assert_eq!(row(&tray, &held), "tisvlay-row-held");
-            held.is_on = false;
-            assert_eq!(row(&tray, &held), "tisvlay-row-held-off");
+        if dir.path().join("tisvlay-row-paused.svg").exists() {
+            assert_eq!(row(&tray, &paused), "tisvlay-row-paused");
+            paused.is_on = false;
+            assert_eq!(row(&tray, &paused), "tisvlay-row-paused-off");
         }
     }
 
     /// A TV's standing leads its menu and follows its name in the tooltip,
-    /// in words, where it isn't simply following.
+    /// in words, where it isn't simply automated.
     #[test]
     fn a_tvs_standing_is_said_in_words() {
         use payload::Standing;
         for (standing, stream, words) in [
             (
-                Standing::Broken,
+                Standing::Unresponsive,
                 false,
                 "The last action didn't take effect",
             ),
-            (Standing::Blocked, false, "Can't be reached"),
-            (Standing::Held, true, "Held by a stream"),
-            (Standing::Held, false, "Held on another input"),
+            (Standing::Unreachable, false, "Can't be reached"),
+            (Standing::Paused, true, "Paused by a stream"),
+            (Standing::Paused, false, "Paused on another input"),
         ] {
             let id = Uuid::from_u128(1);
             let mut tray = tray_with(&[(id, standing_tv("Den", standing, stream))]);
@@ -1341,7 +1341,7 @@ mod tests {
             );
         }
         let id = Uuid::from_u128(1);
-        let mut tray = tray_with(&[(id, standing_tv("Den", Standing::Following, false))]);
+        let mut tray = tray_with(&[(id, standing_tv("Den", Standing::Automated, false))]);
         tray.view.daemon_alive = true;
         assert!(tray.tool_tip().description.starts_with("Den:"));
     }

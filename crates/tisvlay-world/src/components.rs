@@ -151,11 +151,11 @@ pub(crate) struct Managed;
 pub(crate) struct ProfileIntent;
 
 /// Marker: the last action a profile took on this TV didn't take effect
-/// (`payload::Standing::Broken`). A failure is an event and this is its
+/// (`payload::Standing::Unresponsive`). A failure is an event and this is its
 /// level; the next action on the TV that does take effect removes it, so
 /// nothing times it out.
 #[derive(Component, Debug)]
-pub(crate) struct Broken;
+pub(crate) struct Unresponsive;
 
 /// Marker: a dial task is in flight right now.
 #[derive(Component, Debug)]

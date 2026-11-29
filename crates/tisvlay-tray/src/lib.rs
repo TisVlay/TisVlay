@@ -297,7 +297,7 @@ async fn follow_services(
             } else {
                 (
                     format!("{name} disconnected"),
-                    icons.badge_icon(Badge::Blocked, "video-display-symbolic"),
+                    icons.badge_icon(Badge::Unreachable, "video-display-symbolic"),
                 )
             };
             notifier.notify(notify::Category::TvConnection, &summary, "", &icon);

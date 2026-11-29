@@ -28,13 +28,13 @@ use tisvlay_protocol::{keys, payload};
 use uuid::Uuid;
 
 use crate::components::{
-    AwaitingDependency, Broken, Clock, ConnectionHandle, DesiredInput, DeviceAvailable, DeviceNode,
+    AwaitingDependency, Clock, ConnectionHandle, DesiredInput, DeviceAvailable, DeviceNode,
     DeviceWatch, DialSeq, DispatchRetry, DispatchVerify, Effect, GoingOff, GoingOffEvent, HeldWake,
     KnownVendors, LastPersisted, LatestDial, Managed, MirrorsConnector, MonitoredInterface, Outage,
     Outbox, PairVerifying, PairingEnroll, PairingFor, PairingIndex, PairingRef, Parked,
     PendingConnect, PowerEdges, ProfileAction, ProfileBody, ProfileId, ProfileIndex, ProfileIntent,
     Reconnecting, RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending, State, StreamArmed,
-    TransportTraits, TvId, TvIndex, VendorRef, WakingInPlace, dependency_absent,
+    TransportTraits, TvId, TvIndex, Unresponsive, VendorRef, WakingInPlace, dependency_absent,
 };
 use crate::events::{
     AckReply, AnyReply, BackendCmd, BackendEvent, DialFailureCause, InEvent, PairingUpdate,
@@ -162,7 +162,7 @@ fn note_origin(e: &mut EntityCommands, from_profile: bool) {
 fn action_failed(e: &mut EntityCommands) {
     e.queue(|mut e: EntityWorldMut| {
         if e.contains::<ProfileIntent>() {
-            e.insert(Broken);
+            e.insert(Unresponsive);
         }
     });
 }
@@ -170,7 +170,7 @@ fn action_failed(e: &mut EntityCommands) {
 /// An action took effect on the TV, whoever sent it: the TV does as it's
 /// told again.
 fn action_took(e: &mut EntityCommands) {
-    e.remove::<Broken>();
+    e.remove::<Unresponsive>();
 }
 
 /// Redial a driven TV whose vendor config just changed. Clearing
@@ -270,7 +270,7 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
             stream_armed: false,
             // derive_standing overwrites it every step.
             standing: if record.managed {
-                payload::Standing::Following
+                payload::Standing::Automated
             } else {
                 payload::Standing::Unmanaged
             },

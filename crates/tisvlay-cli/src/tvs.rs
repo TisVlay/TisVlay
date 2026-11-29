@@ -63,12 +63,12 @@ pub(crate) async fn list(
         let name = identity["name"].as_str().unwrap_or("?");
         let vendor = identity["vendor"].as_str().unwrap_or("?");
         let status = link_status(fields.get("state/link"));
-        // Following is the plain case, and says nothing.
+        // Automated is the plain case, and says nothing.
         let standing = match fields
             .get("meta/config")
             .and_then(|v| v["standing"].as_str())
         {
-            None | Some("following") => String::new(),
+            None | Some("automated") => String::new(),
             Some(standing) => format!(" [{standing}]"),
         };
         // Backend's primary descriptor (LG: IP): the vendor schema's

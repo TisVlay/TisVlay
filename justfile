@@ -457,19 +457,19 @@ tray-start:
 # A daemon, a session service and a tray of their own, under
 # target/tray-stage and apart from the dev stack's and the packaged ones:
 # their own sockets, nothing kept, and one TV on the mock backend, put into
-# the standing asked for (following, held, blocked, broken, unmanaged), or
+# the standing asked for (automated, paused, unreachable, unresponsive, unmanaged), or
 # `no-daemon` for a tray whose daemon has gone. Look for a second tray icon
 # on the panel. Ctrl-C ends it all.
 #
 # Stage a mock TV in a standing, for a look at the tray's icon
 [group('dev')]
-tray-stage standing="following":
+tray-stage standing="automated":
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{ standing }}" in
-        following | held | blocked | broken | unmanaged | no-daemon) ;;
+        automated | paused | unreachable | unresponsive | unmanaged | no-daemon) ;;
         *)
-            echo "tray-stage: the standing is following, held, blocked, broken, unmanaged or no-daemon, not '{{ standing }}'" >&2
+            echo "tray-stage: the standing is automated, paused, unreachable, unresponsive, unmanaged or no-daemon, not '{{ standing }}'" >&2
             exit 2
             ;;
     esac
@@ -490,24 +490,24 @@ tray-stage standing="following":
     "$bin" service session --system-socket "$stage/zenoh.sock" \
         --user-socket "$stage/session.sock" --site stage --ephemeral 2> "$stage/session.log" &
     "$bin" service tray "${at[@]}" --config "$stage/tray.toml" 2> "$stage/tray.log" &
-    # Only the broken stage's mock ignores a blank: the stock profile
-    # blanks a TV as a stream starts, which would break the held one too.
+    # Only the unresponsive stage's mock ignores a blank: the stock profile
+    # blanks a TV as a stream starts, which would break the paused one too.
     ignores=false
-    if [ "{{ standing }}" = broken ]; then ignores=true; fi
+    if [ "{{ standing }}" = unresponsive ]; then ignores=true; fi
     params='{"address":"mock://stage","pairing":"accept","ignore_blank":'"$ignores"'}'
     tv=$(cli pair "Stage" --vendor mock --params "$params" | tail -1)
     until_ok cli standing "$tv"
     case "{{ standing }}" in
         unmanaged) cli managed "$tv" off ;;
-        held)
+        paused)
             until_ok cli stream status
             cli stream start
             ;;
-        blocked)
+        unreachable)
             # A device node the mock can't open: the TV waits for it.
             cli config "$tv" '{"local_device":"/dev/tisvlay-stage-absent","device_unavailable":true}'
             ;;
-        broken)
+        unresponsive)
             # A profile that blanks the TV as a stream starts, on a mock
             # that ignores the blank.
             until_ok cli stream status
@@ -517,7 +517,7 @@ tray-stage standing="following":
             cli stream start
             ;;
         no-daemon) kill "$daemon" ;;
-        following) ;;
+        automated) ;;
     esac
     echo "Staged: {{ standing }}. The icons are in $stage/tray-icons; Ctrl-C ends it."
     if [ "{{ standing }}" != no-daemon ]; then
