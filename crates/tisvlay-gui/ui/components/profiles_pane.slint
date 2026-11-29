@@ -37,7 +37,7 @@ component ProfileListRow inherits ListRow {
     in property <ProfileRow> entry;
     in property <ProfileKind> kind;
 
-    height: 64px;
+    height: Design.size-list-row;
 
     accessible-label: root.entry.name;
     accessible-id: "profiles-row-" + root.entry.uuid;
@@ -345,20 +345,37 @@ component ProfileList inherits Rectangle {
     }
 
     VerticalLayout {
+        // Placed, so the list doesn't take its height from this column:
+        // the first section's height below is worked out from the
+        // column's, which would otherwise go round in a circle.
+        x: 0;
+        y: 0;
         width: 100%;
         height: 100%;
 
-        // System profiles section — top half. Section header is
-        // pinned at the top of the half; rows scroll below it once
-        // they exceed the available height. The two sections both
-        // claim `vertical-stretch: 1` so they split the available
-        // height 50/50 regardless of how many rows each holds —
-        // either list always has at least half the master column
-        // to work with, with its own scroll surface for overflow.
+        // How the two sections share the column under their headers.
+        // Each scrolls on its own, so a long first section can't push
+        // the second out of sight. Where both don't fit, the shorter is
+        // shown whole, up to half the room, and the longer has the
+        // rest; two each longer than half have half each. A section's
+        // notice (loading, no session) is a row's worth of its want.
+        property <length> notice: 56px;
+        property <length> room: Math.max(0px, self.height - system-header.height - user-header.height);
+        property <length> system-want: Profiles.system.length * Design.size-list-row
+            + (Profiles.system-loading ? self.notice : 0px);
+        property <length> user-want: Profiles.user.length * Design.size-list-row
+            + (!Profiles.session-available || Profiles.user-loading ? self.notice : 0px);
+        property <length> system-rows: Math.min(self.system-want, Math.max(self.room / 2, self.room - self.user-want));
+
+        // System profiles section, on top: its header pinned, its rows
+        // scrolling under it in the room it has.
         VerticalLayout {
-            vertical-stretch: 1;
+            height: system-header.height + parent.system-rows;
             system-header := ProfileSectionHeader {
-                title: @tr("SYSTEM PROFILES");
+                // What before how many, as the TVs' list says it. The pane is
+                // Profiles, so the caption needn't say so again, and with a
+                // count it wouldn't fit beside the add button.
+                title: @tr("SYSTEM · {}", Profiles.system.length);
                 add-id: "profiles-add-system";
                 add-clicked => { root.request-create(ProfileKind.system); }
                 step(forward) => {
@@ -418,15 +435,15 @@ component ProfileList inherits Rectangle {
             }
         }
 
-        // User profiles section — bottom half. Same shape as the
-        // system half. When the session bus isn't available, Rust
+        // User profiles section, under it, with the rest of the column.
+        // Same shape as the system one. When the session bus isn't available, Rust
         // pushes an empty `Profiles.user` model so the repeater
         // renders nothing and the unavailable-notice carries the
         // message instead.
         VerticalLayout {
             vertical-stretch: 1;
             user-header := ProfileSectionHeader {
-                title: @tr("USER PROFILES");
+                title: @tr("USER · {}", Profiles.user.length);
                 add-enabled: Profiles.session-available;
                 add-id: "profiles-add-user";
                 add-clicked => { root.request-create(ProfileKind.user); }
