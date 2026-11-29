@@ -3,7 +3,7 @@
 ## State
 
 - **Status:** steps 1 to 5 built: the daemon publishes the standing, the CLI reads it, and the tray shows it in its icon, its tooltip, its menu's rows and its notifications' icons.
-- **Next action:** the maintainer's look at the tray on Plasma, with `just tray-stage <standing>`: the icon, the rows of the menu, and the notifications. The window's part (step 6) is decided there.
+- **Next action:** the window's part (step 6), from a sheet of where the standing shows in it.
 
 ## Goal
 
@@ -72,11 +72,9 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 ## Open
 
-- **Whether two red marks read apart at a panel's size.** A square with a cross and a triangle with an exclamation mark, each with its symbol in white: to be looked at on a panel at step 4, on a dark and a light one.
+
 - **Fallback names** for a theme without one of the glyphs above.
-- **Whether Plasma draws a row's icon from the tray's own files.** A row names its icon as the tray's icon does, to be found by the tray's icon theme path; the menu is drawn by the desktop's menu importer, which may not look there. If it doesn't, the rows would send pixels or fall back to the theme's symbolic glyphs. To be seen at the look.
-- **Whether the thin glyphs carry as overlays.** The link, the power sign, the joined plug and the restart arrow are line drawings, lighter over the display than the filled signs, the play and the pause. Rendered, they read at a notification's size; a panel never shows them.
-- **The information sign in green for the daemon's return** was the maintainer's suggestion with a question mark, and is built as that for the look.
+
 - **Whether a standing raises a notification of its own.** Nothing notifies today when a profile's action fails or a TV becomes unreachable. Undecided, and apart from the icons.
 - **Blocked against Held for a TV both apply to.** A TV on another input is not automated, so by the rule above it can't be Blocked; whether an unreachable TV that a stream arms is Blocked or Held follows the order, Blocked.
 
@@ -89,6 +87,7 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
   - *Blocked and Held* are read from `Link.waiting_for`, `automated` and `stream_armed`, all the world's already.
 - **`meta/config` already carries two derived, read-only projections** of this kind: `automated`, which the world's derive pass writes from `managed` and the resolved `automate_when`, and `stream_armed`, mirrored from the session. A standing is a third, built on those two.
 - **The tray already mirrors what Blocked and Held are read from:** `Link.waiting_for` (network or device), `automated` and `stream_armed`. Broken has no level today: a failed power-on is a `PowerProgress` with phase `failed`, an event.
+- **The maintainer's look at the staged tray on Plasma 6:** the icon's marks read at a quarter, the plug among them; the menu's rows show their colored glyphs, so Plasma's menu does find a row's icon by the tray's icon theme path, as it finds the tray's own; and the notifications' icons read as they are, the thin glyphs included.
 - **What Plasma draws of a tray icon's overlay,** from CtrlAssist's plan: nothing of one sent by name, and a blurred icon under one sent as pixels (KDE bug 520235). CtrlAssist composes one SVG as its tray starts, from the theme's own icon and a glyph of the theme's in the state's color, and names that as the icon. Not tried on another desktop.
 
 ## Steps
