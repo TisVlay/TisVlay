@@ -15,7 +15,7 @@
 import { VerticalBox, HorizontalBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Design } from "design.slint";
-import { Focusable, InlineError } from "widgets.slint";
+import { Focusable, InlineError, SlideText } from "widgets.slint";
 import { Daemon } from "globals/daemon.slint";
 import { Tray, TrayNotificationSettings } from "globals/tray.slint";
 import { PairingWizard } from "globals/pairing_wizard.slint";
@@ -87,13 +87,15 @@ component SidebarTvRow inherits Focusable {
             }
         }
 
-        Text {
+        VerticalLayout {
             horizontal-stretch: 1;
-            text: root.name;
-            color: Theme.sidebar-text;
-            font-size: Design.font-meta;
-            vertical-alignment: center;
-            overflow: elide;
+            alignment: center;
+            SlideText {
+                text: root.name;
+                text-color: Theme.sidebar-text;
+                font-size: Design.font-meta;
+                running: root.hovered || root.focused;
+            }
         }
     }
 }
