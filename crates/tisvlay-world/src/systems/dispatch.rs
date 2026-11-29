@@ -343,14 +343,18 @@ pub(super) fn verify_dispatch(
         }
         if power.is_some_and(|p| p.is_screen_on == verify.target_on) {
             tracing::debug!(tv = %id.0, target_on = verify.target_on, "screen dispatch verified");
-            commands.entity(entity).remove::<DispatchVerify>();
+            let mut e = commands.entity(entity);
+            e.remove::<DispatchVerify>();
+            action_took(&mut e);
             continue;
         }
         let Some(handle) = handle else {
             // No link and no dial left: the wake this verify rode is
             // gone for good — the intent dies observably instead of
             // re-escalating forever.
-            commands.entity(entity).remove::<DispatchVerify>();
+            let mut e = commands.entity(entity);
+            e.remove::<DispatchVerify>();
+            action_failed(&mut e);
             publish_dispatch_failed(&mut outbox, &site, &id.0, verify.target_on);
             continue;
         };
@@ -386,7 +390,9 @@ pub(super) fn verify_dispatch(
                 continue;
             }
         }
-        commands.entity(entity).remove::<DispatchVerify>();
+        let mut e = commands.entity(entity);
+        e.remove::<DispatchVerify>();
+        action_failed(&mut e);
         publish_dispatch_failed(&mut outbox, &site, &id.0, verify.target_on);
     }
 }
@@ -605,7 +611,7 @@ pub(super) fn dispatch_system_events(
                 Err(error) => {
                     tracing::debug!(tv = %id.0, ?event, ?action, code = ?error.code, "profile action not dispatched");
                 }
-                Ok(()) => {}
+                Ok(()) => note_origin(&mut commands.entity(entity), true),
             }
         }
     }

@@ -17,6 +17,45 @@ pub(super) fn derive_stream_armed(
     }
 }
 
+/// How a TV's automation stands, from the facts the world holds: the worst
+/// that applies. An unmanaged TV is out of play whatever else is true of
+/// it. A TV that isn't automated can't be blocked, since no action is on
+/// its way to it: managed and on another input, it is held.
+fn standing(meta: &payload::Meta, link: Option<&payload::Link>, broken: bool) -> payload::Standing {
+    if !meta.managed {
+        payload::Standing::Unmanaged
+    } else if broken {
+        payload::Standing::Broken
+    } else if meta.automated && link.is_some_and(|link| link.waiting_for.is_some()) {
+        payload::Standing::Blocked
+    } else if meta.stream_armed || !meta.automated {
+        payload::Standing::Held
+    } else {
+        payload::Standing::Following
+    }
+}
+
+/// Keep the published `standing` in step with the link, the automation
+/// flags and whether a profile's last action failed.
+#[expect(
+    clippy::type_complexity,
+    reason = "bevy system: its Query types spell out the components it reads"
+)]
+pub(super) fn derive_standing(
+    mut q: Query<(
+        &mut State<payload::Meta>,
+        Option<&State<payload::Link>>,
+        Has<Broken>,
+    )>,
+) {
+    for (mut meta, link, broken) in &mut q {
+        let now = standing(&meta, link.map(|link| &link.0), broken);
+        if meta.standing != now {
+            meta.standing = now;
+        }
+    }
+}
+
 /// Keep the published `automated` flag — and the `automate_when`
 /// projection clients read — in step with profile edits and input
 /// changes.

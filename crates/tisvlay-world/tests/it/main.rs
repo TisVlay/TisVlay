@@ -17,6 +17,7 @@ mod pairing_profiles;
 mod power_edge;
 mod reload;
 mod remote_keys;
+mod standing;
 mod store;
 mod wake_list;
 mod world;

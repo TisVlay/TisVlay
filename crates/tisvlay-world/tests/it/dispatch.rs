@@ -84,6 +84,7 @@ async fn screen_on_noop_retries_then_escalates_to_wake() {
         id,
         on: true,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(30)),
     });
     collect_until(&mut effects, |e| reply_to(e, 30)).await;
@@ -130,6 +131,7 @@ async fn screen_off_noop_gives_up_with_event() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(31)),
     });
     collect_until(&mut effects, |e| reply_to(e, 31)).await;
@@ -175,6 +177,7 @@ async fn screen_off_accepts_active_standby_when_the_blank_is_refused() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(32)),
     });
     collect_until(&mut effects, |e| reply_to(e, 32)).await;
@@ -210,6 +213,7 @@ async fn emulated_screen_keeps_standby_link_up() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(32)),
     });
     collect_until(&mut effects, |e| {
@@ -221,6 +225,7 @@ async fn emulated_screen_keeps_standby_link_up() {
         id,
         on: true,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(33)),
     });
     collect_until(&mut effects, |e| {
@@ -327,6 +332,7 @@ async fn disconnected_screen_on_elevates_to_wake() {
         id,
         on: true,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(40)),
     });
     let seen = collect_until(&mut effects, |e| reply_to(e, 40)).await;
@@ -358,6 +364,7 @@ async fn disconnected_screen_off_is_a_satisfied_noop() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(41)),
     });
     let seen = collect_until(&mut effects, |e| reply_to(e, 41)).await;
@@ -392,6 +399,7 @@ async fn wake_needy_screen_on_preflights_to_the_wake_dial() {
         id,
         on: true,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(42)),
     });
     collect_until(&mut effects, |e| link_connected(e, false)).await;
@@ -435,6 +443,7 @@ async fn wake_needy_screen_on_wakes_in_place_when_standby_reachable() {
         id,
         on: true,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(44)),
     });
     collect_until(&mut effects, |e| {
@@ -469,6 +478,7 @@ async fn power_on_wakes_a_connected_tv_that_needs_waking() {
     client.command(Command::PowerOn {
         id,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(70)),
     });
     let mut seen = collect_until(&mut effects, |e| link_connected(e, false)).await;
@@ -507,6 +517,7 @@ async fn power_on_leaves_a_connected_screen_off_tv_as_it_is() {
     client.command(Command::PowerOn {
         id,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(71)),
     });
     let seen = collect_until(&mut effects, |e| reply_to(e, 71)).await;
@@ -546,6 +557,7 @@ async fn wake_into(
     client.command(Command::PowerOn {
         id,
         restore_input,
+        from_profile: false,
         reply: Some(Reply::new(80)),
     });
     // The link and the wake's terminal phase land in one step, in no
@@ -707,6 +719,7 @@ async fn an_ignored_in_place_power_on_reports_failed_and_keeps_the_link() {
     client.command(Command::PowerOn {
         id,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(90)),
     });
     collect_until(&mut effects, |e| phase_published(e, "failed")).await;
@@ -730,6 +743,7 @@ async fn an_in_place_power_on_that_cant_be_read_back_isnt_failed() {
     client.command(Command::PowerOn {
         id,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(95)),
     });
     collect_until(&mut effects, |e| reply_to(e, 95)).await;
@@ -763,6 +777,7 @@ async fn a_failed_in_place_wake_drops_its_screen_on_intent() {
         id,
         on: true,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(91)),
     });
     collect_until(&mut effects, |e| phase_published(e, "failed")).await;
@@ -787,6 +802,7 @@ async fn a_landed_in_place_power_on_publishes_no_phase() {
     client.command(Command::PowerOn {
         id,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(92)),
     });
     collect_until(&mut effects, |e| {
@@ -814,6 +830,7 @@ async fn a_power_off_interrupts_a_slow_in_place_wake() {
     client.command(Command::PowerOn {
         id,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(93)),
     });
     collect_until(&mut effects, |e| reply_to(e, 93)).await;
@@ -878,6 +895,7 @@ async fn an_abandoned_in_place_wake_drops_its_intents() {
         id,
         on: true,
         restore_input: true,
+        from_profile: false,
         reply: Some(Reply::new(96)),
     });
     collect_until(&mut effects, |e| reply_to(e, 96)).await;
@@ -906,6 +924,7 @@ async fn a_second_power_on_rides_the_running_in_place_wake() {
         client.command(Command::PowerOn {
             id,
             restore_input: false,
+            from_profile: false,
             reply: Some(Reply::new(reply)),
         });
         collect_until(&mut effects, |e| reply_to(e, reply)).await;
@@ -932,6 +951,7 @@ async fn an_in_place_wake_holds_its_input_restore() {
     client.command(Command::PowerOn {
         id,
         restore_input: true,
+        from_profile: false,
         reply: Some(Reply::new(101)),
     });
     collect_until(&mut effects, |e| reply_to(e, 101)).await;
@@ -974,6 +994,7 @@ async fn a_power_on_lost_to_a_closing_link_rearms_as_a_wake() {
     client.command(Command::PowerOn {
         id,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(72)),
     });
     collect_until(&mut effects, |e| link_connected(e, false)).await;
@@ -1005,6 +1026,7 @@ async fn screen_off_during_pending_dial_lands_after_connect() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(45)),
     });
     let seen = collect_until(&mut effects, |e| reply_to(e, 45)).await;
@@ -1049,6 +1071,7 @@ async fn escalation_reasserts_on_reconnect_then_gives_up() {
         id,
         on: true,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(43)),
     });
     collect_until(&mut effects, |e| reply_to(e, 43)).await;
@@ -1380,6 +1403,7 @@ async fn automation_wake_restores_the_primary_input() {
     client.command(Command::PowerOn {
         id,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(51)),
     });
     collect_until(&mut effects, |e| reply_to(e, 51)).await;

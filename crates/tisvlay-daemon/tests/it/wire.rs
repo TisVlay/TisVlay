@@ -460,7 +460,10 @@ async fn settings_rpcs_publish_and_unmanage_keeps_the_link() {
         if path == "state/link" && value["connected"] == false {
             link_dropped = true;
         }
-        path == "meta/config" && value["managed"] == false && value["automated"] == false
+        path == "meta/config"
+            && value["managed"] == false
+            && value["automated"] == false
+            && value["standing"] == "unmanaged"
     })
     .await;
     assert!(

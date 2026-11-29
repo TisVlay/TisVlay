@@ -365,12 +365,17 @@ pub enum Command {
         /// `primary_input` once the action completes. Manual clients
         /// never set it.
         restore_input: bool,
+        /// A profile asked, not a person: a failure is then the TV's
+        /// standing's to say.
+        from_profile: bool,
         reply: Option<Reply<tv::SetScreen>>,
     },
     PowerOn {
         id: Uuid,
         /// Resolved intent from a profile dispatch, as on `SetScreen`.
         restore_input: bool,
+        /// As on `SetScreen`.
+        from_profile: bool,
         reply: Option<Reply<tv::PowerOn>>,
     },
     PowerOff {

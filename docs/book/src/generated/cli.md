@@ -16,6 +16,7 @@
 * [`tisvlay screen`↴](#tisvlay-screen)
 * [`tisvlay mute`↴](#tisvlay-mute)
 * [`tisvlay managed`↴](#tisvlay-managed)
+* [`tisvlay standing`↴](#tisvlay-standing)
 * [`tisvlay volume`↴](#tisvlay-volume)
 * [`tisvlay backlight`↴](#tisvlay-backlight)
 * [`tisvlay input`↴](#tisvlay-input)
@@ -74,6 +75,7 @@ A TV setting or state reads when its value is left out and sets when it's given:
 * `screen` — Blank or wake a TV's screen, or print whether it shows a picture
 * `mute` — Mute or unmute a TV, or print whether it's muted
 * `managed` — Set whether a TV's profiles act (on the TV, and on this PC for its events), or print it
+* `standing` — Print how a TV's automation stands: broken, blocked, held, following or unmanaged
 * `volume` — Set a TV's volume, or print it
 * `backlight` — Set a TV's backlight level, or print it
 * `input` — Switch a TV's input, or print the current one
@@ -294,6 +296,18 @@ Set whether a TV's profiles act (on the TV, and on this PC for its events), or p
 ###### **Options:**
 
 * `--toggle` — Flip the current value, printing the one sent
+
+
+
+## `tisvlay standing`
+
+Print how a TV's automation stands: broken, blocked, held, following or unmanaged
+
+**Usage:** `tisvlay standing <TV>`
+
+###### **Arguments:**
+
+* `<TV>` — The TV's UUID (`tisvlay list` shows it; tab-completes from the daemon)
 
 
 

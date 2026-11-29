@@ -20,6 +20,7 @@ fn power_on(client: &WorldClient, id: Uuid, reply: u64) {
     client.command(Command::PowerOn {
         id,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(reply)),
     });
 }
@@ -135,6 +136,7 @@ async fn an_expired_wake_drops_its_input_restore() {
     client.command(Command::PowerOn {
         id,
         restore_input: true,
+        from_profile: false,
         reply: Some(Reply::new(1)),
     });
     collect_until(&mut effects, |e| phase_published(e, "awaiting_network")).await;
@@ -292,6 +294,7 @@ async fn an_emulated_screen_off_cancels_a_deviceless_wake() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(2)),
     });
     let seen = collect_until(&mut effects, |e| reply_to(e, 2)).await;

@@ -238,6 +238,48 @@ pub struct Meta {
     /// system profile's while-streaming overrides on DPMS-on/resume; a
     /// read-only projection for clients to surface the state.
     pub stream_armed: bool,
+    /// Whether the automation set up for the TV can do its job: the
+    /// worst [`Standing`] that applies. A read-only projection the
+    /// world's derive pass writes, so every client shows one answer.
+    pub standing: Standing,
+}
+
+/// How a TV's automation stands, on [`Meta::standing`]: the worst that
+/// applies, from [`Self::Broken`] down. `Ord` follows that order, so the
+/// worst of several TVs is their maximum.
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Standing {
+    /// The profiles don't act on the TV. The default: a TV nothing is
+    /// known of yet isn't in play.
+    #[default]
+    Unmanaged,
+    /// Automated and reachable: nothing to say.
+    Following,
+    /// The automation is suspended on purpose: a stream arms the TV, or
+    /// the TV is on another input than its primary.
+    Held,
+    /// The next action can't land: an automated TV waits for its network
+    /// or its device.
+    Blocked,
+    /// The last action a profile took on the TV didn't take effect. It
+    /// lasts until an action on the TV does.
+    Broken,
+}
+
+impl Standing {
+    /// The wire token, for display and the GUI's string properties.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unmanaged => "unmanaged",
+            Self::Following => "following",
+            Self::Held => "held",
+            Self::Blocked => "blocked",
+            Self::Broken => "broken",
+        }
+    }
 }
 
 impl Meta {
@@ -254,6 +296,12 @@ impl Meta {
             automated: managed,
             // No stream until the mirror says so.
             stream_armed: false,
+            // What the derive pass makes of the two flags above.
+            standing: if managed {
+                Standing::Following
+            } else {
+                Standing::Unmanaged
+            },
         }
     }
 }

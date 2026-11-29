@@ -143,6 +143,20 @@ pub(crate) struct VendorRef {
 #[derive(Component, Debug)]
 pub(crate) struct Managed;
 
+/// Marker: the action last sent to this TV was a profile's, not a
+/// person's. What becomes of it is then the TV's standing's to say: a
+/// person who asked is answered or shown the progress, and nobody watches
+/// for a profile.
+#[derive(Component, Debug)]
+pub(crate) struct ProfileIntent;
+
+/// Marker: the last action a profile took on this TV didn't take effect
+/// (`payload::Standing::Broken`). A failure is an event and this is its
+/// level; the next action on the TV that does take effect removes it, so
+/// nothing times it out.
+#[derive(Component, Debug)]
+pub(crate) struct Broken;
+
 /// Marker: a dial task is in flight right now.
 #[derive(Component, Debug)]
 pub(crate) struct Reconnecting;
