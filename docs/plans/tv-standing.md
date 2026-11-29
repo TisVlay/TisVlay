@@ -2,8 +2,8 @@
 
 ## State
 
-- **Status:** steps 1 to 4 built: the daemon publishes the standing, the CLI reads it, and the tray's icon, tooltip and menu show it.
-- **Next action:** the maintainer's choices for the menu's rows and the notifications' icons, from a sheet of them; then step 5. The window's part (step 6) is decided at the look on Plasma, with `just tray-stage <standing>`.
+- **Status:** steps 1 to 5 built: the daemon publishes the standing, the CLI reads it, and the tray shows it in its icon, its tooltip, its menu's rows and its notifications' icons.
+- **Next action:** the maintainer's look at the tray on Plasma, with `just tray-stage <standing>`: the icon, the rows of the menu, and the notifications. The window's part (step 6) is decided there.
 
 ## Goal
 
@@ -50,6 +50,21 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 - **The marks go to two more places in the tray,** before the window is touched:
   - *A TV's row in the menu* takes its standing's glyph alone, full size and in the standing's color, in place of the display that says connected, automated or off. The menu is the tray's own, so the display under the glyph has nothing to add there.
   - *Every notification the tray sends* takes a composed icon, the display with an overlay for what happened, where each has a theme icon of its own today (a display, a warning, an error, a shield, a gear). A notification is then recognizably this application's, and says what it is about. That needs overlays the standings don't have: a pairing that succeeded or failed, a wake under way, and the like.
+- **Every overlay is a quarter of the icon,** its lower right, the tray icon's marks with the notifications': one size for all, where the marks were a little under that and the plug half as large again.
+- **A row's glyph is dimmed for a TV that is off** or not connected, so that on and off still show at a glance, and an unmanaged TV's row is the display's outline in gray.
+- **A notification's overlay says its subject by its glyph and how it went by its color:**
+
+  | Notification | Overlay | The theme's glyph |
+  |---|---|---|
+  | A TV connected | Green joined plug | `network-connect` |
+  | A TV disconnected | Amber parted plug, the tray icon's mark for Blocked | `network-disconnect` |
+  | Paired, pairing failed | Green link, red link | `link` |
+  | Waking, awake, waking failed | Blue, green and red power sign | `system-shutdown` |
+  | The daemon went offline | Red error sign, the tray icon's mark for no daemon | `dialog-error` |
+  | The daemon is back | Green information sign | `dialog-information` |
+  | Updated: log in again | Amber restart arrow | `system-reboot` |
+
+  Green went well, red didn't, blue is under way, amber wants something of the user.
 - **The window's part is decided after the tray's,** once the icon has been looked at on a desktop.
 - **Broken is for a profile's action,** not a person's. Someone who asked from the tray, the window or the CLI is answered or shown the progress; nobody watches for a profile.
 - **The standing is a field of `meta/config`,** beside `automated` and `stream_armed`, the two projections it is derived from: no key more for a client to combine, and no order between keys to wait on.
@@ -59,8 +74,9 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 - **Whether two red marks read apart at a panel's size.** A square with a cross and a triangle with an exclamation mark, each with its symbol in white: to be looked at on a panel at step 4, on a dark and a light one.
 - **Fallback names** for a theme without one of the glyphs above.
-- **What a row says of a TV's power and link,** once its icon is the standing: nothing, a dimmed glyph for a TV that is off, words beside the name, or a display kept for a TV that is simply following. And what an unmanaged TV's row shows.
-- **The notifications' overlays:** a glyph for the subject with a color for how it went (a plug, a lock, a power sign, a server; ten files), or a glyph for how it went alone (a check, an error sign, a spinner; five files).
+- **Whether Plasma draws a row's icon from the tray's own files.** A row names its icon as the tray's icon does, to be found by the tray's icon theme path; the menu is drawn by the desktop's menu importer, which may not look there. If it doesn't, the rows would send pixels or fall back to the theme's symbolic glyphs. To be seen at the look.
+- **Whether the thin glyphs carry as overlays.** The link, the power sign, the joined plug and the restart arrow are line drawings, lighter over the display than the filled signs, the play and the pause. Rendered, they read at a notification's size; a panel never shows them.
+- **The information sign in green for the daemon's return** was the maintainer's suggestion with a question mark, and is built as that for the look.
 - **Whether a standing raises a notification of its own.** Nothing notifies today when a profile's action fails or a TV becomes unreachable. Undecided, and apart from the icons.
 - **Blocked against Held for a TV both apply to.** A TV on another input is not automated, so by the rule above it can't be Blocked; whether an unreachable TV that a stream arms is Blocked or Held follows the order, Blocked.
 
@@ -87,6 +103,9 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 ## Deviations
 
+- **A notification names its icon by its file,** not by a name and a theme path as the tray's icon does: it is drawn by the desktop's notification service, which the tray's icon theme path doesn't reach. Where an icon wasn't made, the notification keeps the theme icon it had.
+- **With no display to draw into, nothing is made,** the rows' glyphs included, though they need none: the tray's icons are then all its own or all the theme's, and not a mix.
+- **The test notification** from the window's settings keeps the theme's display.
 - **The two signs are the theme's colored ones, and keep their symbol white.** `dialog-error` and `dialog-warning` are asked for in their colored form: Breeze has no symbolic form of either name, and the next name's symbolic glyph is another drawing (a circle with a bar, a bare exclamation mark). A colored sign is a filled shape with a white symbol in it, so the composer recolors the shape and leaves the white, where a symbolic glyph is recolored whole.
 - **The marks, rendered from Breeze Dark as the tray composes them,** were looked at as pictures at 22, 44 and 176 pixels on a dark and a light ground: each reads as chosen, the two red signs apart by shape at 44 and by little at 22. Not yet looked at on a panel.
 - **The tray is active whenever it has a mark,** which with Following's is whenever a TV is managed; it was active only while a TV was connected. Before its first view of the daemon it says nothing of the daemon, so a tray starting beside a daemon that is there doesn't flash the error sign.
