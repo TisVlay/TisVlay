@@ -26,7 +26,7 @@ import { Icons } from "../globals/icons.slint";
 import { Automation } from "../globals/automation.slint";
 import { Nav } from "../globals/nav.slint";
 import { Profiles, ProfileKind, ProfileFieldEntry, ProfileRow, ProfileTvRef } from "../globals/profiles.slint";
-import { ConfirmDialog, Chip, ContextualHelpButton, Focusable, IconBtn, LineEditField, LinkText, ListRow, NameInputDialog, ProfileTile, ThemedSpinBox, ThemedSwitch } from "../widgets.slint";
+import { ConfirmDialog, Chip, ContextualHelpButton, Focusable, IconBtn, LineEditField, LinkText, ListRow, NameInputDialog, ProfileTile, SlideText, ThemedSpinBox, ThemedSwitch } from "../widgets.slint";
 import { Help, HelpScrollView, HelpTrigger } from "../globals/help.slint";
 
 // =============================================================================
@@ -68,12 +68,13 @@ component ProfileListRow inherits ListRow {
             // glyph appended at row-build time) lives inside
             // `display-name`, so no per-Slint-element conditional —
             // every row reads its label from the same field.
-            Text {
+            SlideText {
                 text: root.entry.display-name;
-                color: root.title-color;
+                text-color: root.title-color;
                 font-size: Design.font-body;
                 font-weight: root.title-weight;
-                overflow: elide;
+                running: root.hovered || root.focused;
+                accessible-role: text;
                 accessible-label: root.entry.is-default
                     ? @tr("{}, default profile", root.entry.name)
                     : root.entry.name;

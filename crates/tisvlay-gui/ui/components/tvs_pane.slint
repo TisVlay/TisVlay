@@ -15,7 +15,7 @@ import { Icons } from "../globals/icons.slint";
 import { Automation } from "../globals/automation.slint";
 import { Nav } from "../globals/nav.slint";
 import { Profiles, ProfileKind } from "../globals/profiles.slint";
-import { DangerBtn, Chip, ConfirmDialog, ContextualHelpButton, Focusable, Group, ListRow, InlineError, OptimisticSlider, CopyBtn, IconBtn, LineEditField, ThemedButton, ThemedSwitch, VendorTile } from "../widgets.slint";
+import { DangerBtn, Chip, ConfirmDialog, SlideText, ContextualHelpButton, Focusable, Group, ListRow, InlineError, OptimisticSlider, CopyBtn, IconBtn, LineEditField, ThemedButton, ThemedSwitch, VendorTile } from "../widgets.slint";
 import { HelpScrollView, HelpTrigger } from "../globals/help.slint";
 import { Errors } from "../globals/errors.slint";
 import { PairingWizardPane } from "pairing_wizard.slint";
@@ -255,12 +255,14 @@ component TvListRow inherits ListRow {
             alignment: center;
             spacing: 2px;
 
-            Text {
+            // A name too long for the column slides to its end while the
+            // row is pointed at or has focus.
+            SlideText {
                 text: root.tv.name;
-                color: root.title-color;
+                text-color: root.title-color;
                 font-size: Design.font-body;
                 font-weight: root.title-weight;
-                overflow: elide;
+                running: root.hovered || root.focused;
             }
 
             HorizontalLayout {
@@ -679,12 +681,14 @@ component TvDetailHeader inherits Rectangle {
             alignment: center;
             spacing: Design.gap-form;
 
-            Text {
+            // The title is in no row, so it slides under the pointer
+            // itself.
+            SlideText {
                 text: root.tv.name;
-                color: Theme.text;
+                text-color: Theme.text;
                 font-size: Design.font-title-3;
                 font-weight: 700;
-                overflow: elide;
+                hover-self: true;
             }
             HorizontalLayout {
                 spacing: Design.gap-meta;
