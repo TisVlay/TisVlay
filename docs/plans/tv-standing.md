@@ -35,14 +35,16 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 - **No daemon is said apart from any standing:** nothing is known then, and the clients already know it from the daemon's liveliness and release.
 - **The marks,** as the maintainer chose from a sheet of them, each a glyph of the theme's in a color, drawn into the icon at its lower right:
 
-  | | Mark |
-  |---|---|
-  | No daemon | Red warning triangle |
-  | Broken | Amber warning triangle |
-  | Blocked | Amber disconnected plug, drawn larger than the others |
-  | Held | Blue pause, for a stream and for another input alike |
-  | Following | Green play |
-  | Unmanaged | None: the display alone |
+  | | Mark | The theme's glyph |
+  |---|---|---|
+  | No daemon | Red square with a cross | `dialog-error` |
+  | Broken | Red warning triangle | `dialog-warning` |
+  | Blocked | Amber disconnected plug, drawn larger than the others | `network-disconnect` |
+  | Held | Blue pause, for a stream and for another input alike | `media-playback-pause` |
+  | Following | Green play | `media-playback-start` |
+  | Unmanaged | None: the display alone | |
+
+  No daemon and Broken are both red and apart by shape. The first sheet's remap had Broken amber and the two sharing the triangle; the maintainer then took `dialog-error` for no daemon, from a lineup of the theme's glyphs, and red for Broken.
 
   The display is the theme's colored one in every case. The flat outline the tray shows today for nothing connected goes: with no TV paired, or before the tray's first view of the daemon, the icon is the display alone, as for Unmanaged. Following always carries its mark, so a bare display means nothing is managed.
 - **The window's part is decided after the tray's,** once the icon has been looked at on a desktop.
@@ -51,7 +53,8 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 ## Open
 
 - **What the session has to report beyond `armed`.** A session's actions reach a TV through the daemon's rpcs, so the daemon may already see every failure whoever asked. Not checked: whether anything session-scoped, such as a user profile's action that was never sent because its TV was unreachable, is invisible to the daemon.
-- **No daemon and Broken share the triangle,** apart by color alone, which is hard to tell at a panel's size and for red-green color blindness. The maintainer is choosing from a lineup of the theme's other glyphs under freedesktop names.
+- **Whether two red marks read apart at a panel's size.** A square with a cross and a triangle with an exclamation mark, each with its symbol in white: to be looked at on a panel at step 4, on a dark and a light one.
+- **Fallback names** for a theme without one of the glyphs above.
 - **Blocked against Held for a TV both apply to.** A TV on another input is not automated, so by the rule above it can't be Blocked; whether an unreachable TV that a stream arms is Blocked or Held follows the order, Blocked.
 
 ## Found
