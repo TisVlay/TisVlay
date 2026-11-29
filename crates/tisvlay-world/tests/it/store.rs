@@ -150,7 +150,7 @@ async fn each_stored_change_persists_once_and_derived_changes_never() {
         assert_eq!(h.persists(command).await, 1, "{name}");
     }
 
-    // Derived-only: an input switch re-evaluates `automated`, and a stream
+    // Derived-only: an input switch re-evaluates `eligible`, and a stream
     // arms and disarms the TV; none of it is stored.
     let switched = h
         .persists(|r| Command::SwitchInput {

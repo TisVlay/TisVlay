@@ -31,7 +31,7 @@ pub(super) fn resolve_automate_when(
 /// The `Automated` gate: managed AND the resolved
 /// `automate_when` holds against the current input (unknowns get the
 /// benefit of the doubt — input can't be checked in standby).
-pub(super) fn is_automated(
+pub(super) fn is_eligible(
     meta: &payload::Meta,
     input: Option<&payload::Input>,
     when: tisvlay_core::AutomateWhen,

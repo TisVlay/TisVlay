@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: tisvlay-gui\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-17 00:10-0600\n"
+"POT-Creation-Date: 2026-11-29 17:27-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -250,7 +250,7 @@ msgctxt "profile field"
 msgid "On TV power on"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/profiles.rs:1884
+#: crates/tisvlay-gui-app/src/profiles.rs:1907
 msgid "The profile hasn't loaded yet; try again."
 msgstr ""
 

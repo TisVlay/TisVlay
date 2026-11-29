@@ -92,7 +92,7 @@ pub(crate) fn build_schedule() -> Schedule {
             apply_stream,
             // After every input fact and profile edit of the step, so
             // dispatch reads this step's automation verdict.
-            derive_automated,
+            derive_eligible,
             dispatch_system_events,
             dispatch_going_off,
             reconcile_remote_keys,
@@ -106,7 +106,7 @@ pub(crate) fn build_schedule() -> Schedule {
             derive_link_state,
             derive_stream_armed,
             // After the link and both flags it reads.
-            derive_standing,
+            derive_automation,
             publish_greeter_timeout,
             publish_wake_list,
             publish_changed::<payload::Power>,
@@ -148,7 +148,7 @@ fn redial(e: &mut EntityCommands, wake: bool) {
 }
 
 /// Record whose action is now in flight on the TV: a profile's failure
-/// is the TV's standing's to say, a person's isn't.
+/// is for the TV's automation to say, a person's isn't.
 fn note_origin(e: &mut EntityCommands, from_profile: bool) {
     if from_profile {
         e.insert(ProfileIntent);
@@ -157,7 +157,7 @@ fn note_origin(e: &mut EntityCommands, from_profile: bool) {
     }
 }
 
-/// The action in flight didn't take effect: the TV's standing says so if
+/// The action in flight didn't take effect: the TV's automation says so if
 /// a profile sent it.
 fn action_failed(e: &mut EntityCommands) {
     e.queue(|mut e: EntityWorldMut| {
@@ -262,17 +262,17 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
             system_profile: record.system_profile,
             primary_input: record.primary_input.clone(),
             // Read-only projection of the resolved profile policy;
-            // derive_automated overwrites it every frame.
+            // derive_eligible overwrites it every frame.
             automate_when: tisvlay_core::AutomateWhen::Always,
-            // derive_automated refines this once input state exists.
-            automated: record.managed,
+            // derive_eligible refines this once input state exists.
+            eligible: record.managed,
             // derive_stream_armed sets this once a mirror update lands.
             stream_armed: false,
-            // derive_standing overwrites it every step.
-            standing: if record.managed {
-                payload::Standing::Automated
+            // derive_automation overwrites it every step.
+            automation: if record.managed {
+                payload::Automation::Automated
             } else {
-                payload::Standing::Unmanaged
+                payload::Automation::Unmanaged
             },
         }),
         State(payload::Link {

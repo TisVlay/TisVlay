@@ -31,7 +31,7 @@ pub struct Args {
 
     /// Watch this DRM connector's DPMS state in addition to the
     /// EDID-matched ones the daemon watches automatically; its
-    /// transitions dispatch to every automated TV — the override for
+    /// transitions dispatch to every eligible TV — the override for
     /// setups where the EDID match fails (e.g. card1-HDMI-A-1).
     #[arg(long)]
     dpms_connector: Option<String>,

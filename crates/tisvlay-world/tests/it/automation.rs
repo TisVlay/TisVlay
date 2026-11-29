@@ -1,4 +1,4 @@
-//! A TV's standing: the derived projection on `meta/config` that says
+//! A TV's automation: the derived projection on `meta/config` that says
 //! whether the automation set up for the TV can do its job.
 
 use crate::support;
@@ -11,12 +11,12 @@ use tisvlay_world::{Command, InEvent, ProfileRecord, SystemEvent, WireEffect, Wo
 use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
-fn stands(effect: &WireEffect, standing: &str) -> bool {
-    is_publish_on(effect, "/meta/config").is_some_and(|p| p["standing"] == standing)
+fn shows(effect: &WireEffect, automation: &str) -> bool {
+    is_publish_on(effect, "/meta/config").is_some_and(|p| p["automation"] == automation)
 }
 
-async fn wait_standing(effects: &mut UnboundedReceiver<WireEffect>, standing: &str) {
-    collect_until(effects, |e| stands(e, standing)).await;
+async fn wait_automation(effects: &mut UnboundedReceiver<WireEffect>, automation: &str) {
+    collect_until(effects, |e| shows(e, automation)).await;
 }
 
 fn arm(client: &WorldClient, armed: &[Uuid]) {
@@ -71,7 +71,7 @@ async fn a_managed_tv_follows_and_an_unmanaged_one_is_out_of_play() {
     });
     let seen = collect_until(&mut effects, |e| link_connected(e, true)).await;
     assert!(
-        seen.iter().any(|e| stands(e, "automated")),
+        seen.iter().any(|e| shows(e, "automated")),
         "a fresh managed TV follows: {seen:#?}"
     );
 
@@ -80,13 +80,13 @@ async fn a_managed_tv_follows_and_an_unmanaged_one_is_out_of_play() {
         managed: false,
         reply: None,
     });
-    wait_standing(&mut effects, "unmanaged").await;
+    wait_automation(&mut effects, "unmanaged").await;
     client.command(Command::SetManaged {
         id,
         managed: true,
         reply: None,
     });
-    wait_standing(&mut effects, "automated").await;
+    wait_automation(&mut effects, "automated").await;
 }
 
 /// A stream that arms the TV holds it, for as long as it does.
@@ -95,9 +95,9 @@ async fn a_stream_holds_the_tv() {
     let (mut effects, client, _handle) = spawn_reactor();
     let id = add_connected_tv(&mut effects, &client, "mock://stream-paused").await;
     arm(&client, &[id]);
-    wait_standing(&mut effects, "paused").await;
+    wait_automation(&mut effects, "paused").await;
     arm(&client, &[]);
-    wait_standing(&mut effects, "automated").await;
+    wait_automation(&mut effects, "automated").await;
 }
 
 /// A TV on another input than its primary, under a profile that automates
@@ -125,17 +125,17 @@ async fn another_input_holds_the_tv() {
         profile: Some(profile),
         reply: None,
     });
-    wait_standing(&mut effects, "paused").await;
+    wait_automation(&mut effects, "paused").await;
 
     client.command(Command::SwitchInput {
         id,
         input: "HDMI_2".into(),
         reply: None,
     });
-    wait_standing(&mut effects, "automated").await;
+    wait_automation(&mut effects, "automated").await;
 }
 
-/// An automated TV whose route is known gone is unreachable, and follows again
+/// An eligible TV whose route is known gone is unreachable, and follows again
 /// once it's back.
 #[tokio::test]
 async fn an_unreachable_automated_tv_is_blocked() {
@@ -150,12 +150,12 @@ async fn an_unreachable_automated_tv_is_blocked() {
         tv: id,
         interface: None,
     });
-    wait_standing(&mut effects, "unreachable").await;
+    wait_automation(&mut effects, "unreachable").await;
     client.send(InEvent::RouteResolved {
         tv: id,
         interface: Some("eth0".into()),
     });
-    wait_standing(&mut effects, "automated").await;
+    wait_automation(&mut effects, "automated").await;
 }
 
 /// An unmanaged TV that can't be reached stays out of play: nothing is on
@@ -175,7 +175,7 @@ async fn an_unreachable_unmanaged_tv_isnt_blocked() {
         interface: None,
     });
     assert_quiet(&mut effects, Duration::from_millis(300), |e| {
-        stands(e, "unreachable")
+        shows(e, "unreachable")
     })
     .await;
 }
@@ -188,12 +188,12 @@ async fn a_profiles_failed_action_breaks_until_one_takes() {
     let id = add_connected_tv(&mut effects, &client, "mock://breaks").await;
     handle.set_screen_off_noop("mock://breaks", true);
     a_blank_that_doesnt_take(&mut effects, &client, id, true).await;
-    wait_standing(&mut effects, "unresponsive").await;
+    wait_automation(&mut effects, "unresponsive").await;
 
     // Worse than paused: a stream arming the TV doesn't hide it.
     arm(&client, &[id]);
     assert_quiet(&mut effects, Duration::from_millis(300), |e| {
-        stands(e, "paused")
+        shows(e, "paused")
     })
     .await;
     arm(&client, &[]);
@@ -211,11 +211,11 @@ async fn a_profiles_failed_action_breaks_until_one_takes() {
     });
     tokio::time::sleep(Duration::from_millis(50)).await;
     client.tick(t0 + Duration::from_millis(400));
-    wait_standing(&mut effects, "automated").await;
+    wait_automation(&mut effects, "automated").await;
 }
 
 /// A person's action that doesn't take effect is answered to that person:
-/// it isn't the TV's standing's to say.
+/// it isn't for the TV's automation to say.
 #[tokio::test]
 async fn a_persons_failed_action_doesnt_break() {
     let (mut effects, client, handle) = spawn_reactor();
@@ -223,7 +223,7 @@ async fn a_persons_failed_action_doesnt_break() {
     handle.set_screen_off_noop("mock://manual-fails", true);
     a_blank_that_doesnt_take(&mut effects, &client, id, false).await;
     assert_quiet(&mut effects, Duration::from_millis(300), |e| {
-        stands(e, "unresponsive")
+        shows(e, "unresponsive")
     })
     .await;
 }

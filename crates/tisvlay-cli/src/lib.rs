@@ -159,7 +159,7 @@ pub enum Command {
         switch: Switch,
     },
     /// Print how a TV's automation stands: unresponsive, unreachable, paused, automated or unmanaged.
-    Standing {
+    Automation {
         /// The TV's UUID (`tisvlay list` shows it; tab-completes from the daemon).
         #[arg(value_name = "TV", add = tv_completions())]
         tv: Uuid,

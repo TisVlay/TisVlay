@@ -462,8 +462,8 @@ async fn settings_rpcs_publish_and_unmanage_keeps_the_link() {
         }
         path == "meta/config"
             && value["managed"] == false
-            && value["automated"] == false
-            && value["standing"] == "unmanaged"
+            && value["eligible"] == false
+            && value["automation"] == "unmanaged"
     })
     .await;
     assert!(

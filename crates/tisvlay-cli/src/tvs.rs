@@ -64,12 +64,12 @@ pub(crate) async fn list(
         let vendor = identity["vendor"].as_str().unwrap_or("?");
         let status = link_status(fields.get("state/link"));
         // Automated is the plain case, and says nothing.
-        let standing = match fields
+        let automation = match fields
             .get("meta/config")
-            .and_then(|v| v["standing"].as_str())
+            .and_then(|v| v["automation"].as_str())
         {
             None | Some("automated") => String::new(),
-            Some(standing) => format!(" [{standing}]"),
+            Some(automation) => format!(" [{automation}]"),
         };
         // Backend's primary descriptor (LG: IP): the vendor schema's
         // first field names it, the redacted config carries the value.
@@ -83,7 +83,7 @@ pub(crate) async fn list(
         .unwrap_or_else(|| "?".into());
         writeln!(
             io::stdout(),
-            "  {id} - {name} ({descriptor}) [{status}] <{vendor}>{standing}"
+            "  {id} - {name} ({descriptor}) [{status}] <{vendor}>{automation}"
         )?;
     }
     Ok(())

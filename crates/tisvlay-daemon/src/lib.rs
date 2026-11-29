@@ -868,7 +868,7 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
     // empty room under a stream; it also subsumes the fleet-replay grace
     // (transport facts ride one batch behind each dial spawn). The profile's stock
     // `on_startup: power_on` then upgrades the plain boot dial to a wake for
-    // every automated, unarmed TV.
+    // every eligible, unarmed TV.
     {
         let world = stack.world.clone();
         let ready = Arc::clone(&stack.startup_ready);

@@ -35,8 +35,8 @@ pub use error::{BoxError, Error, Result, Service};
 pub use tisvlay_protocol::bootstrap::{default_connect_socket_path, default_session_socket_path};
 pub use tisvlay_protocol::error::ErrorCode;
 pub use tisvlay_protocol::payload::{
-    FailureCode, LinkMacOutcome, LinkMacReport, LinkWait, PairingPhase, PairingProgress,
-    PowerPhase, Standing, StreamSource, StreamSourceKind, StreamState,
+    Automation, FailureCode, LinkMacOutcome, LinkMacReport, LinkWait, PairingPhase,
+    PairingProgress, PowerPhase, StreamSource, StreamSourceKind, StreamState,
 };
 pub use tisvlay_protocol::rpc::{
     NotificationSettings, NotificationSettingsPatch, PairStarted, ReloadReport, ServiceInfo,
@@ -305,13 +305,13 @@ pub struct TvInfo {
     /// Whether profile-driven actions apply right now: the TV is
     /// `managed` and its resolved profile's `automate_when` policy holds
     /// against the current input.
-    pub automated: bool,
+    pub eligible: bool,
     /// Whether a stream currently arms this TV — the read-only
     /// projection of the world's `stream_armed` gate.
     pub stream_armed: bool,
     /// Whether the automation set up for the TV can do its job, as the
-    /// daemon judges it: the worst [`Standing`] that applies.
-    pub standing: Standing,
+    /// daemon judges it: the worst [`Automation`] that applies.
+    pub automation: Automation,
     /// The assigned system profile; `None` uses the default.
     pub system_profile: Option<Uuid>,
     /// The input id (as in `inputs`) a profile action lands the TV on
@@ -760,7 +760,7 @@ impl DaemonClient {
     /// [`SessionAction::None`](tisvlay_core::SessionAction::None) sends
     /// nothing. The daemon is told a profile asked, so a screen action or
     /// a power-on that doesn't take effect shows in the TV's
-    /// [`TvInfo::standing`]. Rpc, refused like the manual call it matches
+    /// [`TvInfo::automation`]. Rpc, refused like the manual call it matches
     /// ([`Self::screen_on`] and the others).
     pub async fn apply_action(&self, tv: Uuid, action: tisvlay_core::EventAction) -> Result<()> {
         let restore_input = action.restore_input();
@@ -1609,11 +1609,11 @@ mod mirror_row {
             connected: row.link.as_ref().is_some_and(|l| l.connected),
             waiting_for: row.link.as_ref().and_then(|l| l.waiting_for),
             managed: meta.is_some_and(|m| m.managed),
-            automated: meta.is_some_and(|m| m.automated),
+            eligible: meta.is_some_and(|m| m.eligible),
             stream_armed: meta.is_some_and(|m| m.stream_armed),
             // A TV whose settings haven't arrived isn't known to be in
             // play.
-            standing: meta.map_or(Standing::Unmanaged, |m| m.standing),
+            automation: meta.map_or(Automation::Unmanaged, |m| m.automation),
             system_profile: meta.and_then(|m| m.system_profile),
             primary_input: meta
                 .and_then(|m| m.primary_input.clone())

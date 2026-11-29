@@ -139,7 +139,7 @@ impl TvTray {
     }
 
     /// What the icon's mark says: that there's no daemon, or the worst
-    /// standing of any TV. `None` for nothing to say: no TV is managed.
+    /// of any TV's automation. `None` for nothing to say: no TV is managed.
     fn badge(&self) -> Option<Badge> {
         if self.no_daemon() {
             return Some(Badge::NoDaemon);
@@ -150,7 +150,7 @@ impl TvTray {
         self.view
             .tvs
             .values()
-            .map(|tv| tv.standing)
+            .map(|tv| tv.automation)
             .max()
             .and_then(Badge::of)
     }
@@ -283,7 +283,7 @@ impl Tray for TvTray {
                 .map(|(id, tv)| {
                     let active = |t| scroll_tv == Some(*id) && scroll_target == Some(t);
                     let marker = |t| if active(t) { "►" } else { " " };
-                    let name = match standing_words(tv) {
+                    let name = match automation_words(tv) {
                         Some(words) => format!("{} ({words})", tv.name),
                         None => tv.name.clone(),
                     };
@@ -446,22 +446,22 @@ impl TvTray {
         } else {
             self.down_tv_menu(id, tv)
         };
-        // The TV's standing leads its menu where there is something to
+        // The TV's automation leads its menu where there is something to
         // say, with the glyph the icon's mark is drawn from.
-        if let (Some(words), Some(badge)) = (standing_words(tv), Badge::of(tv.standing)) {
+        if let (Some(words), Some(badge)) = (automation_words(tv), Badge::of(tv.automation)) {
             submenu.insert(0, MenuItem::Separator);
-            submenu.insert(0, status_line(&capitalized(words), badge.glyph()));
+            submenu.insert(0, status_line(words, badge.glyph()));
         }
-        // The row's icon is the standing's glyph alone, dimmed for a TV
+        // The row's icon is the automation's glyph alone, dimmed for a TV
         // that is off, and the display's outline for a TV nothing acts
         // on. Where the tray's own weren't made it is the theme's device
         // glyph: colored when reachable (the Breeze tv* names fall back to
         // the plain video-display glyph on themes that lack them), flat
         // and symbolic when off.
         let off = !(tv.connected && tv.is_on);
-        let icon_name = self.icons.row(tv.standing, off).map_or_else(
+        let icon_name = self.icons.row(tv.automation, off).map_or_else(
             || {
-                let (names, variant): (&[&str], Variant) = match (tv.connected, tv.automated) {
+                let (names, variant): (&[&str], Variant) = match (tv.connected, tv.eligible) {
                     (true, true) => (&["tvconnected", "video-display"], Variant::Color),
                     (true, false) => (&["tvtrusted", "video-display"], Variant::Color),
                     (false, _) => (&["tvdisconnected", "video-display"], Variant::Symbolic),
@@ -792,25 +792,20 @@ fn status_line(label: &str, icon: &[&str]) -> MenuItem<TvTray> {
     .into()
 }
 
-/// A TV's standing in words, where it isn't simply automated: for its
-/// line in the tooltip and the head of its menu.
-fn standing_words(tv: &TvView) -> Option<&'static str> {
-    match tv.standing {
-        payload::Standing::Unresponsive => Some("the last action didn't take effect"),
-        payload::Standing::Unreachable => Some("can't be reached"),
-        payload::Standing::Paused if tv.stream_armed => Some("paused by a stream"),
-        payload::Standing::Paused => Some("paused on another input"),
-        payload::Standing::Unmanaged => Some("unmanaged"),
-        payload::Standing::Automated => None,
+/// A TV's automation in words, where it isn't simply automated: its name
+/// first, as the window says it, and then the reason where there is one.
+/// For the TV's line in the tooltip and the head of its menu.
+fn automation_words(tv: &TvView) -> Option<&'static str> {
+    match tv.automation {
+        payload::Automation::Unresponsive => {
+            Some("Unresponsive: the last action didn't take effect")
+        }
+        payload::Automation::Unreachable => Some("Unreachable"),
+        payload::Automation::Paused if tv.stream_armed => Some("Paused: a stream is live"),
+        payload::Automation::Paused => Some("Paused: on another input"),
+        payload::Automation::Unmanaged => Some("Unmanaged"),
+        payload::Automation::Automated => None,
     }
-}
-
-/// `words` with its first letter in upper case, for a menu's line.
-fn capitalized(words: &str) -> String {
-    let mut letters = words.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
 }
 
 /// What the menu and tooltip say about a daemon on release `theirs` this
@@ -1155,11 +1150,11 @@ mod tests {
         connected.volume = Some(42);
         connected.muted = Some(true);
         connected.backlight = Some(50);
-        connected.standing = payload::Standing::Automated;
+        connected.automation = payload::Automation::Automated;
         let down = TvView {
             name: "Bedroom".into(),
             connected: false,
-            standing: payload::Standing::Automated,
+            automation: payload::Automation::Automated,
             ..Default::default()
         };
         let mut tray = tray_with(&[(connected_id, connected), (down_id, down)]);
@@ -1178,40 +1173,40 @@ mod tests {
         let waiting = TvView {
             name: "Den".into(),
             waiting_for: Some(payload::LinkWait::Device),
-            standing: payload::Standing::Unreachable,
+            automation: payload::Automation::Unreachable,
             ..Default::default()
         };
         let mut tray = tray_with(&[(Uuid::from_u128(3), waiting)]);
         tray.view.daemon_alive = true;
         assert_eq!(
             tray.tool_tip().description,
-            "Den (can't be reached)\n  waiting for its adapter"
+            "Den (Unreachable)\n  waiting for its adapter"
         );
     }
 
-    /// A TV with a given standing, and a stream arming it or not.
-    fn standing_tv(name: &str, standing: payload::Standing, stream_armed: bool) -> TvView {
+    /// A TV with a given automation, and a stream arming it or not.
+    fn automation_tv(name: &str, automation: payload::Automation, stream_armed: bool) -> TvView {
         TvView {
             name: name.into(),
             connected: true,
-            standing,
+            automation,
             stream_armed,
             ..Default::default()
         }
     }
 
-    /// The icon's mark is the worst standing of any TV: none while nothing
+    /// The icon's mark is the worst of any TV's automation: none while nothing
     /// is managed, and the daemon's absence above them all once a view has
     /// been taken.
     #[test]
-    fn the_mark_is_the_worst_standing_of_any_tv() {
-        use payload::Standing;
+    fn the_mark_is_the_worst_automation_of_any_tv() {
+        use payload::Automation;
         let ids = [1, 2, 3].map(Uuid::from_u128);
-        let with = |standings: &[Standing]| {
+        let with = |standings: &[Automation]| {
             let tvs: Vec<_> = standings
                 .iter()
                 .zip(ids)
-                .map(|(standing, id)| (id, standing_tv("TV", *standing, false)))
+                .map(|(automation, id)| (id, automation_tv("TV", *automation, false)))
                 .collect();
             let mut tray = tray_with(&tvs);
             tray.view.daemon_alive = true;
@@ -1220,21 +1215,25 @@ mod tests {
         };
         for (standings, badge) in [
             (&[][..], None),
-            (&[Standing::Unmanaged][..], None),
+            (&[Automation::Unmanaged][..], None),
             (
-                &[Standing::Unmanaged, Standing::Automated][..],
+                &[Automation::Unmanaged, Automation::Automated][..],
                 Some(Badge::Automated),
             ),
             (
-                &[Standing::Automated, Standing::Paused][..],
+                &[Automation::Automated, Automation::Paused][..],
                 Some(Badge::Paused),
             ),
             (
-                &[Standing::Paused, Standing::Unreachable, Standing::Automated][..],
+                &[
+                    Automation::Paused,
+                    Automation::Unreachable,
+                    Automation::Automated,
+                ][..],
                 Some(Badge::Unreachable),
             ),
             (
-                &[Standing::Unreachable, Standing::Unresponsive][..],
+                &[Automation::Unreachable, Automation::Unresponsive][..],
                 Some(Badge::Unresponsive),
             ),
         ] {
@@ -1248,14 +1247,14 @@ mod tests {
             assert_eq!(tray.status(), status, "{standings:?}");
         }
 
-        // No daemon outranks every standing, but only once a view has
+        // No daemon outranks them all, but only once a view has
         // been taken: before that nothing is known of it.
-        let mut away = with(&[Standing::Unresponsive]);
+        let mut away = with(&[Automation::Unresponsive]);
         away.view.daemon_alive = false;
         assert_eq!(away.badge(), Some(Badge::NoDaemon));
         away.heard = false;
         assert_eq!(away.badge(), None);
-        let mut other = with(&[Standing::Automated]);
+        let mut other = with(&[Automation::Automated]);
         other.view.daemon_mismatch = Some("99.0.0".into());
         assert_eq!(other.badge(), Some(Badge::NoDaemon));
     }
@@ -1266,7 +1265,7 @@ mod tests {
     fn the_icon_is_the_composed_file_where_one_was_made() {
         let mut tray = tray_with(&[(
             Uuid::from_u128(1),
-            standing_tv("Den", payload::Standing::Paused, true),
+            automation_tv("Den", payload::Automation::Paused, true),
         )]);
         tray.view.daemon_alive = true;
         assert_eq!(tray.icon_theme_path(), "");
@@ -1283,12 +1282,12 @@ mod tests {
         }
     }
 
-    /// A TV's row takes its standing's glyph alone, the dimmed one when
+    /// A TV's row takes its automation's glyph alone, the dimmed one when
     /// the TV is off, where the tray's own icons were made.
     #[test]
     fn a_tvs_row_is_its_standings_glyph() {
         let id = Uuid::from_u128(1);
-        let mut paused = standing_tv("Den", payload::Standing::Paused, true);
+        let mut paused = automation_tv("Den", payload::Automation::Paused, true);
         paused.is_on = true;
         let mut tray = tray_with(&[(id, paused.clone())]);
         let row = |tray: &TvTray, tv: &TvView| {
@@ -1308,40 +1307,39 @@ mod tests {
         }
     }
 
-    /// A TV's standing leads its menu and follows its name in the tooltip,
+    /// A TV's automation leads its menu and follows its name in the tooltip,
     /// in words, where it isn't simply automated.
     #[test]
-    fn a_tvs_standing_is_said_in_words() {
-        use payload::Standing;
-        for (standing, stream, words) in [
+    fn a_tvs_automation_is_said_in_words() {
+        use payload::Automation;
+        for (automation, stream, words) in [
             (
-                Standing::Unresponsive,
+                Automation::Unresponsive,
                 false,
-                "The last action didn't take effect",
+                "Unresponsive: the last action didn't take effect",
             ),
-            (Standing::Unreachable, false, "Can't be reached"),
-            (Standing::Paused, true, "Paused by a stream"),
-            (Standing::Paused, false, "Paused on another input"),
+            (Automation::Unreachable, false, "Unreachable"),
+            (Automation::Paused, true, "Paused: a stream is live"),
+            (Automation::Paused, false, "Paused: on another input"),
         ] {
             let id = Uuid::from_u128(1);
-            let mut tray = tray_with(&[(id, standing_tv("Den", standing, stream))]);
+            let mut tray = tray_with(&[(id, automation_tv("Den", automation, stream))]);
             tray.view.daemon_alive = true;
             let MenuItem::SubMenu(mut den) = tray.tv_submenu(id, &tray.view.tvs[&id]) else {
                 panic!("a TV's entry is a submenu");
             };
-            let line = find_standard_item(&mut den.submenu, words).expect("the standing's line");
+            let line = find_standard_item(&mut den.submenu, words).expect("the automation's line");
             assert!(!line.enabled, "{words}");
-            let said = words.to_lowercase();
             assert!(
                 tray.tool_tip()
                     .description
-                    .starts_with(&format!("Den ({said})")),
+                    .starts_with(&format!("Den ({words})")),
                 "{}",
                 tray.tool_tip().description
             );
         }
         let id = Uuid::from_u128(1);
-        let mut tray = tray_with(&[(id, standing_tv("Den", Standing::Automated, false))]);
+        let mut tray = tray_with(&[(id, automation_tv("Den", Automation::Automated, false))]);
         tray.view.daemon_alive = true;
         assert!(tray.tool_tip().description.starts_with("Den:"));
     }

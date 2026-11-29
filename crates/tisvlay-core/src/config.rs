@@ -206,7 +206,7 @@ pub enum SystemWakeAction {
 /// Controls when automation fires relative to the TV's current input.
 ///
 /// Combined with the per-TV `primary_input` and the global `managed` flag
-/// to derive the TV's effective automated state.
+/// to derive whether the TV is eligible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AutomateWhen {
