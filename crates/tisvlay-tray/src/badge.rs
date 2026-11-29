@@ -19,6 +19,7 @@
 //! the state's, and what usvg wrote of the two is joined as text, each
 //! under a group with its own scale.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,8 @@ type Icon = &'static [&'static str];
 
 /// The display every mark is drawn into.
 const DISPLAY_NAMES: Icon = &["video-display"];
+/// Its outline, for the row of a TV nothing acts on.
+const OUTLINE_NAMES: Icon = &["video-display", "video-television"];
 
 /// What the tray's icon says with a mark at its lower right: the worst
 /// standing of any TV, or that there's no daemon to ask. A TV nothing
@@ -116,28 +119,124 @@ impl Badge {
         }
     }
 
-    /// The side of the badge on the icon, in the icon's units. The plug
-    /// is a thin drawing, hard to read at the size the others are.
-    const fn side(self) -> f32 {
-        match self {
-            Self::NoDaemon | Self::Broken | Self::Held | Self::Following => 30.0,
-            Self::Blocked => 45.0,
+    const fn overlay(self) -> Overlay {
+        Overlay {
+            name: self.name(),
+            glyph: self.glyph(),
+            form: self.form(),
+            color: self.color(),
         }
     }
 
-    const fn place(self) -> usize {
-        match self {
-            Self::NoDaemon => 0,
-            Self::Broken => 1,
-            Self::Blocked => 2,
-            Self::Held => 3,
-            Self::Following => 4,
+    /// The name of this badge's glyph alone, for a TV's row in the menu:
+    /// the glyph at the icon's full size in the badge's color, with no
+    /// display under it, and dimmed for a TV that is `off`. The menu is
+    /// the tray's own, so its rows needn't say whose they are. `None` for
+    /// what no TV's row says.
+    pub(crate) const fn row(self, off: bool) -> Option<&'static str> {
+        Some(match (self, off) {
+            (Self::NoDaemon, _) => return None,
+            (Self::Broken, false) => "tisvlay-row-broken",
+            (Self::Broken, true) => "tisvlay-row-broken-off",
+            (Self::Blocked, false) => "tisvlay-row-blocked",
+            (Self::Blocked, true) => "tisvlay-row-blocked-off",
+            (Self::Held, false) => "tisvlay-row-held",
+            (Self::Held, true) => "tisvlay-row-held-off",
+            (Self::Following, false) => "tisvlay-row-following",
+            (Self::Following, true) => "tisvlay-row-following-off",
+        })
+    }
+}
+
+/// What a notification says with a mark over the display, where it isn't
+/// one of the tray icon's own: the glyph says what it is about, a plug
+/// for the connection, a link for pairing, a power sign for a wake, and
+/// the color how it went. A TV disconnecting takes [`Badge::Blocked`]'s
+/// icon and the daemon going away [`Badge::NoDaemon`]'s.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Notice {
+    Connected,
+    Paired,
+    PairingFailed,
+    Waking,
+    Awake,
+    WakeFailed,
+    DaemonBack,
+    Updated,
+}
+
+/// Went well, didn't, is under way, and wants something of the user.
+const GOOD: &str = "#2eb85c";
+const BAD: &str = "#da4453";
+const UNDER_WAY: &str = "#3daee9";
+const ASKS: &str = "#fdbc4b";
+
+impl Notice {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Connected,
+        Self::Paired,
+        Self::PairingFailed,
+        Self::Waking,
+        Self::Awake,
+        Self::WakeFailed,
+        Self::DaemonBack,
+        Self::Updated,
+    ];
+
+    const fn overlay(self) -> Overlay {
+        const LINK: Icon = &["link", "insert-link"];
+        const POWER: Icon = &["system-shutdown"];
+        let (name, glyph, color): (_, Icon, _) = match self {
+            Self::Connected => ("tisvlay-connected", &["network-connect"], GOOD),
+            Self::Paired => ("tisvlay-paired", LINK, GOOD),
+            Self::PairingFailed => ("tisvlay-pairing-failed", LINK, BAD),
+            Self::Waking => ("tisvlay-waking", POWER, UNDER_WAY),
+            Self::Awake => ("tisvlay-awake", POWER, GOOD),
+            Self::WakeFailed => ("tisvlay-wake-failed", POWER, BAD),
+            Self::DaemonBack => ("tisvlay-daemon-back", &["dialog-information"], GOOD),
+            Self::Updated => ("tisvlay-updated", &["system-reboot", "view-refresh"], ASKS),
+        };
+        Overlay {
+            name,
+            glyph,
+            // The information sign is a colored one, as the error's is.
+            form: match self {
+                Self::DaemonBack => Variant::Color,
+                _ => Variant::Symbolic,
+            },
+            color,
         }
     }
 }
 
+/// A glyph of the theme's and the color it is drawn in over the display,
+/// under the name the icon is kept by.
+#[derive(Clone, Copy, Debug)]
+struct Overlay {
+    name: &'static str,
+    glyph: Icon,
+    form: Variant,
+    color: &'static str,
+}
+
+/// Every icon that is the display with an overlay.
+fn overlays() -> impl Iterator<Item = Overlay> {
+    Badge::ALL
+        .into_iter()
+        .map(Badge::overlay)
+        .chain(Notice::ALL.into_iter().map(Notice::overlay))
+}
+
 /// The side of the composed icon, in its own units.
 const SIDE: f32 = 64.0;
+/// The side of an overlay: the icon's lower right quarter, the same for
+/// every one.
+const OVERLAY_SIDE: f32 = 32.0;
+/// How much of a row's glyph shows for a TV that is off.
+const OFF_OPACITY: f32 = 0.4;
+/// The row of a TV nothing acts on: the display's outline, in gray.
+const ROW_UNMANAGED: &str = "tisvlay-row-unmanaged";
+const UNMANAGED_COLOR: &str = "#9aa3ab";
 /// The width of the dark edge that keeps a badge apart from the display
 /// under it, and its color.
 const EDGE: f32 = 2.4;
@@ -282,18 +381,37 @@ fn alone(display: &[u8]) -> Option<String> {
     ))
 }
 
-/// The display with `badge`'s glyph at its lower right, as one SVG file:
-/// `None` if either file isn't a drawing to join.
-pub(crate) fn compose(display: &[u8], glyph: &[u8], badge: Badge) -> Option<String> {
+/// A glyph alone at the icon's full size in `color`, as one SVG file,
+/// let through only in part if `dimmed`: `None` if the file isn't a
+/// drawing.
+fn glyph_alone(glyph: &[u8], color: &str, dimmed: bool) -> Option<String> {
+    let glyph = drawing(glyph, "glyph-")?;
+    let body = recolored(&glyph.body, color, None, is_a_sign(&glyph.body));
+    Some(format!(
+        concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" "#,
+            r#"viewBox="0 0 {side} {side}" width="{side}" height="{side}">"#,
+            r#"<g transform="scale({scale})" opacity="{opacity}">{body}</g></svg>"#
+        ),
+        side = SIDE,
+        scale = SIDE / glyph.side,
+        opacity = if dimmed { OFF_OPACITY } else { 1.0 },
+        body = body,
+    ))
+}
+
+/// The display with a glyph in `color` at its lower right, as one SVG
+/// file: `None` if either file isn't a drawing to join.
+pub(crate) fn compose(display: &[u8], glyph: &[u8], color: &str) -> Option<String> {
     let display = drawing(display, "display-")?;
-    // The glyph twice, each with ids of its own: in the badge's color,
+    // The glyph twice, each with ids of its own: in the overlay's color,
     // and under that once more, wider and dark, as its edge.
     let tinted = drawing(glyph, "glyph-")?;
     let under = drawing(glyph, "edge-")?;
-    let scale = badge.side() / tinted.side;
+    let scale = OVERLAY_SIDE / tinted.side;
     let sign = is_a_sign(&tinted.body);
     let tinted = Drawing {
-        body: recolored(&tinted.body, badge.color(), None, sign),
+        body: recolored(&tinted.body, color, None, sign),
         side: tinted.side,
     };
     // The edge is the whole glyph in the dark, its symbol too.
@@ -301,7 +419,7 @@ pub(crate) fn compose(display: &[u8], glyph: &[u8], badge: Badge) -> Option<Stri
         body: recolored(&under.body, EDGE_COLOR, Some(EDGE / scale), false),
         side: under.side,
     };
-    let at = SIDE - badge.side();
+    let at = SIDE - OVERLAY_SIDE;
     let mut svg = String::new();
     // Writing to a String can't fail.
     let _ = write!(
@@ -329,8 +447,8 @@ pub(crate) fn compose(display: &[u8], glyph: &[u8], badge: Badge) -> Option<Stri
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Icons {
     dir: PathBuf,
-    made: [bool; Badge::ALL.len()],
-    plain: bool,
+    /// The names of the icons that were made.
+    made: BTreeSet<&'static str>,
 }
 
 impl Icons {
@@ -357,23 +475,42 @@ impl Icons {
             }
             !symbolic
         });
-        Self::from(dir, display.as_deref(), |badge| {
-            tisvlay_icons::resolve(badge.glyph(), badge.form())
-        })
+        // The outline for an unmanaged TV's row is a symbolic drawing or
+        // none: a colored display recolored whole would be a gray slab.
+        let outline = tisvlay_icons::resolve(OUTLINE_NAMES, Variant::Symbolic).filter(|path| {
+            path.file_stem()
+                .is_some_and(|stem| stem.to_string_lossy().ends_with("-symbolic"))
+        });
+        Self::from(
+            dir,
+            display.as_deref(),
+            outline.as_deref(),
+            tisvlay_icons::resolve,
+        )
     }
 
     /// As [`make`](Self::make), from the display's file and each glyph's.
-    fn from(dir: &Path, display: Option<&Path>, glyph: impl Fn(Badge) -> Option<PathBuf>) -> Self {
+    fn from(
+        dir: &Path,
+        display: Option<&Path>,
+        outline: Option<&Path>,
+        glyph: impl Fn(Icon, Variant) -> Option<PathBuf>,
+    ) -> Self {
         // Whole, since a desktop reads the path from where it is itself.
         let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
         let mut icons = Self {
             dir,
-            made: [false; Badge::ALL.len()],
-            plain: false,
+            made: BTreeSet::new(),
         };
-        let Some(display) = display.and_then(|path| std::fs::read(path).ok()) else {
+        // A file that isn't a drawing is no display either: nothing is
+        // made, the rows' glyphs included, so the tray's icons are all
+        // the theme's own or all its own.
+        let display = display
+            .and_then(|path| std::fs::read(path).ok())
+            .filter(|display| drawing(display, "").is_some());
+        let Some(display) = display else {
             debug!(
-                "the theme has no display to draw a state into, so the tray's icon is the plain display"
+                "the theme has no display to draw a state into, so the tray's icons are the theme's own"
             );
             return icons;
         };
@@ -401,51 +538,115 @@ impl Icons {
         // is a line drawing where the one the states are drawn into is
         // in color, and the icon would change its looks with the
         // standing.
-        let plain = write(PLAIN, alone(&display));
-        if !plain {
-            debug!("the display alone couldn't be made, and is the theme's own");
-        }
-        for badge in Badge::ALL {
-            let composed = glyph(badge)
-                .and_then(|path| std::fs::read(path).ok())
-                .and_then(|glyph| compose(&display, &glyph, badge));
-            let written = write(badge.name(), composed);
-            if !written {
+        let mut made = BTreeSet::new();
+        let mut keep = |name: &'static str, svg: Option<String>| {
+            if write(name, svg) {
+                made.insert(name);
+            } else {
                 debug!(
-                    badge = badge.name(),
-                    "this state's icon couldn't be made, and is the plain display"
+                    icon = name,
+                    "this icon couldn't be made, and is the theme's own"
                 );
             }
-            if let Some(made) = icons.made.get_mut(badge.place()) {
-                *made = written;
+        };
+        keep(PLAIN, alone(&display));
+        let read = |names: Icon, form: Variant| {
+            glyph(names, form).and_then(|path| std::fs::read(path).ok())
+        };
+        for overlay in overlays() {
+            let composed = read(overlay.glyph, overlay.form)
+                .and_then(|glyph| compose(&display, &glyph, overlay.color));
+            keep(overlay.name, composed);
+        }
+        // A TV's row in the menu: its standing's glyph alone, as it is
+        // and dimmed.
+        for badge in Badge::ALL {
+            let glyph = read(badge.glyph(), badge.form());
+            for off in [false, true] {
+                if let Some(name) = badge.row(off) {
+                    let alone = glyph
+                        .as_deref()
+                        .and_then(|glyph| glyph_alone(glyph, badge.color(), off));
+                    keep(name, alone);
+                }
             }
         }
-        icons.plain = plain;
+        let outline = outline
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|outline| glyph_alone(&outline, UNMANAGED_COLOR, false));
+        keep(ROW_UNMANAGED, outline);
+        icons.made = made;
         icons
     }
 
     /// Where the icons are, for the tray's icon theme path: empty if
     /// none was made.
     pub(crate) fn dir(&self) -> &Path {
-        if self.plain || self.made.contains(&true) {
-            &self.dir
-        } else {
+        if self.made.is_empty() {
             Path::new("")
+        } else {
+            &self.dir
         }
+    }
+
+    /// `name`, if an icon was made under it.
+    fn made(&self, name: &'static str) -> Option<&'static str> {
+        self.made.contains(name).then_some(name)
     }
 
     /// The name of the display alone, if it was made.
     pub(crate) fn plain(&self) -> Option<&'static str> {
-        self.plain.then_some(PLAIN)
+        self.made(PLAIN)
     }
 
     /// The icon's name with `badge`, if it was made.
     pub(crate) fn name(&self, badge: Badge) -> Option<&'static str> {
-        self.made
-            .get(badge.place())
-            .copied()
-            .unwrap_or(false)
-            .then(|| badge.name())
+        self.made(badge.name())
+    }
+
+    /// The name of the icon for the row of a TV in `standing`, on or
+    /// `off`, if it was made.
+    pub(crate) fn row(&self, standing: Standing, off: bool) -> Option<&'static str> {
+        match Badge::of(standing) {
+            Some(badge) => self.made(badge.row(off)?),
+            None => self.made(ROW_UNMANAGED),
+        }
+    }
+
+    /// The file of the icon made under `name`. A notification names its
+    /// icon by its file: it is shown by the desktop's notification
+    /// service, which the tray's icon theme path doesn't reach.
+    fn file(&self, name: Option<&'static str>) -> Option<PathBuf> {
+        name.map(|name| self.dir.join(format!("{name}.svg")))
+    }
+
+    /// The file of the display with `badge`, if it was made.
+    pub(crate) fn badge_file(&self, badge: Badge) -> Option<PathBuf> {
+        self.file(self.name(badge))
+    }
+
+    /// The file of the display with `notice`'s overlay, if it was made.
+    pub(crate) fn notice_file(&self, notice: Notice) -> Option<PathBuf> {
+        self.file(self.made(notice.overlay().name))
+    }
+
+    /// A notification's icon: `file` where it was made, and the theme's
+    /// icon `named` otherwise.
+    fn icon(file: Option<PathBuf>, named: &str) -> String {
+        file.map_or_else(
+            || named.to_string(),
+            |file| file.to_string_lossy().into_owned(),
+        )
+    }
+
+    /// The icon of a notification that says what `badge` says.
+    pub(crate) fn badge_icon(&self, badge: Badge, named: &str) -> String {
+        Self::icon(self.badge_file(badge), named)
+    }
+
+    /// The icon of a notification of `notice`.
+    pub(crate) fn notice_icon(&self, notice: Notice, named: &str) -> String {
+        Self::icon(self.notice_file(notice), named)
     }
 }
 
@@ -489,21 +690,16 @@ mod tests {
     fn the_display_and_the_glyph_are_joined_into_one_file() {
         for glyph in [GLYPH, OUTRIGHT, STYLED] {
             for badge in Badge::ALL {
-                let svg = compose(DISPLAY, glyph, badge).unwrap();
+                let svg = compose(DISPLAY, glyph, badge.color()).unwrap();
                 assert!(svg.starts_with("<svg "));
                 assert!(svg.ends_with("</g></svg>"));
                 assert_eq!(svg.matches("<svg").count(), 1);
                 assert!(!svg.contains("<style"));
                 assert!(svg.contains(r#"viewBox="0 0 64 64""#));
-                // The display at twice its size, the glyph at 30 of 64, and
-                // the plug at 45.
+                // The display at twice its size, and the glyph in the
+                // icon's lower right quarter, whichever it is.
                 assert!(svg.contains(r#"<g transform="scale(2)">"#));
-                let placed = if badge == Badge::Blocked {
-                    r#"<g transform="translate(19,19) scale(2.8125)">"#
-                } else {
-                    r#"<g transform="translate(34,34) scale(1.875)">"#
-                };
-                assert!(svg.contains(placed));
+                assert!(svg.contains(r#"<g transform="translate(32,32) scale(2)">"#));
                 // The display's gray, the edge's dark and the badge's color,
                 // and none of what the theme had the glyph in.
                 assert_eq!(
@@ -529,7 +725,7 @@ mod tests {
     #[test]
     fn a_glyph_is_recolored_shape_by_shape_and_ids_are_kept_apart() {
         const BOXED: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="none"/><path fill="#2e3436" d="M2 2v12l12-6z"/><path fill="none" stroke="#2e3436" stroke-width="2" d="M1 15h14"/></svg>"##;
-        let svg = compose(DISPLAY, BOXED, Badge::Following).unwrap();
+        let svg = compose(DISPLAY, BOXED, Badge::Following.color()).unwrap();
         // The display's gray, the edge's dark and the badge's green: the
         // theme's own color is gone from fills and strokes alike.
         let mut expected = vec!["#888888", EDGE_COLOR, Badge::Following.color()];
@@ -564,7 +760,7 @@ mod tests {
 
         // A display and a glyph that each name a gradient `a`.
         const SHADED: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><linearGradient id="a"><stop offset="0" stop-color="#111"/><stop offset="1" stop-color="#eee"/></linearGradient><path fill="url(#a)" d="M0 0h16v16H0z"/></svg>"##;
-        let svg = compose(SHADED, SHADED, Badge::Held).unwrap();
+        let svg = compose(SHADED, SHADED, Badge::Held.color()).unwrap();
         let mut ids: Vec<&str> = svg
             .match_indices(" id=\"")
             .filter_map(|(at, opening)| {
@@ -585,14 +781,14 @@ mod tests {
     #[test]
     fn a_sign_keeps_its_symbol_white() {
         const SIGN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22"><rect x="3" y="3" width="16" height="16" fill="#da4453"/><path fill="#fff" d="M6 5l10 12z"/></svg>"##;
-        let svg = compose(DISPLAY, SIGN, Badge::NoDaemon).unwrap();
+        let svg = compose(DISPLAY, SIGN, Badge::NoDaemon.color()).unwrap();
         let mut expected = vec!["#888888", EDGE_COLOR, Badge::NoDaemon.color(), WHITE];
         expected.sort_unstable();
         assert_eq!(colors(&svg), expected, "{svg}");
         assert_eq!(svg.matches(r##"fill="#ffffff""##).count(), 1, "{svg}");
 
         const ALL_WHITE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22"><path fill="#fff" d="M3 3v16l16-8z"/></svg>"##;
-        let svg = compose(DISPLAY, ALL_WHITE, Badge::Following).unwrap();
+        let svg = compose(DISPLAY, ALL_WHITE, Badge::Following.color()).unwrap();
         assert!(!svg.contains(WHITE), "{svg}");
     }
 
@@ -611,8 +807,8 @@ mod tests {
             br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path"#,
         ] {
             assert!(drawing(not, "").is_none(), "{not:?}");
-            assert!(compose(not, GLYPH, Badge::Following).is_none());
-            assert!(compose(DISPLAY, not, Badge::Following).is_none());
+            assert!(compose(not, GLYPH, Badge::Following.color()).is_none());
+            assert!(compose(DISPLAY, not, Badge::Following.color()).is_none());
         }
     }
 
@@ -629,18 +825,25 @@ mod tests {
         std::fs::write(&bitmap, b"\x89PNG").unwrap();
         let out = dir.path().join("made/icons");
 
-        let icons = Icons::from(&out, Some(&display), |badge| match badge {
-            Badge::Following | Badge::Held => Some(glyph.clone()),
-            Badge::Broken => Some(bitmap.clone()),
-            Badge::Blocked | Badge::NoDaemon => None,
-        });
+        // The theme has the play and the pause, a bitmap for the warning,
+        // and nothing else: no outline either.
+        let theme = |names: Icon, _form: Variant| {
+            if names == Badge::Following.glyph() || names == Badge::Held.glyph() {
+                Some(glyph.clone())
+            } else if names == Badge::Broken.glyph() {
+                Some(bitmap.clone())
+            } else {
+                None
+            }
+        };
+        let icons = Icons::from(&out, Some(&display), None, theme);
         assert_eq!(icons.dir(), out);
         assert_eq!(icons.name(Badge::Following), Some("tisvlay-following"));
         assert_eq!(icons.name(Badge::Held), Some("tisvlay-held"));
         assert_eq!(icons.name(Badge::Broken), None);
         assert_eq!(icons.name(Badge::Blocked), None);
         let held = std::fs::read_to_string(out.join("tisvlay-held.svg")).unwrap();
-        assert_eq!(held, compose(DISPLAY, GLYPH, Badge::Held).unwrap());
+        assert_eq!(held, compose(DISPLAY, GLYPH, Badge::Held.color()).unwrap());
         assert!(!out.join("tisvlay-broken.svg").exists());
         // The display alone is made beside them, at the same size.
         assert_eq!(icons.plain(), Some("tisvlay-display"));
@@ -649,20 +852,67 @@ mod tests {
         assert!(plain.contains(r#"viewBox="0 0 64 64""#));
         assert!(plain.contains(r#"<g transform="scale(2)">"#));
         assert!(held.starts_with(plain.trim_end_matches("</svg>")));
+        assert_eq!(
+            icons.badge_file(Badge::Held),
+            Some(out.join("tisvlay-held.svg"))
+        );
+        assert_eq!(icons.badge_file(Badge::Blocked), None);
+
+        // A row's glyph is made alone, as it is and dimmed, for each
+        // standing whose glyph there is; an unmanaged TV's needs the
+        // outline, which this theme hasn't.
+        assert_eq!(icons.row(Standing::Held, false), Some("tisvlay-row-held"));
+        assert_eq!(
+            icons.row(Standing::Held, true),
+            Some("tisvlay-row-held-off")
+        );
+        assert_eq!(icons.row(Standing::Broken, false), None);
+        assert_eq!(icons.row(Standing::Unmanaged, false), None);
+        let row = std::fs::read_to_string(out.join("tisvlay-row-held.svg")).unwrap();
+        let off = std::fs::read_to_string(out.join("tisvlay-row-held-off.svg")).unwrap();
+        // Full size, in the badge's color alone, with no display under it.
+        assert!(
+            row.contains(r#"<g transform="scale(4)" opacity="1">"#),
+            "{row}"
+        );
+        assert_eq!(colors(&row), vec![Badge::Held.color()], "{row}");
+        assert!(off.contains(r#"opacity="0.4""#), "{off}");
+
+        // A notification's icon needs its own glyph, which this theme
+        // hasn't; with one, it is the display with it in its color.
+        assert_eq!(icons.notice_file(Notice::Paired), None);
+        let with_links = Icons::from(&out, Some(&display), Some(&glyph), |_, _| {
+            Some(glyph.clone())
+        });
+        assert_eq!(
+            with_links.notice_file(Notice::Paired),
+            Some(out.join("tisvlay-paired.svg"))
+        );
+        let paired = std::fs::read_to_string(out.join("tisvlay-paired.svg")).unwrap();
+        assert_eq!(paired, compose(DISPLAY, GLYPH, GOOD).unwrap());
+        assert_eq!(
+            with_links.row(Standing::Unmanaged, true),
+            Some("tisvlay-row-unmanaged")
+        );
 
         // Without a display to join to, or a directory to write in, none is
         // made, and no path is named.
         for none in [
-            Icons::from(&out, None, |_| Some(glyph.clone())),
-            Icons::from(&out, Some(&bitmap), |_| Some(glyph.clone())),
-            Icons::from(&display.join("under-a-file"), Some(&display), |_| {
-                Some(glyph.clone())
-            }),
+            Icons::from(&out, None, None, |_, _| Some(glyph.clone())),
+            Icons::from(&out, Some(&bitmap), None, |_, _| Some(glyph.clone())),
+            Icons::from(
+                &display.join("under-a-file"),
+                Some(&display),
+                None,
+                |_, _| Some(glyph.clone()),
+            ),
             Icons::default(),
         ] {
             assert_eq!(none.dir(), Path::new(""));
             assert!(Badge::ALL.iter().all(|badge| none.name(*badge).is_none()));
             assert_eq!(none.plain(), None);
+            assert_eq!(none.row(Standing::Held, false), None);
+            assert_eq!(none.notice_file(Notice::Paired), None);
         }
     }
 

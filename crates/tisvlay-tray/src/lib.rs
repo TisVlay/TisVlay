@@ -22,6 +22,7 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 use zenoh::Session;
 
+use badge::{Badge, Icons, Notice};
 use tray::{ScrollTarget, TrayCommand, TvTray};
 
 #[derive(Clone)]
@@ -32,6 +33,13 @@ enum TrayHandle {
 }
 
 impl TrayHandle {
+    /// The tray's icons as made, for a task that sends notifications.
+    async fn icons(&self) -> Icons {
+        self.update(|tray| tray.icons().clone())
+            .await
+            .unwrap_or_default()
+    }
+
     async fn update<R>(&self, update: impl FnOnce(&mut TvTray) -> R) -> Option<R> {
         match self {
             Self::Desktop(handle) => handle.update(update).await,
@@ -253,6 +261,7 @@ async fn follow_services(
     // every tray start would be noise).
     let mut last_alive: Option<bool> = None;
     let mut last_mismatch: Option<String> = None;
+    let icons = handle.icons().await;
     let mut started = false;
     loop {
         let view = snapshot(&daemon, session.as_ref()).await;
@@ -278,22 +287,36 @@ async fn follow_services(
             .await
             .unwrap_or_default();
         for (name, connected) in changes {
+            // A TV gone is the parted plug the tray's icon has for one
+            // that can't be reached.
             let (summary, icon) = if connected {
-                (format!("{name} connected"), "video-display")
+                (
+                    format!("{name} connected"),
+                    icons.notice_icon(Notice::Connected, "video-display"),
+                )
             } else {
-                (format!("{name} disconnected"), "video-display-symbolic")
+                (
+                    format!("{name} disconnected"),
+                    icons.badge_icon(Badge::Blocked, "video-display-symbolic"),
+                )
             };
-            notifier.notify(notify::Category::TvConnection, &summary, "", icon);
+            notifier.notify(notify::Category::TvConnection, &summary, "", &icon);
         }
         if let Some(was) = last_alive
             && was != alive
         {
             let (summary, icon) = if alive {
-                ("TisVlay daemon is back online", "video-display")
+                (
+                    "TisVlay daemon is back online",
+                    icons.notice_icon(Notice::DaemonBack, "video-display"),
+                )
             } else {
-                ("TisVlay daemon went offline", "dialog-warning")
+                (
+                    "TisVlay daemon went offline",
+                    icons.badge_icon(Badge::NoDaemon, "dialog-warning"),
+                )
             };
-            notifier.notify(notify::Category::DaemonOffline, summary, "", icon);
+            notifier.notify(notify::Category::DaemonOffline, summary, "", &icon);
         }
         // Once per daemon release this tray can't talk to: the menu keeps
         // saying so until the user logs in again.
@@ -302,7 +325,7 @@ async fn follow_services(
                 notify::Category::DaemonOffline,
                 "TisVlay was updated",
                 &tray::mismatch_text(mismatch.as_deref().unwrap_or_default()),
-                "dialog-warning",
+                &icons.notice_icon(Notice::Updated, "dialog-warning"),
             );
         }
         if mismatch.is_some() {
@@ -544,6 +567,7 @@ async fn spawn_pairing_toasts(
         .await
         .map_err(|e| anyhow!("subscribe pairing progress: {e}"))?;
     let site = site.to_string();
+    let icons = handle.icons().await;
     tokio::spawn(async move {
         while let Ok(sample) = sub.recv_async().await {
             let Some(tv) = keys::parse_pairing_progress(&site, sample.key_expr().as_str()) else {
@@ -575,13 +599,13 @@ async fn spawn_pairing_toasts(
                     notify::Category::TvPairing,
                     &format!("{name} paired"),
                     &progress.message,
-                    "security-high",
+                    &icons.notice_icon(Notice::Paired, "security-high"),
                 ),
                 PairingPhase::Failed => notifier.notify(
                     notify::Category::TvPairing,
                     &format!("Pairing {name} failed"),
                     &progress.message,
-                    "dialog-error",
+                    &icons.notice_icon(Notice::PairingFailed, "dialog-error"),
                 ),
                 PairingPhase::AwaitingTv | PairingPhase::AwaitingInput => {}
             }
@@ -602,6 +626,7 @@ async fn spawn_power_cycle_toasts(
         .await
         .map_err(|e| anyhow!("subscribe power progress: {e}"))?;
     let site = site.to_string();
+    let icons = handle.icons().await;
     tokio::spawn(async move {
         while let Ok(sample) = sub.recv_async().await {
             let Some((tv, _)) = keys::parse_tv_path(&site, sample.key_expr().as_str()) else {
@@ -633,19 +658,19 @@ async fn spawn_power_cycle_toasts(
                     notify::Category::TvWake,
                     &format!("Waking {name}…"),
                     "",
-                    "system-run",
+                    &icons.notice_icon(Notice::Waking, "system-run"),
                 ),
                 payload::PowerPhase::Connected => notifier.notify(
                     notify::Category::TvWake,
                     &format!("{name} is awake"),
                     "",
-                    "video-display",
+                    &icons.notice_icon(Notice::Awake, "video-display"),
                 ),
                 payload::PowerPhase::Failed => notifier.notify(
                     notify::Category::TvWake,
                     &format!("Waking {name} failed"),
                     "",
-                    "dialog-error",
+                    &icons.notice_icon(Notice::WakeFailed, "dialog-error"),
                 ),
                 payload::PowerPhase::Connecting
                 | payload::PowerPhase::AwaitingNetwork

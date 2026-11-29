@@ -126,6 +126,12 @@ impl TvTray {
         self.icons = Icons::make(dir);
     }
 
+    /// The icons as made, for the notifications, which take theirs from
+    /// the same set.
+    pub(crate) fn icons(&self) -> &Icons {
+        &self.icons
+    }
+
     /// Whether the daemon is known not to be there, or to be another
     /// release.
     fn no_daemon(&self) -> bool {
@@ -446,17 +452,27 @@ impl TvTray {
             submenu.insert(0, MenuItem::Separator);
             submenu.insert(0, status_line(&capitalized(words), badge.glyph()));
         }
-        // Colored device glyph as a status signal when reachable (the
-        // Breeze tv* names fall back to the plain video-display glyph on
-        // themes that lack them); the flat symbolic glyph when off.
-        let (names, variant): (&[&str], Variant) = match (tv.connected, tv.automated) {
-            (true, true) => (&["tvconnected", "video-display"], Variant::Color),
-            (true, false) => (&["tvtrusted", "video-display"], Variant::Color),
-            (false, _) => (&["tvdisconnected", "video-display"], Variant::Symbolic),
-        };
+        // The row's icon is the standing's glyph alone, dimmed for a TV
+        // that is off, and the display's outline for a TV nothing acts
+        // on. Where the tray's own weren't made it is the theme's device
+        // glyph: colored when reachable (the Breeze tv* names fall back to
+        // the plain video-display glyph on themes that lack them), flat
+        // and symbolic when off.
+        let off = !(tv.connected && tv.is_on);
+        let icon_name = self.icons.row(tv.standing, off).map_or_else(
+            || {
+                let (names, variant): (&[&str], Variant) = match (tv.connected, tv.automated) {
+                    (true, true) => (&["tvconnected", "video-display"], Variant::Color),
+                    (true, false) => (&["tvtrusted", "video-display"], Variant::Color),
+                    (false, _) => (&["tvdisconnected", "video-display"], Variant::Symbolic),
+                };
+                themed(names, variant)
+            },
+            ToString::to_string,
+        );
         SubMenu {
             label: tv.name.clone(),
-            icon_name: themed(names, variant),
+            icon_name,
             submenu,
             ..Default::default()
         }
@@ -1264,6 +1280,31 @@ mod tests {
             assert_eq!(tray.icon_theme_path(), dir.path().to_string_lossy());
         } else {
             assert_eq!(tray.icon_name(), themes);
+        }
+    }
+
+    /// A TV's row takes its standing's glyph alone, the dimmed one when
+    /// the TV is off, where the tray's own icons were made.
+    #[test]
+    fn a_tvs_row_is_its_standings_glyph() {
+        let id = Uuid::from_u128(1);
+        let mut held = standing_tv("Den", payload::Standing::Held, true);
+        held.is_on = true;
+        let mut tray = tray_with(&[(id, held.clone())]);
+        let row = |tray: &TvTray, tv: &TvView| {
+            let MenuItem::SubMenu(row) = tray.tv_submenu(id, tv) else {
+                panic!("a TV's entry is a submenu");
+            };
+            row.icon_name
+        };
+        assert!(!row(&tray, &held).starts_with("tisvlay-"));
+
+        let dir = tempfile::tempdir().unwrap();
+        tray.compose_icons(dir.path());
+        if dir.path().join("tisvlay-row-held.svg").exists() {
+            assert_eq!(row(&tray, &held), "tisvlay-row-held");
+            held.is_on = false;
+            assert_eq!(row(&tray, &held), "tisvlay-row-held-off");
         }
     }
 
