@@ -35,13 +35,14 @@ use edit_pane::{
     compute_edit_valid, extract_invalid_vendor_config, is_not_pairing, mark_edit_field_invalid,
     publish_edit_error,
 };
-use icon_theme::{load_color_icon, load_symbolic_icon};
+use icon_theme::{load_color_icon, load_mark, load_symbolic_icon};
 use power_cycle::run_power_on_with_progress;
 use profiles::{
     EditorKind, ProfileEditor, dispatch_rename, dispatch_reset_all, dispatch_reset_field,
     dispatch_select_after_create, dispatch_value_edit, dispatch_value_edit_number, new_editor,
     session_client,
 };
+use tisvlay_icons::mark::Mark;
 use toast::show_toast;
 use wizard::{
     PairForm, WizardCtx, WizardDiscoveryCancel, WizardEntries, WizardEntry, WizardGen,
@@ -642,6 +643,13 @@ pub fn run() -> Result<()> {
     // (suppressed) state. `network-connect` / `network-disconnect` are
     // the Breeze names; the `network-wired` pair covers Adwaita / Yaru.
     icons.set_stream_gate_on(load_symbolic_icon(&["network-connect", "network-wired"]));
+    // How a TV's automation stands: the marks the tray draws, from the
+    // table the tray draws them from, each already in its color.
+    icons.set_automation_automated(load_mark(Mark::Automated));
+    icons.set_automation_paused(load_mark(Mark::Paused));
+    icons.set_automation_unreachable(load_mark(Mark::Unreachable));
+    icons.set_automation_unresponsive(load_mark(Mark::Unresponsive));
+    icons.set_automation_unmanaged(load_mark(Mark::Unmanaged));
     icons.set_stream_gate_off(load_symbolic_icon(&[
         "network-disconnect",
         "network-wired-disconnected",

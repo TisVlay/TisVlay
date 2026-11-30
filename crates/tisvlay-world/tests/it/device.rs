@@ -363,6 +363,7 @@ async fn a_failed_wake_keeps_its_budget_and_continues_as_a_reconnect() {
     client.command(Command::PowerOn {
         id,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(7)),
     });
     collect_until(&mut effects, |e| reply_to(e, 7)).await;

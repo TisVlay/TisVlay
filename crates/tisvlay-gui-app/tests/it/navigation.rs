@@ -1546,10 +1546,16 @@ fn up_and_down_jump_rows_in_the_tv_detail() {
     app.set_selected_tv_index(0);
     make_tall(&app);
 
-    // Into the detail (Power), then Down: Managed, then the System
-    // select, past Managed's "i".
+    // Into the detail (Power), then Down: the Automation row, whose one
+    // stop is its "i", Managed, then the System select, past Managed's
+    // "i".
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
+    assert!(
+        ring_on(&app, "tv-detail-tv-1-help-automation"),
+        "Down reached the Automation row"
+    );
     press(&app, Key::DownArrow);
     assert!(
         ring_on(&app, "tv-detail-tv-1-managed"),
@@ -1673,12 +1679,12 @@ fn in_couch_mode_a_slider_adjusts_only_once_entered() {
     app.global::<Daemon>()
         .on_set_backlight(move |_, value| sink.borrow_mut().push(value));
 
-    // Down the rows to the Backlight slider: Power, Managed, System,
-    // User, the three FROM THE TV rows, Backlight.
+    // Down the rows to the Backlight slider: Power, Automation, Managed,
+    // System, User, the three FROM THE TV rows, Backlight.
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
     press(&app, Key::Return);
-    for _ in 0..7 {
+    for _ in 0..8 {
         press(&app, Key::DownArrow);
     }
     // Idle: Right walks the row (to the "i"), writing nothing; Left
@@ -1722,9 +1728,11 @@ fn escape_walks_from_an_icon_to_the_row_to_the_sidebar_and_stops_on_a_desktop() 
     app.global::<Nav>()
         .on_close(move || *sink.borrow_mut() += 1);
 
-    // Into the detail, down to the System row, out to its pencil.
+    // Into the detail, down past Automation and Managed to the System
+    // row, out to its pencil.
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
@@ -1861,8 +1869,10 @@ fn an_anchor_finds_its_stop_again_by_id_after_the_pane_was_recreated() {
 
     // On the System row's pencil, as a click-through leaves it; the
     // pane switch destroys the pane, and coming back re-creates it.
+    // Down from Power: the Automation row, Managed, then System.
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
@@ -1917,8 +1927,11 @@ fn boot_on_managed_row() -> AppWindow {
     )])));
     app.set_selected_tv_index(0);
     make_tall(&app);
+    // Down from Power, past the Automation row, whose one stop is its
+    // help.
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     assert!(ring_on(&app, "tv-detail-tv-1-managed"));
     app
@@ -1979,7 +1992,9 @@ fn menu_toggles_the_focused_rows_help_without_moving_focus() {
     );
     press(&app, Key::Menu);
     assert!(!help.get_shown(), "Menu again closed it");
-    // A row without help, like the Power row: nothing opens.
+    // A row without help, like the Power row, above the Automation row:
+    // nothing opens.
+    press(&app, Key::UpArrow);
     press(&app, Key::UpArrow);
     press(&app, Key::Menu);
     assert!(!help.get_shown());
@@ -2459,6 +2474,83 @@ fn a_column_request_for_the_sidebar_isnt_answered_by_a_tv_list_with_no_selection
     );
 }
 
+/// The sidebar's rows for the managed TVs are on the rail between About
+/// and Reload, an unmanaged TV's having none, and Return on one opens
+/// TVs with its TV selected.
+#[test]
+fn the_sidebars_tv_rows_are_on_the_rail_and_open_their_tv() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_daemon_available(true);
+    let tv = |uuid: &str, managed: bool, automation: &str| TvViewModel {
+        uuid: SharedString::from(uuid),
+        name: SharedString::from(format!("TV {uuid}")),
+        connected: true,
+        managed,
+        automation: SharedString::from(automation),
+        ..Default::default()
+    };
+    app.set_tvs(ModelRc::new(VecModel::from(vec![
+        tv("tv-1", true, "automated"),
+        tv("tv-2", false, "unmanaged"),
+        tv("tv-3", true, "paused"),
+    ])));
+    app.set_tvs_first_managed(0);
+    app.set_active_pane(Pane::Settings);
+    bind_key_router(&app);
+    let navigated = record_navigation(&app);
+
+    // The rows are one Tab stop among them, after the active pane's
+    // item: the first managed TV's while none has focus.
+    press(&app, Key::Tab);
+    assert!(ring_on(&app, "sidebar-settings"));
+    press(&app, Key::Tab);
+    assert!(
+        ring_on(&app, "sidebar-tv-tv-1"),
+        "Tab reaches the rows by their one stop"
+    );
+    press(&app, Key::Tab);
+    assert!(
+        !ring_on(&app, "sidebar-tv-tv-3"),
+        "and leaves them by the next, not by another row"
+    );
+    // Back onto the row, and up the rail from it to About.
+    press_shift_tab(&app);
+    assert!(ring_on(&app, "sidebar-tv-tv-1"));
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "sidebar-about"));
+
+    // Down the rail from About: the first TV's row, past the unmanaged
+    // TV to the third's, then Reload.
+    press(&app, Key::DownArrow);
+    assert!(
+        ring_on(&app, "sidebar-tv-tv-1"),
+        "past About, the first row"
+    );
+    press(&app, Key::DownArrow);
+    assert!(
+        ring_on(&app, "sidebar-tv-tv-3"),
+        "an unmanaged TV has no row to stop on"
+    );
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "sidebar-reload"));
+    // And back up the same way.
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "sidebar-tv-tv-3"));
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "sidebar-tv-tv-1"));
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "sidebar-about"));
+
+    // Return on a row opens TVs on its TV.
+    press(&app, Key::DownArrow);
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "sidebar-tv-tv-3"));
+    press(&app, Key::Return);
+    assert_eq!(navigated.borrow().last(), Some(&Pane::Tvs));
+    assert_eq!(app.get_selected_tv_index(), 2);
+}
+
 #[test]
 fn the_rail_stops_at_both_ends_and_the_couch_cycle_wraps() {
     i_slint_backend_testing::init_no_event_loop();
@@ -2581,7 +2673,8 @@ fn a_profile_used_by_four_tvs_names_them_all() {
         .map(|(i, name)| ProfileTvRef {
             uuid: SharedString::from(format!("tv-{i}")),
             name: SharedString::from(*name),
-            automated: false,
+            eligible: false,
+            automation: SharedString::from("paused"),
         })
         .collect();
     let mut row = profiles.get_selected_row();

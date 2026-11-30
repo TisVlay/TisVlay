@@ -15,7 +15,7 @@
 import { VerticalBox, HorizontalBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Design } from "design.slint";
-import { Focusable, InlineError } from "widgets.slint";
+import { Focusable, InlineError, SlideText } from "widgets.slint";
 import { Daemon } from "globals/daemon.slint";
 import { Tray, TrayNotificationSettings } from "globals/tray.slint";
 import { PairingWizard } from "globals/pairing_wizard.slint";
@@ -29,6 +29,7 @@ import { Help, HelpOverlay, HelpTrigger } from "globals/help.slint";
 import { Nav } from "globals/nav.slint";
 import { Couch } from "globals/couch.slint";
 import { Health, ServiceHealth } from "globals/health.slint";
+import { Automation } from "globals/automation.slint";
 import { Select, SelectOverlay } from "globals/select.slint";
 import { TvsPane, TvViewModel, WizardDiscoveredTv, VendorOption } from "components/tvs_pane.slint";
 import { ProfilesPane } from "components/profiles_pane.slint";
@@ -36,6 +37,69 @@ import { SettingsPane } from "components/settings_pane.slint";
 import { AboutPane, AboutComponentRow } from "components/about_pane.slint";
 
 export { TvViewModel, Theme, WizardDiscoveredTv, VendorOption, Daemon, Tray, TrayNotificationSettings, PairingWizard, EditPane, Clipboard, Errors, Icons, Profiles, ProfileKind, ProfileRow, ProfileTvRef, ProfileFieldEntry, Toast, Help, ServiceHealth, Nav, Couch }
+
+// One managed TV in the sidebar: the glyph for how its automation
+// stands, in its color, and the TV's name. It says from any pane what
+// the tray's icon says, TV by TV, and is a way to that TV: a click, or
+// Return on it, opens TVs with the TV selected. An unmanaged TV has no
+// row here, the automation having nothing to say of it; its place in
+// the model is kept at no height, so that a row's index is its TV's.
+//
+// The rows are on the sidebar's rail for Up and Down, between About and
+// Reload, and are one Tab stop among them, as a list is: the row that
+// has focus, or the first while none has.
+component SidebarTvRow inherits Focusable {
+    in property <string> name;
+    in property <string> automation;
+    in property <bool> managed;
+    /// Whether this row is the rows' one Tab stop.
+    in property <bool> stop;
+    callback clicked();
+
+    column: 0;
+    tab-stop: root.managed && root.stop;
+    enabled: root.managed;
+    focusable: root.managed;
+    visible: root.managed;
+    height: root.managed ? Design.size-sidebar-row : 0;
+    // The name, then the automation in its one word, as the glyph alone
+    // says nothing to a screen reader.
+    accessible-label: root.name + ", " + Automation.word(root.automation);
+    activated => {
+        root.clicked();
+    }
+
+    border-radius: 5px;
+    background: root.hovered ? Theme.sidebar-hover : transparent;
+    animate background { duration: 150ms; }
+
+    HorizontalLayout {
+        width: 100%;
+        height: 100%;
+        padding-left: 11px;
+        padding-right: 6px;
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: Design.size-glyph;
+                height: Design.size-glyph;
+                source: Automation.glyph(root.automation);
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            SlideText {
+                text: root.name;
+                text-color: Theme.sidebar-text;
+                font-size: Design.font-meta;
+                running: root.hovered || root.focused;
+            }
+        }
+    }
+}
 
 export enum Pane {
     tvs,
@@ -248,11 +312,38 @@ export component AppWindow inherits Window {
             : about-item.focused ? root.pane-index(Pane.about)
             : -1;
     }
+    // The rail's TV rows, between About and Reload. They are repeated
+    // elements, which can't be named to focus one, so a row takes focus
+    // when `rail-tv-target` names its index (on `rail-tv-tick`), and
+    // says so in `rail-tv-focused`. An unmanaged TV's row has no height
+    // and passes the step on the way it was going; past either end the
+    // step lands on About or Reload.
+    property <int> rail-tv-target: -1;
+    property <bool> rail-tv-forward: true;
+    property <int> rail-tv-tick: 0;
+    property <int> rail-tv-focused: -1;
+    function rail-tv-go(index: int, forward: bool) {
+        if (index < 0) {
+            root.focus-pane-item(Pane.about);
+        } else if (index >= root.tvs.length) {
+            if (reload.enabled) {
+                reload.focus();
+            }
+        } else {
+            root.rail-tv-target = index;
+            root.rail-tv-forward = forward;
+            root.rail-tv-tick += 1;
+        }
+    }
     function rail-step(forward: bool) -> bool {
         if (reload.focused) {
             if (!forward) {
-                root.focus-pane-item(Pane.about);
+                root.rail-tv-go(root.tvs.length - 1, false);
             }
+            return true;
+        }
+        if (root.rail-tv-focused >= 0) {
+            root.rail-tv-go(root.rail-tv-focused + (forward ? 1 : -1), forward);
             return true;
         }
         if (root.focused-pane-index() < 0) {
@@ -266,8 +357,9 @@ export component AppWindow inherits Window {
             }
         } else if (root.focused-pane-index() < root.pane-index(Pane.about)) {
             root.focus-pane-item(root.pane-at(root.focused-pane-index() + 1));
-        } else if (reload.enabled) {
-            reload.focus();
+        } else {
+            // Past About: the first TV row, or Reload where there's none.
+            root.rail-tv-go(0, true);
         }
         return true;
     }
@@ -366,6 +458,11 @@ export component AppWindow inherits Window {
     // model in pure-binding context. Drives the master-list header's
     // "N/M CONNECTED" ratio.
     in property <int> tvs-connected-count;
+    in property <int> tvs-automated-count;
+    /// The place in `tvs` of the first managed TV, the sidebar's rows'
+    /// Tab stop while none of them has focus; -1 for none. From Rust,
+    /// since Slint can't look through the model for it.
+    in property <int> tvs-first-managed: -1;
     in property <bool> daemon-available: false;
     // Up, but its TVs and profiles haven't all arrived yet.
     in property <bool> daemon-loading: false;
@@ -589,6 +686,43 @@ export component AppWindow inherits Window {
                         clicked => { root.navigate(Pane.about); }
                     }
 
+                    // How each managed TV's automation stands, from any
+                    // pane. No spacing of its own: an unmanaged TV's row
+                    // has no height, and would leave a gap for each.
+                    VerticalLayout {
+                        padding-top: Design.gap-tight;
+                        spacing: 0;
+                        for tv[i] in root.tvs: SidebarTvRow {
+                            name: tv.name;
+                            automation: tv.automation;
+                            managed: tv.managed;
+                            stop: root.rail-tv-focused == i
+                                || (root.rail-tv-focused < 0 && root.tvs-first-managed == i);
+                            accessible-id: "sidebar-tv-" + tv.uuid;
+                            property <int> rail-tick: root.rail-tv-tick;
+                            changed rail-tick => {
+                                if (root.rail-tv-target == i) {
+                                    if (self.managed) {
+                                        self.focus();
+                                    } else {
+                                        root.rail-tv-go(i + (root.rail-tv-forward ? 1 : -1), root.rail-tv-forward);
+                                    }
+                                }
+                            }
+                            changed focused => {
+                                if (self.focused) {
+                                    root.rail-tv-focused = i;
+                                } else if (root.rail-tv-focused == i) {
+                                    root.rail-tv-focused = -1;
+                                }
+                            }
+                            clicked => {
+                                root.selected-tv-index = i;
+                                root.navigate(Pane.tvs);
+                            }
+                        }
+                    }
+
                     // Spacer pushes status to bottom
                     Rectangle { vertical-stretch: 1; }
 
@@ -757,7 +891,7 @@ export component AppWindow inherits Window {
                         width: 100%;
                         height: 100%;
                         tvs: root.tvs;
-                        tvs-connected-count: root.tvs-connected-count;
+                        tvs-automated-count: root.tvs-automated-count;
                         selected-index <=> root.selected-tv-index;
                         daemon-available: root.daemon-available;
                         daemon-loading: root.daemon-loading;

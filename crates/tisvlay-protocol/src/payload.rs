@@ -231,18 +231,61 @@ pub struct Meta {
     pub automate_when: tisvlay_core::AutomateWhen,
     /// The evaluated automation gate: `managed` AND the resolved
     /// `automate_when` holds against the current input. Consumers
-    /// (session service, tray) act only on automated TVs.
-    pub automated: bool,
+    /// (session service, tray) act only on eligible TVs.
+    pub eligible: bool,
     /// Whether a stream currently arms this TV (mirrored
     /// from the session service). While set, the world honors the
     /// system profile's while-streaming overrides on DPMS-on/resume; a
     /// read-only projection for clients to surface the state.
     pub stream_armed: bool,
+    /// Whether the automation set up for the TV can do its job: the
+    /// worst [`Automation`] that applies. A read-only projection the
+    /// world's derive pass writes, so every client shows one answer.
+    pub automation: Automation,
+}
+
+/// How a TV's automation stands, on [`Meta::automation`]: the worst that
+/// applies, from [`Self::Unresponsive`] down. `Ord` follows that order, so the
+/// worst of several TVs is their maximum.
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Automation {
+    /// The profiles don't act on the TV. The default: a TV nothing is
+    /// known of yet isn't in play.
+    #[default]
+    Unmanaged,
+    /// Automated and reachable: nothing to say.
+    Automated,
+    /// The automation is suspended on purpose: a stream arms the TV, or
+    /// the TV is on another input than its primary.
+    Paused,
+    /// The next action can't land: an eligible TV waits for its network
+    /// or its device, or dropped its link unannounced and hasn't been
+    /// reached since.
+    Unreachable,
+    /// The last action a profile took on the TV didn't take effect. It
+    /// lasts until an action on the TV does.
+    Unresponsive,
+}
+
+impl Automation {
+    /// The wire token, for display and the GUI's string properties.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unmanaged => "unmanaged",
+            Self::Automated => "automated",
+            Self::Paused => "paused",
+            Self::Unreachable => "unreachable",
+            Self::Unresponsive => "unresponsive",
+        }
+    }
 }
 
 impl Meta {
     /// A fresh TV's settings: no profile or primary input assigned,
-    /// the `always` policy, and automated exactly when managed.
+    /// the `always` policy, and eligible exactly when managed.
     pub fn new(managed: bool) -> Self {
         Self {
             managed,
@@ -250,10 +293,16 @@ impl Meta {
             primary_input: None,
             automate_when: tisvlay_core::AutomateWhen::Always,
             // `should_automate` gives unknown inputs the benefit of
-            // the doubt, so a fresh managed TV starts automated.
-            automated: managed,
+            // the doubt, so a fresh managed TV starts eligible.
+            eligible: managed,
             // No stream until the mirror says so.
             stream_armed: false,
+            // What the derive pass makes of the two flags above.
+            automation: if managed {
+                Automation::Automated
+            } else {
+                Automation::Unmanaged
+            },
         }
     }
 }
@@ -366,7 +415,7 @@ pub struct GreeterIdle {
 
 /// The greeter's idle timeout, at
 /// [`keys::greeter_timeout`](crate::keys::greeter_timeout): the shortest
-/// enabled across automated TVs.
+/// enabled across eligible TVs.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GreeterTimeout {
     /// Seconds of idle before the login screen counts as idle; 0 disables

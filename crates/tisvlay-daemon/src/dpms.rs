@@ -6,7 +6,7 @@
 //! `scope_events` picks the dispatch audience: the desktop probe's
 //! auto-spawned watchers tag events with their connector so the world
 //! routes them to the one TV matched there; the `--dpms-connector`
-//! override watcher leaves events untagged (global — every automated
+//! override watcher leaves events untagged (global — every eligible
 //! TV), which is what a setup whose EDID match failed needs.
 
 use std::path::PathBuf;

@@ -207,6 +207,83 @@ export component Focusable inherits Rectangle {
 }
 
 // =============================================================================
+// SlideText — one line of text that slides to show its end.
+// =============================================================================
+//
+// Cut off with an ellipsis like any other line while `running` is
+// false. While it is true, as its row is hovered or has focus, a line
+// too long for its width waits a moment, slides until its end shows,
+// and stays there; it is back behind its ellipsis as soon as `running`
+// is false again. A line that fits never moves. The motion is asked for
+// by pointing at the row, ends by itself, and doesn't repeat.
+//
+// `hover-self` has the line run while the pointer is over the line
+// itself, for one that is in no row to say so.
+
+export component SlideText inherits Rectangle {
+    in property <string> text;
+    in property <brush> text-color;
+    in property <length> font-size: Design.font-body;
+    in property <int> font-weight: 400;
+    /// Whether a line that doesn't fit slides: its row is hovered or
+    /// has focus.
+    in property <bool> running;
+    in property <bool> hover-self: false;
+    /// How far the line is longer than its width; 0 where it fits.
+    out property <length> overrun: max(0px, measure.preferred-width - self.width);
+    out property <bool> sliding: (self.running || (self.hover-self && over.has-hover)) && self.overrun > 0px;
+
+    // How far along the line is, from its start to its end. It waits
+    // before it sets off, so a pointer passing over moves nothing, and
+    // goes at one speed however long the line.
+    property <float> along: 0;
+    states [
+        slid when root.sliding: {
+            along: 1;
+            in {
+                animate along {
+                    delay: Design.dwell;
+                    duration: root.overrun / 40px * 1s;
+                }
+            }
+        }
+    ]
+
+    clip: true;
+    horizontal-stretch: 1;
+    // As wide as the line where there is room, and as narrow as it has
+    // to be where there isn't.
+    min-width: 0px;
+    preferred-width: measure.preferred-width;
+    height: measure.preferred-height;
+
+    // The line at its natural size, never shown: what the one that is
+    // shown is measured against, whichever way that one is cut.
+    measure := Text {
+        visible: false;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+    }
+
+    label := Text {
+        x: -root.overrun * root.along;
+        width: root.sliding ? measure.preferred-width : root.width;
+        height: root.height;
+        text: root.text;
+        color: root.text-color;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        vertical-alignment: center;
+        overflow: root.sliding ? clip : elide;
+    }
+
+    over := TouchArea {
+        enabled: root.hover-self;
+    }
+}
+
+// =============================================================================
 // Chip — small status pill (Connected, Managed, Unmanaged, etc.).
 // =============================================================================
 //
@@ -518,7 +595,7 @@ export component LinkText inherits Focusable {
     in property <length> font-size: Design.font-helper;
     /// Optional override for the announced label. Useful when the
     /// link carries auxiliary state that screen readers should hear
-    /// (e.g. `@tr("{}, automated", tv.name)` for a status-tinted
+    /// (e.g. a TV's name and how its automation stands, for a tinted
     /// span). Empty string falls back to `root.text`.
     in property <string> accessible-label-override;
     // Optional hover hint, driven by the same TouchArea as the underline

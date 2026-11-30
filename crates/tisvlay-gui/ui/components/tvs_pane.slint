@@ -12,9 +12,10 @@ import { Daemon } from "../globals/daemon.slint";
 import { PairingWizard, WizardDiscoveredTv, VendorOption } from "../globals/pairing_wizard.slint";
 import { EditPane } from "../globals/edit_pane.slint";
 import { Icons } from "../globals/icons.slint";
+import { Automation } from "../globals/automation.slint";
 import { Nav } from "../globals/nav.slint";
 import { Profiles, ProfileKind } from "../globals/profiles.slint";
-import { DangerBtn, Chip, ConfirmDialog, ContextualHelpButton, Focusable, Group, ListRow, InlineError, OptimisticSlider, CopyBtn, IconBtn, LineEditField, ThemedButton, ThemedSwitch, VendorTile } from "../widgets.slint";
+import { DangerBtn, Chip, ConfirmDialog, SlideText, ContextualHelpButton, Focusable, Group, ListRow, InlineError, OptimisticSlider, CopyBtn, IconBtn, LineEditField, ThemedButton, ThemedSwitch, VendorTile } from "../widgets.slint";
 import { HelpScrollView, HelpTrigger } from "../globals/help.slint";
 import { Errors } from "../globals/errors.slint";
 import { PairingWizardPane } from "pairing_wizard.slint";
@@ -95,7 +96,14 @@ export struct TvViewModel {
     user-profile-uuid: string,
     primary-input: string,
     managed: bool,
-    automated: bool,
+    eligible: bool,
+    /// How the TV's automation stands, as the daemon judges it: the wire
+    /// token (`automated`, `paused`, `unreachable`, `unresponsive`,
+    /// `unmanaged`), which the `Automation` global turns into a word, a
+    /// color and a glyph.
+    automation: string,
+    /// Why, in a sentence, for the STATUS card.
+    automation-why: string,
     hw-manufacturer: string,
     hw-model: string,
     hw-serial: string,
@@ -223,7 +231,7 @@ component TvListRow inherits ListRow {
     accessible-label: root.tv.name;
     accessible-id: "tvs-row-" + root.tv.uuid;
 
-    height: 64px;
+    height: Design.size-list-row;
 
     HorizontalLayout {
         width: 100%;
@@ -247,39 +255,37 @@ component TvListRow inherits ListRow {
             alignment: center;
             spacing: 2px;
 
-            Text {
+            // A name too long for the column slides to its end while the
+            // row is pointed at or has focus.
+            SlideText {
                 text: root.tv.name;
-                color: root.title-color;
+                text-color: root.title-color;
                 font-size: Design.font-body;
                 font-weight: root.title-weight;
-                overflow: elide;
+                running: root.hovered || root.focused;
             }
 
             HorizontalLayout {
                 spacing: Design.gap-tight;
                 alignment: start;
 
-                // Connection status dot — mirrors the detail-header
-                // "Connected" chip: green when connected, dimmed when
-                // not.
-                Rectangle {
-                    y: (parent.height - self.height) / 2;
-                    width: Design.size-status-dot;
-                    height: Design.size-status-dot;
-                    border-radius: 3px;
-                    background: root.tv.connected ? Theme.success : Theme.text-faint;
+                // How the TV's automation stands: the tray icon's glyph
+                // and the one word, as the detail header's chip says it.
+                // Whether the TV is connected is that header's to say.
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: Design.size-glyph-sm;
+                        height: Design.size-glyph-sm;
+                        source: Automation.glyph(root.tv.automation);
+                    }
                 }
 
-                // Management state — mirrors the detail-header
-                // "Managed/Automated/Unmanaged" chip's color scheme.
                 Text {
-                    text: !root.tv.managed
-                        ? @tr("Unmanaged")
-                        : (root.tv.automated ? @tr("Automated") : @tr("Managed"));
-                    color: !root.tv.managed
-                        ? Theme.warn-text
-                        : (root.tv.automated ? Theme.success-text : Theme.info-text);
+                    text: Automation.word(root.tv.automation);
+                    color: Automation.color(root.tv.automation);
                     font-size: Design.font-mini;
+                    vertical-alignment: center;
                 }
             }
         }
@@ -288,7 +294,7 @@ component TvListRow inherits ListRow {
 
 component TvList inherits Rectangle {
     in property <[TvViewModel]> tvs;
-    in property <int> connected-count;
+    in property <int> automated-count;
     in property <bool> daemon-available;
     in property <bool> daemon-loading;
     in property <ServiceHealth> daemon-health;
@@ -422,12 +428,12 @@ component TvList inherits Rectangle {
                     horizontal-stretch: 1;
                     alignment: center;
                     Text {
-                        // "N/M CONNECTED" — N connected of M configured.
-                        // Connected count comes from Rust via the
-                        // `tvs-connected-count` plumb on AppWindow,
-                        // since Slint can't aggregate `tv.connected`
-                        // across the model in a pure-binding context.
-                        text: @tr("{}/{} CONNECTED", root.connected-count, root.tvs.length);
+                        // What before how many: the TVs the automation is
+                        // at work on, of those configured. The count
+                        // comes from Rust via the `tvs-automated-count`
+                        // plumb on AppWindow, since Slint can't fold over
+                        // the model in a pure-binding context.
+                        text: @tr("AUTOMATED · {}/{}", root.automated-count, root.tvs.length);
                         color: Theme.text-dim;
                         font-size: Design.font-mini;
                         font-weight: 600;
@@ -674,12 +680,14 @@ component TvDetailHeader inherits Rectangle {
             alignment: center;
             spacing: Design.gap-form;
 
-            Text {
+            // The title is in no row, so it slides under the pointer
+            // itself.
+            SlideText {
                 text: root.tv.name;
-                color: Theme.text;
+                text-color: Theme.text;
                 font-size: Design.font-title-3;
                 font-weight: 700;
-                overflow: elide;
+                hover-self: true;
             }
             HorizontalLayout {
                 spacing: Design.gap-meta;
@@ -724,12 +732,8 @@ component TvDetailHeader inherits Rectangle {
             HorizontalLayout {
                 alignment: end;
                 Chip {
-                    label: !root.tv.managed
-                        ? @tr("Unmanaged")
-                        : (root.tv.automated ? @tr("Automated") : @tr("Managed"));
-                    tone: !root.tv.managed
-                        ? "warn"
-                        : (root.tv.automated ? "success" : "info");
+                    label: Automation.word(root.tv.automation);
+                    tone: Automation.tone(root.tv.automation);
                 }
             }
         }
@@ -956,6 +960,38 @@ component TvDetail inherits Rectangle {
                                      : Theme.text-dim;
                                 font-size: Design.font-helper;
                                 wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // The automation in full: the glyph and the word the
+                    // list and the header say, and under them why, which
+                    // the one word leaves out.
+                    FormRow {
+                        id-prefix: root.id-prefix;
+                        label: @tr("Automation");
+                        key: "automation";
+                        helper: root.tv.automation-why;
+                        help: @tr("Whether this TV's profiles can do their job right now. Automated: they act on it. Paused: held back by a stream, or by the TV being on another input. Unreachable: the TV can't be reached. Unresponsive: the last action a profile took didn't take effect. Unmanaged: the profiles don't act on it.");
+                        HorizontalLayout {
+                            spacing: Design.gap-tight;
+                            alignment: start;
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    width: Design.size-glyph;
+                                    height: Design.size-glyph;
+                                    source: Automation.glyph(root.tv.automation);
+                                }
+                            }
+
+                            Text {
+                                text: Automation.word(root.tv.automation);
+                                color: Automation.color(root.tv.automation);
+                                font-size: Design.font-body;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                accessible-id: root.id-prefix + "automation";
                             }
                         }
                     }
@@ -1483,7 +1519,7 @@ component TvDetailEmpty inherits Rectangle {
 
 export component TvsPane {
     in property <[TvViewModel]> tvs;
-    in property <int> tvs-connected-count;
+    in property <int> tvs-automated-count;
     in property <bool> daemon-available;
     in property <bool> daemon-loading;
     in property <ServiceHealth> daemon-health;
@@ -1592,7 +1628,7 @@ export component TvsPane {
 
             TvList {
                 tvs: root.tvs;
-                connected-count: root.tvs-connected-count;
+                automated-count: root.tvs-automated-count;
                 daemon-available: root.daemon-available;
                 daemon-loading: root.daemon-loading;
                 daemon-health: root.daemon-health;

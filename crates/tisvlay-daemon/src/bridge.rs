@@ -476,11 +476,13 @@ impl Bridge {
                 id,
                 on: request.on,
                 restore_input: request.restore_input,
+                from_profile: request.from_profile,
                 reply: self.file(responder),
             },
             tv::Incoming::PowerOn(request, responder) => Command::PowerOn {
                 id,
                 restore_input: request.restore_input,
+                from_profile: request.from_profile,
                 reply: self.file(responder),
             },
             tv::Incoming::PowerOff((), responder) => Command::PowerOff {

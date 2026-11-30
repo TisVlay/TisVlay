@@ -1,0 +1,79 @@
+import { Theme } from "../theme.slint";
+import { Icons } from "icons.slint";
+
+// How a TV's automation stands, as the daemon judges it, in the three
+// ways the window says it: a word, a color and a glyph. The key is the
+// wire token Rust passes through (`tisvlay::Automation::as_str`), so a
+// row, a chip and the sidebar read one answer and can't disagree. The
+// glyphs are the tray's marks, made by the code the tray makes them
+// with and already in their colors; the color here is the word's, from
+// the window's own theme.
+export global Automation {
+    /// The one word a person is told.
+    public pure function word(automation: string) -> string {
+        if automation == "automated" {
+            return @tr("automation" => "Automated");
+        }
+        if automation == "paused" {
+            return @tr("automation" => "Paused");
+        }
+        if automation == "unreachable" {
+            return @tr("automation" => "Unreachable");
+        }
+        if automation == "unresponsive" {
+            return @tr("automation" => "Unresponsive");
+        }
+        return @tr("automation" => "Unmanaged");
+    }
+
+    /// The color of the word.
+    public pure function color(automation: string) -> brush {
+        if automation == "automated" {
+            return Theme.success-text;
+        }
+        if automation == "paused" {
+            return Theme.info-text;
+        }
+        if automation == "unreachable" {
+            return Theme.warn-text;
+        }
+        if automation == "unresponsive" {
+            return Theme.danger-text;
+        }
+        return Theme.text-dim;
+    }
+
+    /// The `Chip` tone that goes with the color.
+    public pure function tone(automation: string) -> string {
+        if automation == "automated" {
+            return "success";
+        }
+        if automation == "paused" {
+            return "info";
+        }
+        if automation == "unreachable" {
+            return "warn";
+        }
+        if automation == "unresponsive" {
+            return "danger";
+        }
+        return "neutral";
+    }
+
+    /// The glyph, in the mark's own color.
+    public pure function glyph(automation: string) -> image {
+        if automation == "automated" {
+            return Icons.automation-automated;
+        }
+        if automation == "paused" {
+            return Icons.automation-paused;
+        }
+        if automation == "unreachable" {
+            return Icons.automation-unreachable;
+        }
+        if automation == "unresponsive" {
+            return Icons.automation-unresponsive;
+        }
+        return Icons.automation-unmanaged;
+    }
+}

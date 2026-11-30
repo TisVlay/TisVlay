@@ -1,6 +1,6 @@
 //! Daemon-side wire tests: the greeter contract (timeout key + idle puts
 //! driving system-profile actions, and the idle level surviving a daemon
-//! restart), the `automate_when` gate (published `automated` flag +
+//! restart), the `automate_when` gate (published `eligible` flag +
 //! suppressed dispatch) and the session's stream mirror.
 
 use std::path::PathBuf;
@@ -230,7 +230,7 @@ async fn greeter_timeout_key_and_idle_dispatch() {
     recv_until(&timeout_sub, |s| payload_json(s)["seconds"] == 0).await;
 }
 
-/// The automate_when gate end to end: the published `automated` flag
+/// The automate_when gate end to end: the published `eligible` flag
 /// follows input conditions, gated TVs ignore system events, and invalid
 /// gate values are rejected at the rpc boundary.
 #[tokio::test(flavor = "multi_thread")]
@@ -238,18 +238,18 @@ async fn automate_when_gates_dispatch_and_meta_flag() {
     let w = wire().await;
     let tv = add_tv(&w, "Gated", "mock://gate").await;
     let sub = history_sub(&w.client, keys::tv_all(&w.site)).await;
-    // One drain for both conditions — `automated` starts true and never
+    // One drain for both conditions — `eligible` starts true and never
     // republishes, so a sequential wait would consume its only sample.
-    let (mut connected, mut automated) = (false, false);
+    let (mut connected, mut eligible) = (false, false);
     recv_until(&sub, |s| {
         if let Some((id, path)) = keys::parse_tv_path(&w.site, s.key_expr().as_str())
             && id == tv
         {
             let value = payload_json(s);
             connected |= path == "state/link" && value["connected"] == true;
-            automated |= path == "meta/config" && value["automated"] == true;
+            eligible |= path == "meta/config" && value["eligible"] == true;
         }
-        connected && automated
+        connected && eligible
     })
     .await;
 
@@ -282,7 +282,7 @@ async fn automate_when_gates_dispatch_and_meta_flag() {
     .await
     .expect("set gate ok");
     wait_tv_state(&sub, &w.site, tv, "meta/config", |v| {
-        v["automated"] == false && v["automate_when"] == "on_primary"
+        v["eligible"] == false && v["automate_when"] == "on_primary"
     })
     .await;
 
@@ -298,7 +298,7 @@ async fn automate_when_gates_dispatch_and_meta_flag() {
     call::<tv::SwitchInput>(&w.caller, &tv, &body(json!({ "input": "HDMI_2" })))
         .await
         .expect("switch ok");
-    wait_tv_state(&sub, &w.site, tv, "meta/config", |v| v["automated"] == true).await;
+    wait_tv_state(&sub, &w.site, tv, "meta/config", |v| v["eligible"] == true).await;
     put_greeter_idle(&w, false).await;
     put_greeter_idle(&w, true).await;
     wait_tv_state(&sub, &w.site, tv, "state/power", |v| {

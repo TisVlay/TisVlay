@@ -16,6 +16,7 @@
 * [`tisvlay screen`↴](#tisvlay-screen)
 * [`tisvlay mute`↴](#tisvlay-mute)
 * [`tisvlay managed`↴](#tisvlay-managed)
+* [`tisvlay automation`↴](#tisvlay-automation)
 * [`tisvlay volume`↴](#tisvlay-volume)
 * [`tisvlay backlight`↴](#tisvlay-backlight)
 * [`tisvlay input`↴](#tisvlay-input)
@@ -74,6 +75,7 @@ A TV setting or state reads when its value is left out and sets when it's given:
 * `screen` — Blank or wake a TV's screen, or print whether it shows a picture
 * `mute` — Mute or unmute a TV, or print whether it's muted
 * `managed` — Set whether a TV's profiles act (on the TV, and on this PC for its events), or print it
+* `automation` — Print how a TV's automation stands: unresponsive, unreachable, paused, automated or unmanaged
 * `volume` — Set a TV's volume, or print it
 * `backlight` — Set a TV's backlight level, or print it
 * `input` — Switch a TV's input, or print the current one
@@ -294,6 +296,18 @@ Set whether a TV's profiles act (on the TV, and on this PC for its events), or p
 ###### **Options:**
 
 * `--toggle` — Flip the current value, printing the one sent
+
+
+
+## `tisvlay automation`
+
+Print how a TV's automation stands: unresponsive, unreachable, paused, automated or unmanaged
+
+**Usage:** `tisvlay automation <TV>`
+
+###### **Arguments:**
+
+* `<TV>` — The TV's UUID (`tisvlay list` shows it; tab-completes from the daemon)
 
 
 
@@ -682,7 +696,7 @@ The system daemon: owns the TVs and the system socket
 * `--config <CONFIG>` — The daemon's own file — persisted TV table with credentials (default: $XDG_CONFIG_HOME/tisvlay/daemon.toml); --ephemeral disables
 * `--ephemeral` — Run without persistence (state lives only in the world)
 * `--seed <SEED>` — Seed config (TOML): declaratively provisioned TVs, re-applied each start; ids already in the daemon's own file win
-* `--dpms-connector <DPMS_CONNECTOR>` — Watch this DRM connector's DPMS state in addition to the EDID-matched ones the daemon watches automatically; its transitions dispatch to every automated TV — the override for setups where the EDID match fails (e.g. card1-HDMI-A-1)
+* `--dpms-connector <DPMS_CONNECTOR>` — Watch this DRM connector's DPMS state in addition to the EDID-matched ones the daemon watches automatically; its transitions dispatch to every eligible TV — the override for setups where the EDID match fails (e.g. card1-HDMI-A-1)
 * `--ssdp-port <SSDP_PORT>` — SSDP source port for LG discovery — replies return to this port, so it must match your firewall rule (see the user guide's Firewall & Discovery page); 0 = ephemeral
 
   Default value: `1901`

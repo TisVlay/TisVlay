@@ -32,9 +32,9 @@ use crate::components::{
     DeviceWatch, DialSeq, DispatchRetry, DispatchVerify, Effect, GoingOff, GoingOffEvent, HeldWake,
     KnownVendors, LastPersisted, LatestDial, Managed, MirrorsConnector, MonitoredInterface, Outage,
     Outbox, PairVerifying, PairingEnroll, PairingFor, PairingIndex, PairingRef, Parked,
-    PendingConnect, PowerEdges, ProfileAction, ProfileBody, ProfileId, ProfileIndex, Reconnecting,
-    RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending, State, StreamArmed,
-    TransportTraits, TvId, TvIndex, VendorRef, WakingInPlace, dependency_absent,
+    PendingConnect, PowerEdges, ProfileAction, ProfileBody, ProfileId, ProfileIndex, ProfileIntent,
+    Reconnecting, RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending, State, StreamArmed,
+    TransportTraits, TvId, TvIndex, Unresponsive, VendorRef, WakingInPlace, dependency_absent,
 };
 use crate::events::{
     AckReply, AnyReply, BackendCmd, BackendEvent, DialFailureCause, InEvent, PairingUpdate,
@@ -92,7 +92,7 @@ pub(crate) fn build_schedule() -> Schedule {
             apply_stream,
             // After every input fact and profile edit of the step, so
             // dispatch reads this step's automation verdict.
-            derive_automated,
+            derive_eligible,
             dispatch_system_events,
             dispatch_going_off,
             reconcile_remote_keys,
@@ -105,6 +105,8 @@ pub(crate) fn build_schedule() -> Schedule {
         (
             derive_link_state,
             derive_stream_armed,
+            // After the link and both flags it reads.
+            derive_automation,
             publish_greeter_timeout,
             publish_wake_list,
             publish_changed::<payload::Power>,
@@ -143,6 +145,32 @@ fn reply_err(outbox: &mut Outbox, reply: Option<impl Into<AnyReply>>, error: Wir
 fn redial(e: &mut EntityCommands, wake: bool) {
     e.insert(PendingConnect { attempts: 0, wake })
         .remove::<HeldWake>();
+}
+
+/// Record whose action is now in flight on the TV: a profile's failure
+/// is for the TV's automation to say, a person's isn't.
+fn note_origin(e: &mut EntityCommands, from_profile: bool) {
+    if from_profile {
+        e.insert(ProfileIntent);
+    } else {
+        e.remove::<ProfileIntent>();
+    }
+}
+
+/// The action in flight didn't take effect: the TV's automation says so if
+/// a profile sent it.
+fn action_failed(e: &mut EntityCommands) {
+    e.queue(|mut e: EntityWorldMut| {
+        if e.contains::<ProfileIntent>() {
+            e.insert(Unresponsive);
+        }
+    });
+}
+
+/// An action took effect on the TV, whoever sent it: the TV does as it's
+/// told again.
+fn action_took(e: &mut EntityCommands) {
+    e.remove::<Unresponsive>();
 }
 
 /// Redial a driven TV whose vendor config just changed. Clearing
@@ -234,12 +262,18 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
             system_profile: record.system_profile,
             primary_input: record.primary_input.clone(),
             // Read-only projection of the resolved profile policy;
-            // derive_automated overwrites it every frame.
+            // derive_eligible overwrites it every frame.
             automate_when: tisvlay_core::AutomateWhen::Always,
-            // derive_automated refines this once input state exists.
-            automated: record.managed,
+            // derive_eligible refines this once input state exists.
+            eligible: record.managed,
             // derive_stream_armed sets this once a mirror update lands.
             stream_armed: false,
+            // derive_automation overwrites it every step.
+            automation: if record.managed {
+                payload::Automation::Automated
+            } else {
+                payload::Automation::Unmanaged
+            },
         }),
         State(payload::Link {
             connected: false,

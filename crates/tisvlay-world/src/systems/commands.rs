@@ -187,7 +187,7 @@ pub(crate) fn reconnect(
 }
 
 pub(crate) fn power_on(
-    In((id, restore_input)): In<(Uuid, bool)>,
+    In((id, restore_input, from_profile)): In<(Uuid, bool, bool)>,
     mut commands: Commands,
     index: Res<TvIndex>,
     clock: Res<Clock>,
@@ -210,6 +210,7 @@ pub(crate) fn power_on(
         (handle, traits, link, power),
         restore_to,
     )?;
+    note_origin(&mut commands.entity(entity), from_profile);
     Ok(Ack {})
 }
 
@@ -354,7 +355,7 @@ pub(crate) fn switch_input(
 }
 
 pub(crate) fn set_screen(
-    In((id, on, restore_input)): In<(Uuid, bool, bool)>,
+    In((id, on, restore_input, from_profile)): In<(Uuid, bool, bool, bool)>,
     mut commands: Commands,
     index: Res<TvIndex>,
     clock: Res<Clock>,
@@ -373,6 +374,7 @@ pub(crate) fn set_screen(
     };
     refuse_off_during_outage(&mut commands, entity, id, on, in_outage.get(entity).is_ok())?;
     dispatch_screen(&mut commands, &clock, entity, id, on, row, restore_to)?;
+    note_origin(&mut commands.entity(entity), from_profile);
     Ok(Ack {})
 }
 
@@ -445,8 +447,12 @@ pub(super) fn apply_managed(
     } else {
         // Managed gates automation, not connectivity:
         // the connection stays up so state remains live and manual
-        // control keeps working; only profile-driven actions stop.
-        commands.entity(entity).remove::<Managed>();
+        // control keeps working; only profile-driven actions stop. With
+        // them goes what a profile's last action left: the TV starts
+        // clean when it is managed again.
+        commands
+            .entity(entity)
+            .remove::<(Managed, ProfileIntent, Unresponsive)>();
     }
 }
 

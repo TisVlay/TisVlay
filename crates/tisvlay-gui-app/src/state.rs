@@ -81,7 +81,14 @@ pub(crate) struct TvViewRaw {
     pub user_profile_uuid: SharedString,
     pub primary_input: SharedString,
     pub managed: bool,
-    pub automated: bool,
+    pub eligible: bool,
+    /// How the TV's automation stands, as the daemon judges it
+    /// (`TvInfo::automation`): its wire token, which the `Automation`
+    /// global turns into a word, a color and a glyph.
+    pub automation: SharedString,
+    /// Why, in a sentence, for the STATUS card: what the one word leaves
+    /// out.
+    pub automation_why: SharedString,
     pub hw_manufacturer: SharedString,
     pub hw_model: SharedString,
     pub hw_serial: SharedString,
@@ -103,7 +110,7 @@ pub(crate) struct TvViewRaw {
 
 /// One TV referencing a profile, in the thread-safe shape Rust passes
 /// through to the Slint `ProfileTvRef` struct on the event-loop side.
-/// `automated` mirrors the per-TV `TvInfo::automated` flag — drives
+/// `eligible` mirrors the per-TV `TvInfo::eligible` flag — drives
 /// the Used-by row's per-TV color tint (Active/success vs
 /// Assigned/info), matching the 3-state classification the master
 /// list row uses for the row-level aggregate.
@@ -111,7 +118,55 @@ pub(crate) struct TvViewRaw {
 pub(crate) struct ProfileTvRefRaw {
     pub uuid: SharedString,
     pub name: SharedString,
-    pub automated: bool,
+    pub eligible: bool,
+    /// The TV's automation, as on its own row (`TvViewRaw::automation`).
+    pub automation: SharedString,
+}
+
+/// Why a TV's automation stands as it does, for the STATUS card. The
+/// daemon publishes the one word; what it is read from says the rest.
+fn automation_why(tv: &TvInfo) -> String {
+    use tisvlay::{Automation, LinkWait};
+    // An input's label, as the TV names it, or its id.
+    let input = |id: &str| {
+        tv.inputs
+            .iter()
+            .find(|(input, _)| input == id)
+            .map_or_else(|| id.to_string(), |(_, label)| label.clone())
+    };
+    match tv.automation {
+        Automation::Automated => gettext("The profiles act on this TV."),
+        Automation::Paused if tv.stream_armed => gettext(
+            "A stream is live, so the actions that don't run while streaming are held back.",
+        ),
+        Automation::Paused => match tv.current_input.as_deref() {
+            Some(current) if !tv.primary_input.is_empty() => gettext(
+                "The TV is on {0}, and its profile automates it only on its primary input, {1}.",
+            )
+            .replace("{0}", &input(current))
+            .replace("{1}", &input(&tv.primary_input)),
+            _ => gettext("The TV is on another input than its primary."),
+        },
+        Automation::Unreachable => match tv.waiting_for {
+            Some(LinkWait::Device) => {
+                gettext("The TV waits for its adapter, so the next action can't reach it.")
+            }
+            Some(LinkWait::Network) => {
+                gettext("The TV waits for the network, so the next action can't reach it.")
+            }
+            // An outage: its link dropped unannounced, and it is being
+            // tried again.
+            None => gettext(
+                "The TV dropped its connection and isn't answering. It is tried again until it does.",
+            ),
+        },
+        Automation::Unresponsive => gettext(
+            "A profile's last action on this TV didn't take effect. This clears when the next action on it does.",
+        ),
+        Automation::Unmanaged => {
+            gettext("The profiles don't act on this TV. It still takes manual control.")
+        }
+    }
 }
 
 /// One profile row for the Profiles-pane master list. Mirrors the
@@ -325,7 +380,9 @@ pub(crate) fn convert_snapshot(inputs: SnapshotInputs) -> StateSnapshot {
             user_profile_uuid: SharedString::from(user_profile_uuid),
             primary_input: SharedString::from(tv.primary_input.as_str()),
             managed: tv.managed,
-            automated: tv.automated,
+            eligible: tv.eligible,
+            automation: SharedString::from(tv.automation.as_str()),
+            automation_why: SharedString::from(automation_why(tv)),
             hw_manufacturer: SharedString::from(
                 tv.hardware_id.manufacturer.clone().unwrap_or_default(),
             ),
@@ -352,12 +409,17 @@ pub(crate) fn convert_snapshot(inputs: SnapshotInputs) -> StateSnapshot {
         })
         .collect();
 
-    // Per-TV (uuid → (display-name, automated)) lookup used to
+    // Per-TV (uuid → (display-name, eligible)) lookup used to
     // resolve `referenced_by` chips and the `active` flag without
     // re-iterating the full TV list per row.
-    let tv_meta: HashMap<Uuid, (String, bool)> = tvs
+    let tv_meta: HashMap<Uuid, (String, bool, &'static str)> = tvs
         .iter()
-        .map(|tv| (tv.uuid, (tv.name.clone(), tv.automated)))
+        .map(|tv| {
+            (
+                tv.uuid,
+                (tv.name.clone(), tv.eligible, tv.automation.as_str()),
+            )
+        })
         .collect();
 
     // ---- Profile rows: system, then user. The default UUID always
@@ -416,7 +478,7 @@ fn build_profile_rows<B>(
     bodies: &HashMap<Uuid, B>,
     default_uuid: Uuid,
     tv_assignments: &[TvAssignment],
-    tv_meta: &HashMap<Uuid, (String, bool)>,
+    tv_meta: &HashMap<Uuid, (String, bool, &'static str)>,
     kind: ProfileKindForRefs,
 ) -> Vec<ProfileRowRaw>
 where
@@ -444,13 +506,14 @@ where
         let mut referenced_by = Vec::with_capacity(referenced_uuids.len());
         let mut active = false;
         for tv_uuid in &referenced_uuids {
-            if let Some((name, automated)) = tv_meta.get(tv_uuid) {
+            if let Some((name, eligible, automation)) = tv_meta.get(tv_uuid) {
                 referenced_by.push(ProfileTvRefRaw {
                     uuid: SharedString::from(tv_uuid.to_string()),
                     name: SharedString::from(name.as_str()),
-                    automated: *automated,
+                    eligible: *eligible,
+                    automation: SharedString::from(*automation),
                 });
-                if *automated {
+                if *eligible {
                     active = true;
                 }
             }
@@ -1034,7 +1097,7 @@ mod tests {
         let tv = {
             let mut t = sample_tv(&tv_uuid.to_string(), "Unassigned-TV");
             t.system_profile = None;
-            t.automated = true;
+            t.eligible = true;
             t
         };
         let inputs = SnapshotInputs {
@@ -1058,7 +1121,7 @@ mod tests {
         );
         assert_eq!(row.referenced_by[0].name.as_str(), "Unassigned-TV");
         assert_eq!(row.referenced_by_summary.as_str(), "Unassigned-TV");
-        assert!(row.active, "automated TV should mark the row active");
+        assert!(row.active, "eligible TV should mark the row active");
     }
 
     #[test]
@@ -1144,6 +1207,50 @@ mod tests {
                 literal,
                 "PowerPhase's as_str drifted from its serde token"
             );
+        }
+    }
+
+    /// The Automation line's sentence says what the one word leaves out:
+    /// which of a stream and another input paused the TV, naming the
+    /// inputs as the TV labels them, and which of its network and its
+    /// adapter it waits for.
+    #[test]
+    fn the_automation_line_says_why() {
+        use tisvlay::{Automation, LinkWait};
+        let mut tv = sample_tv("11111111-1111-4111-8111-111111111111", "Office");
+        tv.inputs = vec![
+            ("HDMI_1".into(), "PC".into()),
+            ("HDMI_2".into(), "Console".into()),
+        ];
+        tv.primary_input = "HDMI_1".into();
+        tv.current_input = Some("HDMI_2".into());
+
+        tv.automation = Automation::Paused;
+        tv.stream_armed = true;
+        assert!(automation_why(&tv).contains("stream"));
+        tv.stream_armed = false;
+        let why = automation_why(&tv);
+        assert!(why.contains("Console") && why.contains("PC"), "{why}");
+        // With no primary set there is no input to name.
+        tv.primary_input.clear();
+        assert!(!automation_why(&tv).contains("Console"));
+
+        tv.automation = Automation::Unreachable;
+        tv.waiting_for = Some(LinkWait::Device);
+        assert!(automation_why(&tv).contains("adapter"));
+        tv.waiting_for = Some(LinkWait::Network);
+        assert!(automation_why(&tv).contains("network"));
+        // An outage names no cause: the TV just isn't answering.
+        tv.waiting_for = None;
+        assert!(automation_why(&tv).contains("answering"));
+
+        for (automation, says) in [
+            (Automation::Automated, "act on this TV"),
+            (Automation::Unresponsive, "didn't take effect"),
+            (Automation::Unmanaged, "manual control"),
+        ] {
+            tv.automation = automation;
+            assert!(automation_why(&tv).contains(says), "{automation:?}");
         }
     }
 

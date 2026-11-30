@@ -64,7 +64,8 @@ fn bits(settings: NotificationSettings) -> u8 {
 pub struct Toast {
     pub summary: String,
     pub body: String,
-    pub icon: &'static str,
+    /// A theme's icon by its name, or the file of one of the tray's own.
+    pub icon: String,
 }
 
 /// Lock-free category gate + single-worker emit queue.
@@ -94,7 +95,7 @@ impl Notifier {
                     .appname("TisVlay")
                     .summary(&emit.summary)
                     .body(&emit.body)
-                    .icon(emit.icon)
+                    .icon(&emit.icon)
                     .show_async()
                     .await;
                 if let Err(e) = result {
@@ -118,14 +119,14 @@ impl Notifier {
         self.enabled.store(bits(settings), Ordering::Release);
     }
 
-    pub fn notify(&self, category: Category, summary: &str, body: &str, icon: &'static str) {
+    pub fn notify(&self, category: Category, summary: &str, body: &str, icon: &str) {
         if self.enabled.load(Ordering::Acquire) & (1 << category as u8) == 0 {
             return;
         }
         let _ = self.tx.send(Toast {
             summary: summary.to_string(),
             body: body.to_string(),
-            icon,
+            icon: icon.to_string(),
         });
     }
 
@@ -134,7 +135,7 @@ impl Notifier {
         let _ = self.tx.send(Toast {
             summary: "Test notification".into(),
             body: "TisVlay tray notifications are working.".into(),
-            icon: "video-display",
+            icon: "video-display".into(),
         });
     }
 }

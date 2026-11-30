@@ -205,6 +205,9 @@ async fn run(cli: Cli) -> Result<()> {
             attributes::mute(&session, &caller, site, tv, switch, json_out).await
         }
         Command::Managed { tv, switch } => attributes::managed(&caller, tv, switch, json_out).await,
+        Command::Automation { tv } => {
+            attributes::automation(&session, &caller, site, tv, json_out).await
+        }
         Command::Volume { tv, level } => {
             attributes::volume(&session, &caller, site, tv, level, json_out).await
         }

@@ -6764,6 +6764,7 @@ version = "0.7.0"
 dependencies = [
  "freedesktop-icons",
  "tracing",
+ "usvg",
 ]
 
 [[package]]
@@ -6911,6 +6912,7 @@ dependencies = [
  "notify-rust",
  "serde",
  "serde_json",
+ "tempfile",
  "tisvlay",
  "tisvlay-core",
  "tisvlay-daemon",
