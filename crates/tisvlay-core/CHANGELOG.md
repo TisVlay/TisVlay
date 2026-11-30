@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/TisVlay/TisVlay/compare/tisvlay-core-v0.7.0...tisvlay-core-v0.8.0) - 2026-11-30
+
+### Changed
+
+- [**breaking**] a TV's `automated` flag is `eligible`: managed, and its `automate_when` holds
+
 ## [0.7.0](https://github.com/TisVlay/TisVlay/compare/tisvlay-core-v0.6.0...tisvlay-core-v0.7.0) - 2026-11-17
 
 ### Added
