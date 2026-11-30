@@ -2,8 +2,8 @@
 
 ## State
 
-- **Status:** steps 1 to 5 built: the daemon publishes the standing, the CLI reads it, and the tray shows it in its icon, its tooltip, its menu's rows and its notifications' icons.
-- **Next action:** build the window's part (step 6), as decided from a sheet of it.
+- **Status:** steps 1 to 6 built: the daemon publishes the automation, the CLI reads it, the tray shows it in its icon, its tooltip, its menu's rows and its notifications' icons, and the window in its TVs pane, its sidebar and its Profiles pane.
+- **Next action:** the maintainer's look at the dev window; then the guide (step 7).
 
 ## Goal
 
@@ -115,6 +115,14 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 ## Deviations
 
+- **The window's glyphs are the theme's symbolic ones, tinted,** not the files the tray composes: the window draws an image in one color, so the warning's is a symbolic warning glyph where the tray's is the theme's colored sign with its symbol kept white.
+- **The Automation line's one stop is its help,** so Up and Down in a TV's detail pass through it between Power and Managed.
+- **The sidebar's TV rows aren't Tab stops.** They are on the rail, for Up and Down between About and Reload, and Tab still crosses the sidebar by its one stop. CtrlAssist made its rows one Tab stop among them.
+- **More managed TVs than the sidebar has room for** aren't scrolled: the rows push Reload and the services' dots down. Not looked at with more than a few.
+- **The profiles' list already scrolled its two sections apart,** each with half the column whatever it held. What came from CtrlAssist is the sharing: the shorter is shown whole, up to half the room, and the longer has the rest. Its captions are `SYSTEM · 3` and `USER · 1`, the pane's own name left out, since with a count the longer form didn't fit beside the add button.
+- **The wait before a name slides is the help bubble's,** 700 ms, which was a default of that widget's and is now one token for both.
+- **The list's count of connected TVs** is still worked out and set on the window, and nothing reads it now that the caption counts the automated.
+- **The window's screenshots,** from the dev window against the staged daemon, were looked at for each of these: a paused and an unreachable TV's row, header and STATUS card, the sidebar's rows with an unmanaged TV left out, the Profiles pane's Used-by line and its two sections with eight profiles in the first.
 - **A notification names its icon by its file,** not by a name and a theme path as the tray's icon does: it is drawn by the desktop's notification service, which the tray's icon theme path doesn't reach. Where an icon wasn't made, the notification keeps the theme icon it had.
 - **With no display to draw into, nothing is made,** the rows' glyphs included, though they need none: the tray's icons are then all its own or all the theme's, and not a mix.
 - **The test notification** from the window's settings keeps the theme's display.
