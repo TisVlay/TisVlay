@@ -20,6 +20,21 @@ path = "src/lib.rs"
 name = "tisvlay-gui"
 path = "src/main.rs"
 
+# Makes the user guide's screenshots (`just docs-screenshots`). Built only
+# with its feature, so the shipped window has no software renderer.
+[[bin]]
+name = "tisvlay-screenshots"
+path = "src/bin/screenshots.rs"
+required-features = ["screenshots"]
+
+[features]
+screenshots = [
+    "dep:i-slint-core",
+    "dep:png",
+    "slint/renderer-software",
+    "slint/software-renderer-systemfonts",
+]
+
 [dependencies]
 # The Slint-generated UI, compiled in its own crate so its large generated
 # code builds in parallel with the zenoh/SDK chain below.
@@ -37,6 +52,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 directories = { workspace = true }
 slint = { workspace = true }
+# The screenshots' tool tells the window its color scheme through Slint's
+# internals, there being no public way to from a platform of one's own.
+i-slint-core = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 clap = { workspace = true }

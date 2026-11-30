@@ -491,7 +491,7 @@ fn settings_to_slint(settings: &NotificationSettings) -> TrayNotificationSetting
 /// Wrap a fetched [`StateSnapshot`] into Slint models and push to the
 /// AppWindow. Must run on the Slint event-loop thread (it builds
 /// `ModelRc` instances which are `!Send`).
-fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
+pub(crate) fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
     let tvs: Vec<TvViewModel> = snapshot
         .tvs
         .into_iter()

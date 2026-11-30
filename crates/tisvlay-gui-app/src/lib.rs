@@ -20,6 +20,8 @@ mod nav;
 mod power_cycle;
 mod profiles;
 mod schema_form;
+#[cfg(feature = "screenshots")]
+pub mod screenshots;
 mod state;
 mod state_watch;
 mod toast;
@@ -547,113 +549,7 @@ pub fn run() -> Result<()> {
     // we don't unwrap to stay defensive.
     let _ = activation.window.set(app.as_weak());
 
-    // Resolve sidebar icons against the user's freedesktop icon
-    // theme. Mirrors the tray's approach: by-name lookup with theme
-    // cascade + hicolor fallback, so the sidebar feels native on
-    // Breeze / Adwaita / Yaru / etc. without us shipping our own
-    // glyphs. The sidebar is all symbolic (see icon_theme); only the
-    // About-pane app logo stays colored for identity. Missing names
-    // render as empty (Slint draws nothing for an empty image source);
-    // the label still shows.
-    app.set_tvs_icon(load_symbolic_icon(&[
-        "video-television",
-        "video-display",
-        "tv",
-    ]));
-    app.set_profiles_icon(load_symbolic_icon(&[
-        "system-user-list",
-        "preferences-desktop-user",
-        "system-users",
-    ]));
-    app.set_settings_icon(load_symbolic_icon(&[
-        "configure",
-        "settings-configure",
-        "preferences-system",
-    ]));
-    app.set_about_icon(load_symbolic_icon(&["help-about", "dialog-information"]));
-    // App-identity logo for the About pane header. Matches the
-    // `.desktop` entry's `Icon=video-display` and the tray's
-    // connected-state icon, so the launcher entry / tray / About
-    // header all read as the same app visually.
-    app.set_app_logo(load_color_icon(&["video-display"]));
-
-    // Action-glyph icons resolved from the user's freedesktop theme
-    // and pushed onto the `Icons` global for any pane to reach.
-    let icons = app.global::<Icons>();
-    icons.set_shutdown(load_symbolic_icon(&["system-shutdown"]));
-    icons.set_edit(load_symbolic_icon(&["document-edit", "edit"]));
-    // `dialog-ok-apply` is the Breeze/Adwaita name for the
-    // checkmark used as a "commit" affordance; `dialog-ok` is the
-    // older fallback. `window-close` is the most reliable X glyph
-    // across themes (`dialog-cancel` exists but is sometimes a
-    // colored stop-sign which reads as destructive).
-    icons.set_save(load_symbolic_icon(&["dialog-ok-apply", "dialog-ok"]));
-    icons.set_cancel(load_symbolic_icon(&["window-close", "dialog-cancel"]));
-    // Folder-open glyph for the About-pane "reveal config in file
-    // manager" buttons. `document-open-folder` is the Breeze name;
-    // `folder-open` is the Adwaita / hicolor fallback.
-    icons.set_folder_open(load_symbolic_icon(&["document-open-folder", "folder-open"]));
-    // Reload glyph for the sidebar's "Reload daemon config" button.
-    // `view-refresh` is the canonical freedesktop name (per the icon
-    // naming spec) and is present in every shipped theme. Same icon
-    // the Tray uses for its reload-config affordance.
-    icons.set_reload(load_symbolic_icon(&["view-refresh"]));
-    // `edit-copy` is the canonical freedesktop name for the
-    // duplicate / copy glyph; `Clipboard.copy-icon` carries the
-    // same image but is wired to the clipboard-write callback. The
-    // `Icons.copy` slot here is for "duplicate this thing"
-    // affordances that don't touch the clipboard.
-    icons.set_copy(load_symbolic_icon(&["edit-copy"]));
-    // Delete: the action-verb `edit-delete` glyph.
-    icons.set_delete(load_symbolic_icon(&["edit-delete"]));
-    // Profile-identity tiles. `im-user` / `system-users` are the
-    // freedesktop names the tray uses for its user / system profile
-    // submenus; `avatar-default` covers Adwaita / Yaru, which drop
-    // `im-user`. Pairing the GUI tile with the same glyph keeps the
-    // cross-surface affordance consistent.
-    icons.set_im_user(load_symbolic_icon(&["im-user", "avatar-default"]));
-    icons.set_system_users(load_symbolic_icon(&["system-users"]));
-    // Contextual-help "i" glyph for the help toggletip. Lead with the
-    // name KDE's own help button uses; `dialog-information` is a
-    // busier, different glyph kept only as a last-resort fallback.
-    icons.set_info(load_symbolic_icon(&[
-        "help-contextual",
-        "documentinfo",
-        "dialog-information",
-    ]));
-    // External-link glyph for URL-launching UriBtns (About pane).
-    icons.set_open_link(load_symbolic_icon(&[
-        "open-link",
-        "external-link",
-        "emblem-symbolic-link",
-        "internet-web-browser",
-        "applications-internet",
-    ]));
-    // TV-remote glyph for the profile editor's restore-input toggle.
-    // `input-tvremote` is the Breeze name; `tv` / `video-display` cover
-    // Adwaita / Yaru, which ship neither tvremote name.
-    icons.set_restore_input(load_symbolic_icon(&[
-        "input-tvremote",
-        "tv",
-        "video-display",
-    ]));
-    // Network connect/disconnect glyphs for the profile editor's
-    // stream gate toggle: the connected glyph marks the ungated
-    // (fires-while-armed) state, the disconnected glyph the gated
-    // (suppressed) state. `network-connect` / `network-disconnect` are
-    // the Breeze names; the `network-wired` pair covers Adwaita / Yaru.
-    icons.set_stream_gate_on(load_symbolic_icon(&["network-connect", "network-wired"]));
-    // How a TV's automation stands: the marks the tray draws, from the
-    // table the tray draws them from, each already in its color.
-    icons.set_automation_automated(load_mark(Mark::Automated));
-    icons.set_automation_paused(load_mark(Mark::Paused));
-    icons.set_automation_unreachable(load_mark(Mark::Unreachable));
-    icons.set_automation_unresponsive(load_mark(Mark::Unresponsive));
-    icons.set_automation_unmanaged(load_mark(Mark::Unmanaged));
-    icons.set_stream_gate_off(load_symbolic_icon(&[
-        "network-disconnect",
-        "network-wired-disconnected",
-    ]));
+    load_icons(&app);
 
     // Clipboard plumbing for the LabeledRow CopyBtn. Slint exposes
     // `Platform::set_clipboard_text` for backends but no app-facing
@@ -663,7 +559,6 @@ pub fn run() -> Result<()> {
     // log a warning — the button appears to do nothing rather than
     // panicking, same UX as before.
     let clipboard = app.global::<Clipboard>();
-    clipboard.set_copy_icon(load_symbolic_icon(&["edit-copy"]));
     {
         let app_weak = app.as_weak();
         clipboard.on_copy(move |value, label| {
@@ -1100,6 +995,123 @@ pub fn run() -> Result<()> {
 
     info!("tisvlay-gui shutting down");
     Ok(())
+}
+
+/// Resolve the window's icons against the desktop's icon theme and set
+/// them on the window: the sidebar's, the action glyphs', the marks for a
+/// TV's automation and the clipboard's. Apart from the window's start so
+/// that what draws the window without starting it (the screenshots' tool)
+/// loads the same.
+pub(crate) fn load_icons(app: &AppWindow) {
+    // Resolve sidebar icons against the user's freedesktop icon
+    // theme. Mirrors the tray's approach: by-name lookup with theme
+    // cascade + hicolor fallback, so the sidebar feels native on
+    // Breeze / Adwaita / Yaru / etc. without us shipping our own
+    // glyphs. The sidebar is all symbolic (see icon_theme); only the
+    // About-pane app logo stays colored for identity. Missing names
+    // render as empty (Slint draws nothing for an empty image source);
+    // the label still shows.
+    app.set_tvs_icon(load_symbolic_icon(&[
+        "video-television",
+        "video-display",
+        "tv",
+    ]));
+    app.set_profiles_icon(load_symbolic_icon(&[
+        "system-user-list",
+        "preferences-desktop-user",
+        "system-users",
+    ]));
+    app.set_settings_icon(load_symbolic_icon(&[
+        "configure",
+        "settings-configure",
+        "preferences-system",
+    ]));
+    app.set_about_icon(load_symbolic_icon(&["help-about", "dialog-information"]));
+    // App-identity logo for the About pane header. Matches the
+    // `.desktop` entry's `Icon=video-display` and the tray's
+    // connected-state icon, so the launcher entry / tray / About
+    // header all read as the same app visually.
+    app.set_app_logo(load_color_icon(&["video-display"]));
+
+    // Action-glyph icons resolved from the user's freedesktop theme
+    // and pushed onto the `Icons` global for any pane to reach.
+    let icons = app.global::<Icons>();
+    icons.set_shutdown(load_symbolic_icon(&["system-shutdown"]));
+    icons.set_edit(load_symbolic_icon(&["document-edit", "edit"]));
+    // `dialog-ok-apply` is the Breeze/Adwaita name for the
+    // checkmark used as a "commit" affordance; `dialog-ok` is the
+    // older fallback. `window-close` is the most reliable X glyph
+    // across themes (`dialog-cancel` exists but is sometimes a
+    // colored stop-sign which reads as destructive).
+    icons.set_save(load_symbolic_icon(&["dialog-ok-apply", "dialog-ok"]));
+    icons.set_cancel(load_symbolic_icon(&["window-close", "dialog-cancel"]));
+    // Folder-open glyph for the About-pane "reveal config in file
+    // manager" buttons. `document-open-folder` is the Breeze name;
+    // `folder-open` is the Adwaita / hicolor fallback.
+    icons.set_folder_open(load_symbolic_icon(&["document-open-folder", "folder-open"]));
+    // Reload glyph for the sidebar's "Reload daemon config" button.
+    // `view-refresh` is the canonical freedesktop name (per the icon
+    // naming spec) and is present in every shipped theme. Same icon
+    // the Tray uses for its reload-config affordance.
+    icons.set_reload(load_symbolic_icon(&["view-refresh"]));
+    // `edit-copy` is the canonical freedesktop name for the
+    // duplicate / copy glyph; `Clipboard.copy-icon` carries the
+    // same image but is wired to the clipboard-write callback. The
+    // `Icons.copy` slot here is for "duplicate this thing"
+    // affordances that don't touch the clipboard.
+    icons.set_copy(load_symbolic_icon(&["edit-copy"]));
+    // Delete: the action-verb `edit-delete` glyph.
+    icons.set_delete(load_symbolic_icon(&["edit-delete"]));
+    // Profile-identity tiles. `im-user` / `system-users` are the
+    // freedesktop names the tray uses for its user / system profile
+    // submenus; `avatar-default` covers Adwaita / Yaru, which drop
+    // `im-user`. Pairing the GUI tile with the same glyph keeps the
+    // cross-surface affordance consistent.
+    icons.set_im_user(load_symbolic_icon(&["im-user", "avatar-default"]));
+    icons.set_system_users(load_symbolic_icon(&["system-users"]));
+    // Contextual-help "i" glyph for the help toggletip. Lead with the
+    // name KDE's own help button uses; `dialog-information` is a
+    // busier, different glyph kept only as a last-resort fallback.
+    icons.set_info(load_symbolic_icon(&[
+        "help-contextual",
+        "documentinfo",
+        "dialog-information",
+    ]));
+    // External-link glyph for URL-launching UriBtns (About pane).
+    icons.set_open_link(load_symbolic_icon(&[
+        "open-link",
+        "external-link",
+        "emblem-symbolic-link",
+        "internet-web-browser",
+        "applications-internet",
+    ]));
+    // TV-remote glyph for the profile editor's restore-input toggle.
+    // `input-tvremote` is the Breeze name; `tv` / `video-display` cover
+    // Adwaita / Yaru, which ship neither tvremote name.
+    icons.set_restore_input(load_symbolic_icon(&[
+        "input-tvremote",
+        "tv",
+        "video-display",
+    ]));
+    // Network connect/disconnect glyphs for the profile editor's
+    // stream gate toggle: the connected glyph marks the ungated
+    // (fires-while-armed) state, the disconnected glyph the gated
+    // (suppressed) state. `network-connect` / `network-disconnect` are
+    // the Breeze names; the `network-wired` pair covers Adwaita / Yaru.
+    icons.set_stream_gate_on(load_symbolic_icon(&["network-connect", "network-wired"]));
+    // How a TV's automation stands: the marks the tray draws, from the
+    // table the tray draws them from, each already in its color.
+    icons.set_automation_automated(load_mark(Mark::Automated));
+    icons.set_automation_paused(load_mark(Mark::Paused));
+    icons.set_automation_unreachable(load_mark(Mark::Unreachable));
+    icons.set_automation_unresponsive(load_mark(Mark::Unresponsive));
+    icons.set_automation_unmanaged(load_mark(Mark::Unmanaged));
+    icons.set_stream_gate_off(load_symbolic_icon(&[
+        "network-disconnect",
+        "network-wired-disconnected",
+    ]));
+    app.global::<Clipboard>()
+        .set_copy_icon(load_symbolic_icon(&["edit-copy"]));
 }
 
 /// Note the shell's key count now and, once the key about to be
