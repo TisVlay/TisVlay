@@ -21,16 +21,24 @@ pub(super) fn derive_stream_armed(
 /// that applies. An unmanaged TV is out of play whatever else is true of
 /// it. A TV that isn't eligible can't be unreachable, since no action is on
 /// its way to it: managed and on another input, it is paused.
+///
+/// A TV can't be reached while it waits for its network or its device,
+/// and through an outage: its link dropped unannounced, so it may well be
+/// on, and until a dial lands an off is refused and nothing else arrives.
+/// A TV that went to standby and dropped its link as network TVs do is
+/// neither: a wake reaches it.
 fn automation(
     meta: &payload::Meta,
     link: Option<&payload::Link>,
     unresponsive: bool,
+    in_outage: bool,
 ) -> payload::Automation {
+    let waiting = link.is_some_and(|link| link.waiting_for.is_some());
     if !meta.managed {
         payload::Automation::Unmanaged
     } else if unresponsive {
         payload::Automation::Unresponsive
-    } else if meta.eligible && link.is_some_and(|link| link.waiting_for.is_some()) {
+    } else if meta.eligible && (waiting || in_outage) {
         payload::Automation::Unreachable
     } else if meta.stream_armed || !meta.eligible {
         payload::Automation::Paused
@@ -50,10 +58,11 @@ pub(super) fn derive_automation(
         &mut State<payload::Meta>,
         Option<&State<payload::Link>>,
         Has<Unresponsive>,
+        Has<Outage>,
     )>,
 ) {
-    for (mut meta, link, unresponsive) in &mut q {
-        let now = automation(&meta, link.map(|link| &link.0), unresponsive);
+    for (mut meta, link, unresponsive, in_outage) in &mut q {
+        let now = automation(&meta, link.map(|link| &link.0), unresponsive, in_outage);
         if meta.automation != now {
             meta.automation = now;
         }

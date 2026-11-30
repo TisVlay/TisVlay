@@ -262,7 +262,8 @@ pub enum Automation {
     /// the TV is on another input than its primary.
     Paused,
     /// The next action can't land: an eligible TV waits for its network
-    /// or its device.
+    /// or its device, or dropped its link unannounced and hasn't been
+    /// reached since.
     Unreachable,
     /// The last action a profile took on the TV didn't take effect. It
     /// lasts until an action on the TV does.

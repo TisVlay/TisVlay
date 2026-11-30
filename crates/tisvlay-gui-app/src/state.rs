@@ -151,7 +151,14 @@ fn automation_why(tv: &TvInfo) -> String {
             Some(LinkWait::Device) => {
                 gettext("The TV waits for its adapter, so the next action can't reach it.")
             }
-            _ => gettext("The TV waits for the network, so the next action can't reach it."),
+            Some(LinkWait::Network) => {
+                gettext("The TV waits for the network, so the next action can't reach it.")
+            }
+            // An outage: its link dropped unannounced, and it is being
+            // tried again.
+            None => gettext(
+                "The TV dropped its connection and isn't answering. It is tried again until it does.",
+            ),
         },
         Automation::Unresponsive => gettext(
             "A profile's last action on this TV didn't take effect. This clears when the next action on it does.",
@@ -1200,6 +1207,50 @@ mod tests {
                 literal,
                 "PowerPhase's as_str drifted from its serde token"
             );
+        }
+    }
+
+    /// The Automation line's sentence says what the one word leaves out:
+    /// which of a stream and another input paused the TV, naming the
+    /// inputs as the TV labels them, and which of its network and its
+    /// adapter it waits for.
+    #[test]
+    fn the_automation_line_says_why() {
+        use tisvlay::{Automation, LinkWait};
+        let mut tv = sample_tv("11111111-1111-4111-8111-111111111111", "Office");
+        tv.inputs = vec![
+            ("HDMI_1".into(), "PC".into()),
+            ("HDMI_2".into(), "Console".into()),
+        ];
+        tv.primary_input = "HDMI_1".into();
+        tv.current_input = Some("HDMI_2".into());
+
+        tv.automation = Automation::Paused;
+        tv.stream_armed = true;
+        assert!(automation_why(&tv).contains("stream"));
+        tv.stream_armed = false;
+        let why = automation_why(&tv);
+        assert!(why.contains("Console") && why.contains("PC"), "{why}");
+        // With no primary set there is no input to name.
+        tv.primary_input.clear();
+        assert!(!automation_why(&tv).contains("Console"));
+
+        tv.automation = Automation::Unreachable;
+        tv.waiting_for = Some(LinkWait::Device);
+        assert!(automation_why(&tv).contains("adapter"));
+        tv.waiting_for = Some(LinkWait::Network);
+        assert!(automation_why(&tv).contains("network"));
+        // An outage names no cause: the TV just isn't answering.
+        tv.waiting_for = None;
+        assert!(automation_why(&tv).contains("answering"));
+
+        for (automation, says) in [
+            (Automation::Automated, "act on this TV"),
+            (Automation::Unresponsive, "didn't take effect"),
+            (Automation::Unmanaged, "manual control"),
+        ] {
+            tv.automation = automation;
+            assert!(automation_why(&tv).contains(says), "{automation:?}");
         }
     }
 

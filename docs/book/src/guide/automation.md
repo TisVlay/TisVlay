@@ -123,7 +123,7 @@ TisVlay sums up, for each TV, whether its profiles can do their job right now, i
 |---------|------|---------|------------|
 | **Automated** | Green play | The profiles act on this TV, and nothing is in the way. | Nothing. |
 | **Paused** | Blue pause | The automation is standing down on purpose: a stream has the TV armed, or the TV is on another input than its primary and **Automate when** leaves it alone there. | Nothing; it resumes by itself when the stream ends or the TV is back on its input. |
-| **Unreachable** | Amber disconnected plug | The TV is waiting for its network or its adapter, so the next action can't reach it. | See [The TV won't power on](../operations/troubleshooting.md#the-tv-wont-power-on) if it stays that way. |
+| **Unreachable** | Amber disconnected plug | The TV is waiting for its network or its adapter, or dropped its connection while it was on and isn't answering, so the next action can't reach it. A TV that is simply off isn't unreachable: a wake reaches it. | It's tried again until it answers. See [A TV shows Disconnected](../operations/troubleshooting.md#a-tv-shows-disconnected) if it stays that way. |
 | **Unresponsive** | Red warning sign | The last action a profile took on this TV was sent and didn't take effect: a screen that stayed lit, a wake the TV didn't act on. | It clears when the next action on the TV works, yours or a profile's. If it keeps coming back, see [Troubleshooting](../operations/troubleshooting.md). |
 | **Unmanaged** | The display alone | The TV's **Managed** switch is off, so its profiles don't act on it. | Turn **Managed** on if you want it automated. |
 
