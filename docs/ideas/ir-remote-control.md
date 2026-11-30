@@ -1,8 +1,8 @@
 # IR remote control
 
-A user asked for TisVlay to drive AV equipment over infrared: TVs, soundbars and receivers with no network or CEC control. The research from 2026-11-16 is in [docs/research/](../research/README.md#ir-remote-control): what hardware can send IR from a Linux desktop, how the kernel exposes it, the codes for the target TVs, and which Rust crates to use. A Flirc USB gen 2 is on order as the first bench device.
+A user asked for TisVlay to drive AV equipment over infrared: TVs, soundbars and receivers with no network or CEC control. The research from 2026-11-16 is in [docs/research/](../research/README.md#ir-remote-control): what hardware can send IR from a Linux desktop, how the kernel exposes it, the codes for the target TVs, and which Rust crates to use. A Flirc USB gen 2 is the first bench device, and its first session is [below](#on-the-bench-2026-11-29).
 
-Nothing is decided yet. Trigger: the review fixes now in flight have landed and the Flirc has been on the bench.
+Nothing is decided yet. Trigger: the remaining bench tests are done and someone wants the feature.
 
 ## What the research settled
 
@@ -11,6 +11,19 @@ Nothing is decided yet. Trigger: the review fixes now in flight have landed and 
 - **Encode with `irp`** (MIT, by the kernel's rc-core maintainer). It turns NEC, Samsung32, Sony, RC5/6 and Pronto into pulse timings. Write the `/dev/lircN` transmit path in-house on `libc` rather than depending on `cir`.
 - **LG has discrete codes**: NEC address `0x04`, power on `0xC4`, power off `0xC5`, HDMI 1–4 `0xCE`/`0xCC`/`0xE9`/`0xDA`. Mute is a toggle and volume only steps. Some LG factory codes can damage the TV, so a backend sends from a fixed allowlist and never an arbitrary code.
 - **Code data:** Flipper-IRDB is CC0 and Home Assistant's `infrared-protocols` is MIT, so either can be vendored. IRDB has no clear license.
+
+## On the bench, 2026-11-29
+
+A Flirc USB gen 2 (USB `20a0:0006`, firmware v4.10.7, SKU "Flirc 2.0 [dori]") on a Linux desktop, sending at an LG C3 that the LG network backend was connected to and managing. Codes were sent with Flirc's own `flirc_util sendir --raw` from NEC timings worked out by hand (a 9000/4500 µs header, 560 µs marks, 560 or 1690 µs spaces, address `0x04`), and the TV's state was read back through the daemon.
+
+- **It reaches a C3 from under 1 m with line of sight,** and didn't from across the room on an indirect path. Nothing between the two was measured.
+- **A volume step takes one frame.** `0x02` and `0x03` moved the volume by one each, and the daemon reported it within a second.
+- **The discrete codes take a held frame.** Sent once or twice, power off and the four HDMI codes did nothing. Sent four times 40 ms apart, each worked: power off (`0xC5`), power on (`0xC4`) and HDMI 1 to 4. Three wasn't tried. A backend sends these repeated, and a single frame for a step.
+- **Power on took about two seconds** after 39 s off. A deep standby wasn't tried.
+- **The network link outlived the off.** For the 39 s the TV was off, the LG backend stayed connected and reported the power as off, then on. A TV with a second backend gives IR its read-back, at least this soon after an off.
+- **The DRM connector said nothing.** It read connected and on throughout, on an Nvidia GPU, so it's no read-back for power this soon after an off.
+- **Sending is raw HID alone.** `flirc_util` opened the dongle's first hidraw interface and no USB device node, so a unit's `DeviceAllow` needs hidraw only. The nodes are root's by default: a udev rule gives them to the daemon's group (`SUBSYSTEM=="hidraw", ATTRS{idVendor}=="20a0", ATTRS{idProduct}=="0006"`).
+- **The dongle has no keys recorded,** so it types nothing at the desktop when it sees a remote.
 
 ## Open questions
 
@@ -39,7 +52,11 @@ The LG TVs already have network and CEC control, so IR adds little for them exce
 
 These run unattended and log to a file, since the test TV can be the bench's only display.
 
-- How far the Flirc reaches a C3 or G4 with the LG power-on code.
-- Whether the C3 and G4 honor the discrete power and HDMI codes from deep standby, and how many repeats they need.
-- Whether a C3 or G4 drops HDMI hotplug or changes its EDID in standby on this GPU. If it does, the DRM connector status could serve as IR's power read-back.
-- Whether Flirc's library needs libusb on gen 2 or only hidraw. `strace` a `flirc_util sendir`. The answer decides the unit's `DeviceAllow` lines.
+The first session settled that the C3 honors the discrete codes, that they take repeats, and that sending needs hidraw alone. Left:
+
+- How far the Flirc reaches, and how far off the sensor's axis, between under 1 m and across a room.
+- Whether the C3 honors power on from deep standby, after the network link has dropped, and how many repeats it takes then.
+- Whether three repeats are enough for a discrete code, and how the spacing matters.
+- Whether a C3 or G4 drops HDMI hotplug or changes its EDID in a longer standby on this GPU. It didn't in 39 s.
+- The same on a G4.
+- The dongle spoken to without Flirc's tool: the four transmit commands `flirc-rs` documents, from Rust.
