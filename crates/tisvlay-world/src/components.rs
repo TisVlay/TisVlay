@@ -14,16 +14,14 @@ use tisvlay_protocol::{keys, payload};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::events::{
-    BackendCmd, SleepRequest, StoreSnapshot, SystemEvent, TransportInfo, WakeList, WireEffect,
-};
+use crate::events::{BackendCmd, SleepRequest, StoreSnapshot, TransportInfo, WakeList, WireEffect};
 
 /// Stable identity of a TV entity — the uuid chunk of its keys.
 ///
 /// Immutable, and its hooks keep [`TvIndex`] in step with the live TV
 /// entities: inserting it indexes the TV, and removing it (despawn
 /// included) unindexes it, deletes every key the TV published, and
-/// releases its route monitoring. No spawn or despawn path can forget
+/// releases its route and device monitoring. No spawn or despawn path can forget
 /// either. Hooks run when `Commands` flush, so within one system the
 /// index lags that system's own spawns and despawns.
 #[derive(Component, Debug)]
@@ -59,10 +57,7 @@ fn retire_tv(mut world: DeferredWorld, ctx: HookContext) {
     world.resource_mut::<PowerEdges>().0.remove(&id);
     let site = world.resource::<Site>().0.clone();
     let mut outbox = world.resource_mut::<Outbox>();
-    for path in payload::TV_PATHS
-        .iter()
-        .chain(payload::TV_EXTRA_PATHS.iter())
-    {
+    for path in payload::TV_PATHS {
         outbox.0.push(Effect::Wire(WireEffect::Delete {
             key: keys::tv_path(&site, &id, path),
         }));
@@ -147,6 +142,21 @@ pub(crate) struct VendorRef {
 /// Marker: this TV should be dialed and driven by profiles.
 #[derive(Component, Debug)]
 pub(crate) struct Managed;
+
+/// Marker: the action last sent to this TV was a profile's, not a
+/// person's. What becomes of it is then for the TV's automation to say: a
+/// person who asked is answered or shown the progress, and nobody watches
+/// for a profile.
+#[derive(Component, Debug)]
+pub(crate) struct ProfileIntent;
+
+/// Marker: the last action a profile took on this TV didn't take effect
+/// (`payload::Automation::Unresponsive`). A failure is an event and this is its
+/// level; the next action on the TV that does take effect removes it, a
+/// command the TV acknowledges among them, and so does unmanaging the TV,
+/// so nothing times it out.
+#[derive(Component, Debug)]
+pub(crate) struct Unresponsive;
 
 /// Marker: a dial task is in flight right now.
 #[derive(Component, Debug)]
@@ -419,57 +429,6 @@ pub(crate) enum ProfileAction {
     ScreenOn,
     PowerOff,
     PowerOn,
-}
-
-/// Event → `(action, restore_input, while_streaming)` mapping applied when
-/// a TV has no assigned profile or its profile leaves the event's field
-/// unset — the inheritance base the `profile/rpc/defaults` projection
-/// serves. The trailing bool is the resolved stream gate: `true`
-/// fires while the TV is armed, `false` suppresses.
-#[derive(Resource, Debug)]
-pub(crate) struct SystemProfile(pub HashMap<SystemEvent, (ProfileAction, bool, bool)>);
-
-impl SystemProfile {
-    /// Stock mapping — parity with the root stack's hard-coded resolved
-    /// defaults: full power-off on sleep/shutdown, wake-on-LAN on resume,
-    /// screen-blank mirroring for DPMS and the login greeter's idle timer.
-    /// The session-start wakes restore the primary input (mirrors
-    /// `ResolvedSystemProfile::default`).
-    ///
-    /// The `while_streaming` floor splits by event direction, mirroring
-    /// [`tisvlay_core::ResolvedSystemProfile::default`]: off-going events
-    /// fire while armed (a blank is always safe to let through, and the
-    /// machine going away turns the TV off for the empty room), so sleep,
-    /// shutdown, and the DPMS-off/greeter-idle blanks are ungated; the
-    /// wake-ish events (startup, resume, DPMS-on, greeter-resume) stay
-    /// gated. Greeter events run before any session, so their gate never
-    /// bites either way (the armed set is empty at the login screen).
-    pub(crate) fn stock() -> Self {
-        Self(HashMap::from([
-            // WoL at boot; a reboot deliberately has no stock action
-            // (the TV stays on across a quick restart).
-            (SystemEvent::Startup, (ProfileAction::PowerOn, true, false)),
-            (SystemEvent::Sleep, (ProfileAction::PowerOff, false, true)),
-            (SystemEvent::Resume, (ProfileAction::PowerOn, true, false)),
-            (
-                SystemEvent::Shutdown,
-                (ProfileAction::PowerOff, false, true),
-            ),
-            (
-                SystemEvent::DpmsOff,
-                (ProfileAction::ScreenOff, false, true),
-            ),
-            (SystemEvent::DpmsOn, (ProfileAction::ScreenOn, false, false)),
-            (
-                SystemEvent::GreeterIdle,
-                (ProfileAction::ScreenOff, false, true),
-            ),
-            (
-                SystemEvent::GreeterResume,
-                (ProfileAction::ScreenOn, false, false),
-            ),
-        ]))
-    }
 }
 
 /// The set of TVs a stream currently arms — mirrored from the

@@ -4,13 +4,14 @@ Items that aren't bugs but represent fragility, suboptimal patterns, or deferred
 
 ## Architecture
 
-- [Zenoh idiom audit against zenoh 1.9.0 (2026-07-12; triage done, its "don't fix these" list still applies)](zenoh-idiom-audit.md)
+- [Zenoh idiom audit against zenoh 1.9.0 (2026-07-12)](zenoh-idiom-audit.md) — its fixes landed; what remains is the "don't fix these" list and the accepted smells
 - [A poll-only network backend can't confirm its screen actions (no such backend yet)](poll-only-screen-verify.md)
 - [MAC enrichment doesn't check the address's IP family](enrich-no-family-check.md)
 
 ## Testing
 
 - [Intermittent test failures (a session screencast test, a GUI callbacks test)](intermittent-tests.md)
+- [Reads of a client's mirror that an rpc's answer can outrun (the window's fetch after creating a profile; two session tests that sleep)](mirror-reads-behind-an-rpc.md)
 - [Stream detectors not yet field-validated (krdp, RustDesk, PipeWire, logind)](stream-detector-validation.md)
 - [An LG C3 may ignore CEC `<Standby>` just after waking (unconfirmed)](cec-standby-ignored-after-wake.md)
 
@@ -29,8 +30,8 @@ Items that aren't bugs but represent fragility, suboptimal patterns, or deferred
 
 - [Slint `unstable-winit-030` feature dependency](slint-unstable-winit-030.md)
 - [Slint `ComboBox` dropdown clipped by the window](slint-combobox-popup-clipped.md)
-- [Slint live-preview interpreter panics on a navigation callback (dev-only; #6426)](slint-live-preview-nav-crash.md)
 - [Slint compiler/runtime gotchas hit building the GUI (all worked around)](slint-gotchas.md)
+- [`ThemedSwitch` writes its own value, so a switch can stop following its setting (found in CtrlAssist's copy; five uses here unchecked)](themed-switch-own-value.md)
 
 ## Packaging & deployment
 

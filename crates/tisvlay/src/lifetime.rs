@@ -30,7 +30,7 @@ use std::time::Duration;
 use tisvlay_protocol::caller::{Caller, RpcError};
 use tisvlay_protocol::endpoint::{manager, user_profile, user_tray};
 use tisvlay_protocol::keys;
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::task::JoinHandle;
 use tracing::warn;
 use zenoh::Session;
@@ -89,6 +89,20 @@ pub(crate) struct LifetimeMirror<M> {
     handshake: Arc<Handshake>,
     /// Woken whenever a sample arrives, for the hydration wait.
     arrived: Arc<Notify>,
+    /// The client copies' hold on the follow task, which ends it once the
+    /// last copy drops and so releases the session it holds. The task's
+    /// own copies have none, or it would keep itself alive.
+    owner: Option<Arc<FollowOwner>>,
+}
+
+/// Aborts the follow task when dropped.
+#[derive(Debug)]
+struct FollowOwner(tokio::task::AbortHandle);
+
+impl Drop for FollowOwner {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl<M> Clone for LifetimeMirror<M> {
@@ -98,6 +112,7 @@ impl<M> Clone for LifetimeMirror<M> {
             events: self.events.clone(),
             handshake: Arc::clone(&self.handshake),
             arrived: Arc::clone(&self.arrived),
+            owner: self.owner.clone(),
         }
     }
 }
@@ -112,9 +127,9 @@ struct Lifetime {
 impl Lifetime {
     /// Stop every task and wait for each, so no sample is still being
     /// applied once this returns.
-    async fn end(self) {
+    async fn end(mut self) {
         self.setup.abort();
-        let _ = self.setup.await;
+        let _ = (&mut self.setup).await;
         let pumps = std::mem::take(
             &mut *self
                 .pumps
@@ -124,6 +139,22 @@ impl Lifetime {
         for pump in pumps {
             pump.abort();
             let _ = pump.await;
+        }
+    }
+}
+
+/// A lifetime dropped without [`Lifetime::end`] (its follow task aborted)
+/// still stops its tasks, so their subscriptions and session go too.
+impl Drop for Lifetime {
+    fn drop(&mut self) {
+        self.setup.abort();
+        for pump in self
+            .pumps
+            .lock()
+            .expect("nothing panics while the pump list is held")
+            .iter()
+        {
+            pump.abort();
         }
     }
 }
@@ -139,18 +170,20 @@ impl<M: Mirror> LifetimeMirror<M> {
             .await
             .map_err(|e| Error::transport("subscribe to the service's liveliness", e))?;
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
-        let this = Self {
+        let mut this = Self {
             tracked: Arc::new(Mutex::new(Tracked::default())),
             events,
             handshake: Arc::new(Handshake::new(M::SERVICE)),
             arrived: Arc::new(Notify::new()),
+            owner: None,
         };
-        tokio::spawn(this.clone().follow(
+        let follow = tokio::spawn(this.clone().follow(
             liveliness,
             session.clone(),
             site.to_string(),
             Arc::clone(caller),
         ));
+        this.owner = Some(Arc::new(FollowOwner(follow.abort_handle())));
         Ok(this)
     }
 
@@ -239,8 +272,8 @@ impl<M: Mirror> LifetimeMirror<M> {
             let caller = Arc::clone(caller);
             let pumps = Arc::clone(&pumps);
             async move {
-                for subscriber in subscribe::<M>(&session, &site).await {
-                    let pump = tokio::spawn(this.clone().pump(subscriber, site.clone()));
+                for (subscriber, arriving) in subscribe::<M>(&session, &site).await {
+                    let pump = tokio::spawn(this.clone().pump(subscriber, arriving, site.clone()));
                     pumps
                         .lock()
                         .expect("nothing panics while the pump list is held")
@@ -315,8 +348,15 @@ impl<M: Mirror> LifetimeMirror<M> {
         let _ = self.events.send(StateEvent::Hydrated(M::SERVICE));
     }
 
-    async fn pump(self, subscriber: AdvancedSubscriber<FifoChannelHandler<Sample>>, site: String) {
-        while let Ok(sample) = subscriber.recv_async().await {
+    async fn pump(
+        self,
+        subscriber: AdvancedSubscriber<()>,
+        mut arriving: mpsc::UnboundedReceiver<Sample>,
+        site: String,
+    ) {
+        // Held for as long as its samples are read: dropping it undeclares.
+        let _subscriber = subscriber;
+        while let Some(sample) = arriving.recv().await {
             let event = {
                 let mut tracked = self.lock();
                 tracked.seen.insert(sample.key_expr().to_string());
@@ -330,24 +370,37 @@ impl<M: Mirror> LifetimeMirror<M> {
     }
 }
 
+/// A subscription and what it delivers.
+type Subscription = (AdvancedSubscriber<()>, mpsc::UnboundedReceiver<Sample>);
+
 /// Subscribe to every key `M` mirrors, from history on and with recovery,
 /// retrying until all are declared.
-async fn subscribe<M: Mirror>(
-    session: &Session,
-    site: &str,
-) -> Vec<AdvancedSubscriber<FifoChannelHandler<Sample>>> {
+///
+/// What a subscription delivers is queued without bound. Its history
+/// arrives while it is still being declared, before there is anything to
+/// read it from, and zenoh's own queue holds 256 samples and stops the
+/// session's reader when full: a service with more state under one key
+/// than that would stop the declaration for good, and the client would
+/// never find the service alive. What a service publishes is its state,
+/// which is what bounds the queue.
+async fn subscribe<M: Mirror>(session: &Session, site: &str) -> Vec<Subscription> {
     let mut backoff = SUBSCRIBE_RETRY_FIRST;
     loop {
         let mut subscribers = Vec::new();
         let mut failed = None;
         for key in M::keys(site) {
+            let (samples, arriving) = mpsc::unbounded_channel();
             let declared = session
                 .declare_subscriber(key)
+                .callback(move |sample| {
+                    // Nobody is reading once the pump has gone.
+                    let _ = samples.send(sample);
+                })
                 .history(HistoryConfig::default().detect_late_publishers())
                 .recovery(RecoveryConfig::default().heartbeat())
                 .await;
             match declared {
-                Ok(subscriber) => subscribers.push(subscriber),
+                Ok(subscriber) => subscribers.push((subscriber, arriving)),
                 Err(e) => {
                     failed = Some(e);
                     break;

@@ -20,12 +20,26 @@ path = "src/lib.rs"
 name = "tisvlay-gui"
 path = "src/main.rs"
 
+# Makes the user guide's screenshots (`just docs-screenshots`). Built only
+# with its feature, so the shipped window has no software renderer.
+[[bin]]
+name = "tisvlay-screenshots"
+path = "src/bin/screenshots.rs"
+required-features = ["screenshots"]
+
+[features]
+screenshots = [
+    "dep:i-slint-core",
+    "dep:png",
+    "slint/renderer-software",
+    "slint/software-renderer-systemfonts",
+]
+
 [dependencies]
 # The Slint-generated UI, compiled in its own crate so its large generated
 # code builds in parallel with the zenoh/SDK chain below.
 tisvlay-gui = { workspace = true }
-# Transport-free core types (profiles, schema, capabilities, helpers);
-# the D-Bus client surface is replaced by tisvlay.
+# Transport-free core types (profiles, schema, capabilities, helpers).
 tisvlay-core = { workspace = true }
 tisvlay-runtime = { workspace = true, features = ["logging", "access", "client", "fs"] }
 tisvlay = { workspace = true }
@@ -38,6 +52,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 directories = { workspace = true }
 slint = { workspace = true }
+# The screenshots' tool tells the window its color scheme through Slint's
+# internals, there being no public way to from a platform of one's own.
+i-slint-core = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 clap = { workspace = true }
@@ -49,8 +67,8 @@ gettext-rs = "0.8"
 webbrowser = "1"
 tempfile = { workspace = true }
 os_info = { version = "3", default-features = false }
-rustix = { version = "1", features = ["system"] }
-libc = "0.2"
+rustix = { workspace = true, features = ["system"] }
+libc = { workspace = true }
 zbus = { workspace = true }
 
 [dev-dependencies]
@@ -63,7 +81,7 @@ tisvlay-tray = { workspace = true }
 zenoh = { workspace = true }
 # Headless Slint backend for element-tree tests; preliminary API, so
 # pinned exactly with slint.
-i-slint-backend-testing = "=1.18.1"
+i-slint-backend-testing = "=1.19.0"
 
 [lints]
 workspace = true

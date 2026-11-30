@@ -16,7 +16,7 @@ Architecture (since v0.3.0): a **bevy_ecs world** holds all daemon state machine
 ## What's Next
 
 - **Cutting a release:** [packaging/README.md](../packaging/README.md) § Release checklist. The bump runs locally (`just release-bump` on a branch, merged as `chore(release): X.Y.Z`), then a `v*` tag builds the signed packages, and approving `publish-crates` publishes the three `publish = true` crates (core, protocol and the `tisvlay` SDK) through crates.io trusted publishing. The release-PR workflow stays off: its PRs wouldn't trigger CI without a GitHub App token.
-- **Follow-ups:** docs/ideas/switchover-followups.md (IPC performance harness, tray gettext), docs/ideas/screencast-detection-coverage.md (no desktop-agnostic signal exists; options for GNOME and others).
+- **Follow-ups:** docs/ideas/switchover-followups.md (IPC performance harness, tray gettext), docs/ideas/automation-followups.md (a failed wake as unreachable, a notification for a state), docs/ideas/screencast-detection-coverage.md (no desktop-agnostic signal exists; options for GNOME and others).
 
 ## Current Project Structure
 
@@ -35,7 +35,9 @@ tisvlay/
 │   ├── tisvlay-cec/               # HDMI-CEC vendor implementation (linux-cec)
 │   ├── tisvlay-ssdp/              # SSDP multicast transport (LG discovery)
 │   ├── tisvlay-mock/              # In-memory mock backend (always registered, unpublished)
-│   ├── tisvlay-icons/             # freedesktop icon-theme resolution (GUI and tray)
+│   ├── tisvlay-icons/             # freedesktop icon-theme resolution (GUI and tray), and the
+│   │                             # marks for a TV's automation: one SVG composed from the theme's
+│   │                             # own files (compose, mark)
 │   ├── tisvlay-test/              # OS-environment fakes (private dbus-daemon,
 │   │                             # fake logind, link-breaking relay) — dev-only
 │   │
@@ -54,6 +56,8 @@ tisvlay/
 │   ├── tisvlay-greeter/           # Login-greeter idle client (ext-idle-notify → greeter/idle)
 │   ├── tisvlay-tray/              # ksni tray over the SDK clients + desktop notifications
 │   │                             # (notify.rs: settings service on the user socket)
+│   │                             # badge.rs: its icon, menu rows and notification icons, composed
+│   │                             # with a mark for how the TVs' automation stands
 │   ├── tisvlay/                   # Client SDK: DaemonClient/SessionClient/TrayClient +
 │   │                             # StateWatcher
 │   ├── tisvlay-cli/               # The `tisvlay` binary: zenoh CLI client + the
@@ -91,7 +95,9 @@ tisvlay/
 │   │   streams/                  # stream detectors
 │   ├── ideas/, bugs/, concerns/  # one doc per item; each folder's README.md is its index
 │   ├── research/                 # dated surveys (IR); not maintained, re-check before use
-│   └── firewall.md, testing.md
+│   ├── firewall.md, testing.md, diagnostics.md, discovery.md,
+│   │   licensing.md, i18n.md
+│   └── kde/, configs/            # KDE notes; example seed and tray configs
 └── .claude/CLAUDE.md             # This file
 ```
 
@@ -128,7 +134,7 @@ Vendor/protocol quirks (unchanged by the rewrite):
 - LG pairing is two-phase (`Response` prompt shown → `Registered` accepted); see docs/lg/firmware-quirks.md
 - CEC: Connected ≠ powered (reachable in standby); `power_on` = Image View On wake-in-place; INPUT capability deliberately not advertised — see docs/cec/protocol.md
 - CEC: the kernel keeps a logical-address claim after the handle closes, and clearing it blanks the OSD name — so the connection-holding opens clear before setting the name, and the probe/bare wake reuse a held claim (`link::Claim`)
-- SSDP discovery pins source port 1901 so one firewall rule admits the replies (why: docs/firewall.md; the rules: the book's Firewall & Discovery)
+- SSDP discovery pins its source port (`--ssdp-port`) so one firewall rule admits the replies (why: docs/firewall.md; the rules: the book's Firewall & Discovery)
 - KWin on Wayland writes DPMS-off through to the legacy sysfs `dpms` connector attribute, so the daemon polls it without a per-DE compositor protocol; the watcher gates on `status == connected`
 
 Stream detection quirks (session-side detectors — see docs/streams/detection.md):
@@ -142,7 +148,7 @@ Stream detection quirks (session-side detectors — see docs/streams/detection.m
 
 Zenoh stack findings: the full list, with the reasons, is [docs/architecture.md](../docs/architecture.md) § Empirical zenoh laws. Violating one produces silent wrong behavior, so read it before touching links, caches or rpcs. The ones code changes trip most:
 
-- A connect-only peer can consume but can't serve to *other* leaves through a hub; servers use client-mode links into a router (architecture.md § Link modes and the serve-side law).
+- A connect-only peer can consume but can't serve to *other* leaves through a hub; servers use client-mode links into a router (architecture.md § Link modes and the serve-side law). The client-mode link is what does it: a peer hub relays a client-mode leaf's too.
 - A zenoh client keeps a single link, so each user client opens two sessions, one per socket.
 - Publishers guarantee no cross-key ordering, and history replay races live samples: tests wait on combined predicates in one drain.
 - A `get` matching zero queryables returns no reply at once: clients gate rpcs on querier matching, not on liveliness.
@@ -159,7 +165,9 @@ Deployment model:
 
 ### Running the Stack (dev)
 
-The contributing guide's Setup has the basic `*-start` recipes, `just cli` and `just stop-all`. Beyond those, the dev-run targets share socket and site knobs (the justfile's dev section): `DPMS_CONNECTOR=…`, `EPHEMERAL=true` and `SSDP_PORT=…` for the daemon, `GUI_MCP=true` for the Slint MCP server, and `just greeter-start`, which needs a Wayland compositor.
+The contributing guide's Setup has the basic `*-start` recipes, `just cli` and `just stop-all`. Beyond those, the dev-run targets share socket and site knobs (the justfile's dev section): `DPMS_CONNECTOR=…`, `EPHEMERAL=true` and `SSDP_PORT=…` for the daemon, `GUI_MCP=false`/`GUI_LIVE=false` to drop the GUI's Slint MCP server or live preview (both on by default), `RELEASE=true` for the shipped profile, and `just greeter-start`, which needs a Wayland compositor.
+
+`just tray-stage <state>` runs a daemon, a session service and a tray of their own under `target/tray-stage` with a mock TV whose automation is in that state (or `no-daemon`), to look at the tray's icon on a panel. The guide's pictures are made by commands: `just docs-screenshots` (the window, off screen) and `just docs-tray-shots` (the tray, from a Plasma session in a virtual machine); see docs/book/README.md § Screenshots.
 
 After a `flake.nix` change, run `direnv reload` (or reopen the terminal) before restarting the stack: a stale dev shell rebuilds with the old inputs, e.g. the session without pipewire's pkg-config entry, so its screencast detector stays off.
 
@@ -174,9 +182,10 @@ tisvlay list                         # hydrate from publisher caches
 tisvlay watch                        # stream every data key: history, then live
 tisvlay volume <uuid> 40             # set; `tisvlay volume <uuid>` reads it back
 tisvlay mute <uuid> --toggle
+tisvlay automation <uuid>           # automated | paused | unreachable | unresponsive | unmanaged
 tisvlay config <uuid> '{"name":"Renamed"}'
 tisvlay profile system list          # system profiles (editable default included)
-tisvlay profile user list --user-socket …
+tisvlay --user-socket … profile user list   # client flags go before the verb
 ```
 
 ### NixOS Installation

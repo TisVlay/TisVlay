@@ -8,6 +8,7 @@
 
 mod support;
 
+mod automation;
 mod carrier;
 mod device;
 mod dispatch;

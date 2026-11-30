@@ -86,6 +86,7 @@ async fn a_drop_noticed_by_a_screen_off_redials() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(31)),
     });
     collect_until(&mut effects, |e| link_connected(e, false)).await;
@@ -158,6 +159,7 @@ async fn a_screen_off_while_unreachable_is_refused_not_held() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(41)),
     });
     let seen = collect_until(&mut effects, |e| reply_to(e, 41)).await;
@@ -194,6 +196,7 @@ async fn a_wake_during_the_outage_keeps_the_redial_and_holds_nothing() {
         id,
         on: true,
         restore_input: true,
+        from_profile: false,
         reply: Some(Reply::new(61)),
     });
     collect_until(&mut effects, |e| reply_to(e, 61)).await;
@@ -201,6 +204,7 @@ async fn a_wake_during_the_outage_keeps_the_redial_and_holds_nothing() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(62)),
     });
     let seen = collect_until(&mut effects, |e| reply_to(e, 62)).await;
@@ -345,6 +349,7 @@ async fn a_tv_unreachable_since_the_start_keeps_being_dialed() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(41)),
     });
     let seen = collect_until(&mut effects, |e| reply_to(e, 41)).await;
@@ -500,6 +505,7 @@ async fn a_screen_off_to_a_tv_parked_while_on_is_refused() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(41)),
     });
     let seen = collect_until(&mut effects, |e| reply_to(e, 41)).await;
@@ -555,6 +561,7 @@ async fn a_screen_off_to_a_tv_parked_by_a_route_loss_is_refused() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(41)),
     });
     let seen = collect_until(&mut effects, |e| reply_to(e, 41)).await;
@@ -581,6 +588,7 @@ async fn a_refused_screen_off_cancels_the_wake_before_it() {
         id,
         on: true,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(61)),
     });
     collect_until(&mut effects, |e| reply_to(e, 61)).await;
@@ -589,6 +597,7 @@ async fn a_refused_screen_off_cancels_the_wake_before_it() {
         id,
         on: false,
         restore_input: false,
+        from_profile: false,
         reply: Some(Reply::new(62)),
     });
     let seen = collect_until(&mut effects, |e| reply_to(e, 62)).await;
@@ -632,6 +641,7 @@ async fn an_input_restore_pending_at_the_drop_is_dropped_with_it() {
         id,
         on: true,
         restore_input: true,
+        from_profile: false,
         reply: Some(Reply::new(61)),
     });
     collect_until(&mut effects, |e| reply_to(e, 61)).await;

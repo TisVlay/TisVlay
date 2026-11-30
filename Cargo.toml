@@ -39,7 +39,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.8.0"
 edition = "2024"
 # MSRV = the oldest rustc the workspace actually builds on, verified by
 # `just msrv` and the CI `msrv` job (both read this value). It must never
@@ -52,7 +52,6 @@ edition = "2024"
 rust-version = "1.95"
 authors = ["ruffsl <roxfoxpox@gmail.com>"]
 license = "Apache-2.0"
-homepage = "https://github.com/TisVlay/TisVlay"
 repository = "https://github.com/TisVlay/TisVlay"
 # All crates are unpublished by default; individual crates override with
 # `publish = true` when ready for crates.io.
@@ -78,7 +77,7 @@ toml_edit = "0.25"
 
 # The system's monospace family for the GUI (the font library Slint uses;
 # kept on the version Slint pins so the graph holds one copy).
-fontique = "0.11"
+fontique = "0.12"
 
 # Error handling
 thiserror = "2"
@@ -137,6 +136,10 @@ directories = "6"
 # NetworkManager's connection-uuid pattern.
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 
+# Reads the theme icons the tray joins into its own: the release the
+# window's toolkit already brings in, without its text features.
+usvg = { version = "0.49", default-features = false, features = ["svgz", "writer"] }
+
 # SSDP discovery support (the multicast transport itself lives in
 # the in-workspace `tisvlay-ssdp` crate).
 urlencoding = "2"
@@ -159,7 +162,8 @@ pipewire-native = "0.2"
 pkg-config = "0.3"
 
 # HDMI-CEC (Linux CEC subsystem). Valve's linux-cec, patched below to our
-# fork until a release carries its log-address flags setter. `async` enables the tokio `AsyncDevice` wrapper. Default features
+# fork until a release carries its fixes. `async` enables the tokio
+# `AsyncDevice` wrapper. Default features
 # (`cectool`, `tracing`) are dropped to avoid the clap pull and the bundled
 # CLI binary. LGPL-2.1 — carried via a per-crate exception in
 # packaging/licensing.
@@ -172,10 +176,14 @@ linux-cec = { version = "0.2", default-features = false, features = ["async"] }
 # selects.
 libc = { version = "0.2", default-features = false }
 
+# Safe syscall wrappers: the wayland idle watch's poll and stop pipe, and
+# the GUI's uname for the diagnostics blob.
+rustix = "1.1"
+
 # ECS world engine (the daemon's state machines)
 bevy_ecs = "0.20"
 
-# Zenoh IPC (replaces the served-D-Bus surface). The advanced pub/sub
+# Zenoh IPC. The advanced pub/sub
 # API (caches, history, recovery) is behind `unstable` — an accepted
 # risk, watched in docs/build.md § Review triggers.
 #
@@ -202,7 +210,11 @@ ksni = "0.3"
 # off the cold-build path. `unstable-winit-030` is a preliminary API, so
 # slint is pinned exactly — bump it together with slint-build and
 # i-slint-backend-testing, re-checking the winit-030 call sites.
-slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit-wayland", "compat-1-2", "renderer-femtovg", "gettext", "unstable-winit-030"] }
+slint = { version = "=1.19.0", default-features = false, features = ["std", "backend-winit-wayland", "compat-1-2", "renderer-femtovg", "gettext", "unstable-winit-030"] }
+# Slint's internals, for the screenshots' tool alone, at the release the
+# window is built with: pinned exactly, as slint is.
+i-slint-core = "=1.19.0"
+png = "0.18"
 
 # Freedesktop icon-theme lookup (name → file path), shared by the GUI
 # and tray via tisvlay-icons.
@@ -214,8 +226,8 @@ notify-rust = { version = "4", default-features = false, features = ["z-with-tok
 
 # Kernel netlink: route resolution + carrier/route monitoring
 netlink-packet-core = "0.9"
-netlink-packet-route = "0.33"
-rtnetlink = "0.23"
+netlink-packet-route = "0.34"
+rtnetlink = "0.24"
 
 # Internal crates. Published crates carry both `path` and `version`, so
 # the entries work for local dev (path wins) and for `cargo publish` (the
@@ -223,18 +235,18 @@ rtnetlink = "0.23"
 # (`publish = false`) are path-ONLY: a *versioned* dev-dependency on one
 # is kept in the published manifest and would demand an unpublished crate
 # from crates.io, whereas a path-only dev-dependency is dropped on publish.
-tisvlay-core = { path = "crates/tisvlay-core", version = "0.6.0" }
+tisvlay-core = { path = "crates/tisvlay-core", version = "0.8.0" }
 tisvlay-ssdp = { path = "crates/tisvlay-ssdp" }
 tisvlay-lg = { path = "crates/tisvlay-lg" }
 tisvlay-mock = { path = "crates/tisvlay-mock" }
 tisvlay-cec = { path = "crates/tisvlay-cec" }
 tisvlay-test = { path = "crates/tisvlay-test" }
-tisvlay-protocol = { path = "crates/tisvlay-protocol", version = "0.6.0" }
+tisvlay-protocol = { path = "crates/tisvlay-protocol", version = "0.8.0" }
 tisvlay-world = { path = "crates/tisvlay-world" }
 tisvlay-icons = { path = "crates/tisvlay-icons" }
 tisvlay-runtime = { path = "crates/tisvlay-runtime" }
 tisvlay-gui = { path = "crates/tisvlay-gui" }
-tisvlay = { path = "crates/tisvlay", version = "0.6.0" }
+tisvlay = { path = "crates/tisvlay", version = "0.8.0" }
 # Binary crates exposed as libs: services for cross-crate
 # integration tests, the CLI for the user-guide generator (tisvlay-docgen).
 tisvlay-daemon = { path = "crates/tisvlay-daemon" }
@@ -330,13 +342,6 @@ debug = "line-tables-only"
 [profile.release]
 strip = "symbols"
 
-[profile.dist]
-inherits = "release"
-lto = "thin"
-codegen-units = 1
-panic = "abort"
-opt-level = "s"
-
 # Binaries built once in CI and downloaded: the distro packages
 # (`just package-*`) and the flake's own package, which the release
 # workflow pushes to tisvlay.cachix.org. Size over build time, since only
@@ -351,6 +356,13 @@ opt-level = "s"
 #   - `opt-level = "s"`: about −20% more. CLI round trips and GUI render
 #     cost (120 fps, CPU per frame) were within noise of opt-level 3;
 #     "z" was only 4% smaller and turns off loop vectorization.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+opt-level = "s"
+
 # linux-cec 0.2.1 plus a setter for the log-address flags (RC passthrough)
 # and a fix for reading a claim in progress, from our fork's `rc-passthru`
 # branch off the `linux-cec-0.2.1` tag. Its workspace siblings

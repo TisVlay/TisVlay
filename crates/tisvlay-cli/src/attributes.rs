@@ -32,8 +32,8 @@ use crate::render::print_reply;
 use crate::{ack, call};
 
 /// How long a cache read waits for the next sample before taking what it
-/// has: the same window `list` uses.
-const STATE_QUIET: Duration = Duration::from_millis(400);
+/// has; `list` shares it.
+pub(crate) const STATE_QUIET: Duration = Duration::from_millis(400);
 
 /// One TV's device state from the publisher caches, decoded per payload.
 /// A key that never arrived (or didn't decode) is `None`.
@@ -44,6 +44,7 @@ struct TvSnapshot {
     volume: Option<payload::Volume>,
     backlight: Option<payload::Backlight>,
     input: Option<payload::Input>,
+    meta: Option<payload::Meta>,
 }
 
 impl TvSnapshot {
@@ -144,6 +145,7 @@ async fn read_tv(
         volume: decode(&values, site, tv),
         backlight: decode(&values, site, tv),
         input: decode(&values, site, tv),
+        meta: decode(&values, site, tv),
     })
 }
 
@@ -278,6 +280,24 @@ pub(crate) async fn mute(
     } else {
         emit(json_out, OnOff::from(muted), json!(muted))?;
     }
+    Ok(())
+}
+
+/// `automation`: read-only, the daemon's judgment of whether the TV's
+/// automation can do its job.
+pub(crate) async fn automation(
+    session: &Session,
+    caller: &Caller,
+    site: &str,
+    tv: Uuid,
+    json_out: bool,
+) -> Result<()> {
+    let snapshot = read_tv(session, caller, site, &tv, &[payload::Meta::PATH]).await?;
+    let automation = snapshot
+        .meta
+        .map(|meta| meta.automation)
+        .ok_or_else(|| anyhow!("the daemon hasn't published the TV's automation"))?;
+    emit(json_out, automation.as_str(), json!(automation))?;
     Ok(())
 }
 
@@ -522,7 +542,8 @@ pub(crate) async fn user_profile(
         .map_err(|e| anyhow!("subscribe: {e}"))?;
     let assigned = values
         .get(&key)
-        .and_then(|value| serde_json::from_value::<Uuid>(value["profile"].clone()).ok())
+        .and_then(|value| serde_json::from_value::<payload::UserTvProfile>(value.clone()).ok())
+        .and_then(|assignment| assignment.profile)
         .unwrap_or(DEFAULT_USER_PROFILE_UUID);
     emit(json_out, assigned, json!(assigned))?;
     Ok(())
@@ -543,6 +564,7 @@ mod tests {
             .collect();
         TvSnapshot {
             identity: Some(identity),
+            meta: None,
             link: Some(Link {
                 connected,
                 reconnecting: false,

@@ -142,14 +142,20 @@ pub struct SetScreen {
     /// once the action completes. Manual clients leave it false.
     #[serde(default)]
     pub restore_input: bool,
+    /// A profile asked, not a person: if the action doesn't take effect,
+    /// the TV's automation says so (`payload::Automation::Unresponsive`). Manual
+    /// clients leave it false.
+    #[serde(default)]
+    pub from_profile: bool,
 }
 
 impl SetScreen {
-    /// A manual toggle: no restore intent.
+    /// A manual toggle: no restore intent, and nobody's profile.
     pub fn manual(on: bool) -> Self {
         Self {
             on,
             restore_input: false,
+            from_profile: false,
         }
     }
 }
@@ -162,6 +168,9 @@ pub struct PowerOn {
     /// See [`SetScreen::restore_input`].
     #[serde(default)]
     pub restore_input: bool,
+    /// See [`SetScreen::from_profile`].
+    #[serde(default)]
+    pub from_profile: bool,
 }
 
 /// Body for `profile/rpc/create` (and boot replay): omitted `id`

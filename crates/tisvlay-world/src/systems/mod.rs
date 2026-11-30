@@ -32,9 +32,9 @@ use crate::components::{
     DeviceWatch, DialSeq, DispatchRetry, DispatchVerify, Effect, GoingOff, GoingOffEvent, HeldWake,
     KnownVendors, LastPersisted, LatestDial, Managed, MirrorsConnector, MonitoredInterface, Outage,
     Outbox, PairVerifying, PairingEnroll, PairingFor, PairingIndex, PairingRef, Parked,
-    PendingConnect, PowerEdges, ProfileAction, ProfileBody, ProfileId, ProfileIndex, Reconnecting,
-    RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending, State, StreamArmed, SystemProfile,
-    TransportTraits, TvId, TvIndex, VendorRef, WakingInPlace, dependency_absent,
+    PendingConnect, PowerEdges, ProfileAction, ProfileBody, ProfileId, ProfileIndex, ProfileIntent,
+    Reconnecting, RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending, State, StreamArmed,
+    TransportTraits, TvId, TvIndex, Unresponsive, VendorRef, WakingInPlace, dependency_absent,
 };
 use crate::events::{
     AckReply, AnyReply, BackendCmd, BackendEvent, DialFailureCause, InEvent, PairingUpdate,
@@ -92,7 +92,7 @@ pub(crate) fn build_schedule() -> Schedule {
             apply_stream,
             // After every input fact and profile edit of the step, so
             // dispatch reads this step's automation verdict.
-            derive_automated,
+            derive_eligible,
             dispatch_system_events,
             dispatch_going_off,
             reconcile_remote_keys,
@@ -105,6 +105,8 @@ pub(crate) fn build_schedule() -> Schedule {
         (
             derive_link_state,
             derive_stream_armed,
+            // After the link and both flags it reads.
+            derive_automation,
             publish_greeter_timeout,
             publish_wake_list,
             publish_changed::<payload::Power>,
@@ -145,6 +147,42 @@ fn redial(e: &mut EntityCommands, wake: bool) {
         .remove::<HeldWake>();
 }
 
+/// Record whose action is now in flight on the TV: a profile's failure
+/// is for the TV's automation to say, a person's isn't.
+fn note_origin(e: &mut EntityCommands, from_profile: bool) {
+    if from_profile {
+        e.insert(ProfileIntent);
+    } else {
+        e.remove::<ProfileIntent>();
+    }
+}
+
+/// The action in flight didn't take effect: the TV's automation says so if
+/// a profile sent it.
+fn action_failed(e: &mut EntityCommands) {
+    e.queue(|mut e: EntityWorldMut| {
+        if e.contains::<ProfileIntent>() {
+            e.insert(Unresponsive);
+        }
+    });
+}
+
+/// An action took effect on the TV, whoever sent it: the TV does as it's
+/// told again.
+fn action_took(e: &mut EntityCommands) {
+    e.remove::<Unresponsive>();
+}
+
+/// Redial a driven TV whose vendor config just changed. Clearing
+/// `Reconnecting` supersedes a dial still in flight on the old config:
+/// the new dial spawns now and becomes the TV's `LatestDial`, so the old
+/// one's outcome is dropped on arrival instead of connecting the TV on
+/// the config it no longer has.
+fn redial_on_new_config(e: &mut EntityCommands) {
+    e.remove::<(ConnectionHandle, RetryAt, Reconnecting)>();
+    redial(e, false);
+}
+
 /// Drop a screen-on intent riding a wake that won't happen: re-asserted
 /// over the reconnect, it would turn on the TV the wake no longer will
 /// (outright, where the screen is emulated as power). A screen-off latch
@@ -160,8 +198,9 @@ fn drop_screen_on_intent(e: &mut EntityCommands) {
 /// A newer off intent cancels a held wake: a pending wake dial that isn't
 /// in flight. The TV still reconnects, as a plain connect, which never
 /// powers it on, and the wake reports failed so a client following it
-/// stops waiting. A wake already dialing is left to finish: its outcome
-/// is already on its way.
+/// stops waiting. The wake's input restore goes with it: the reconnect
+/// may land hours later, on a TV someone is watching. A wake already
+/// dialing is left to finish: its outcome is already on its way.
 fn cancel_held_wake(commands: &mut Commands, entity: Entity) {
     commands.entity(entity).queue(|mut e: EntityWorldMut| {
         if e.contains::<Reconnecting>() {
@@ -174,7 +213,7 @@ fn cancel_held_wake(commands: &mut Commands, entity: Entity) {
             return;
         }
         pending.wake = false;
-        e.remove::<HeldWake>();
+        e.remove::<(HeldWake, DesiredInput)>();
         if e.get::<DispatchVerify>().is_some_and(|v| v.target_on) {
             e.remove::<DispatchVerify>();
         }
@@ -223,12 +262,18 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
             system_profile: record.system_profile,
             primary_input: record.primary_input.clone(),
             // Read-only projection of the resolved profile policy;
-            // derive_automated overwrites it every frame.
+            // derive_eligible overwrites it every frame.
             automate_when: tisvlay_core::AutomateWhen::Always,
-            // derive_automated refines this once input state exists.
-            automated: record.managed,
+            // derive_eligible refines this once input state exists.
+            eligible: record.managed,
             // derive_stream_armed sets this once a mirror update lands.
             stream_armed: false,
+            // derive_automation overwrites it every step.
+            automation: if record.managed {
+                payload::Automation::Automated
+            } else {
+                payload::Automation::Unmanaged
+            },
         }),
         State(payload::Link {
             connected: false,
@@ -413,55 +458,6 @@ mod tests {
         );
         // `none` has no dispatchable action regardless of the gate.
         assert_eq!(session_action(EventAction::from(SessionAction::None)), None);
-    }
-
-    /// The world's stock floor and the root stack's resolved defaults are
-    /// two hand-written tables that must agree event-for-event, including
-    /// the `while_streaming` gate — a drift here silently diverges the
-    /// daemon's DPMS gate from what the session and GUI resolve. Derive
-    /// the expected tuple from `ResolvedSystemProfile::default` through the
-    /// same event-to-field map the dispatch path uses, and assert parity.
-    #[test]
-    fn stock_floor_matches_the_resolved_defaults() {
-        let resolved = tisvlay_core::ResolvedSystemProfile::default();
-        let field = |event: &SystemEvent| match event {
-            SystemEvent::Startup => resolved.on_startup,
-            SystemEvent::Sleep => resolved.on_sleep,
-            SystemEvent::Resume => resolved.on_wake,
-            SystemEvent::Shutdown => resolved.on_shutdown,
-            SystemEvent::Reboot => resolved.on_reboot,
-            SystemEvent::DpmsOff => resolved.on_dpms_off,
-            SystemEvent::DpmsOn => resolved.on_dpms_on,
-            SystemEvent::GreeterIdle => resolved.on_idle_timeout,
-            SystemEvent::GreeterResume => resolved.on_idle_resume,
-        };
-        for (event, tuple) in SystemProfile::stock().0 {
-            assert_eq!(
-                session_action(field(&event)),
-                Some(tuple),
-                "stock floor for {event:?} diverged from ResolvedSystemProfile::default"
-            );
-        }
-        // Every event the resolved defaults leave dispatchable must have a
-        // stock entry; a `none` field (e.g. reboot) legitimately has none.
-        let stock = SystemProfile::stock().0;
-        for event in [
-            SystemEvent::Startup,
-            SystemEvent::Sleep,
-            SystemEvent::Resume,
-            SystemEvent::Shutdown,
-            SystemEvent::Reboot,
-            SystemEvent::DpmsOff,
-            SystemEvent::DpmsOn,
-            SystemEvent::GreeterIdle,
-            SystemEvent::GreeterResume,
-        ] {
-            assert_eq!(
-                session_action(field(&event)).is_some(),
-                stock.contains_key(&event),
-                "stock presence for {event:?} disagrees with the resolved default's dispatchability"
-            );
-        }
     }
 
     #[test]

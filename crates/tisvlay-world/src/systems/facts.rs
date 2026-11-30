@@ -1,6 +1,7 @@
 //! Fact ingest: backend events, pairing progress, transport facts, carrier and route changes, connector matches, the stream mirror, and connection reconciliation.
 
 use super::*;
+use tisvlay_protocol::payload::StatePayload as _;
 
 /// Write a payload component through change detection, inserting on
 /// first sight — `set_if_neq` gates the publish either way.
@@ -77,6 +78,27 @@ pub(super) fn apply_backend_events(
         let InEvent::Backend { tv, dial, event } = msg else {
             continue;
         };
+        // Rpc replies route by reply id, not by TV or dial: answered even
+        // for a TV removed or a dial superseded meanwhile, since dropping
+        // one would hang its caller.
+        if let BackendEvent::CommandDone { reply, result } = event {
+            match result {
+                Ok(()) => {
+                    // The TV did as it was told: whatever a profile's
+                    // last action left, it answers again.
+                    if let Some(entity) = index.get(tv) {
+                        action_took(&mut commands.entity(entity));
+                    }
+                    reply_ok(&mut outbox, Some(*reply));
+                }
+                Err(message) => reply_err(
+                    &mut outbox,
+                    Some(*reply),
+                    WireError::command_failed(message.clone()),
+                ),
+            }
+            continue;
+        }
         let Some(entity) = index.get(tv).filter(|_| !rolled_back.contains(tv)) else {
             // The boring resolution of remove-during-in-flight: a late
             // event for a despawned TV simply has nowhere to land.
@@ -85,11 +107,8 @@ pub(super) fn apply_backend_events(
         };
         // A superseded dial (one a re-pair overtook) has no say: its
         // outcome can't settle a verification, and its task's trailing
-        // pushes can't touch the live link. Rpc replies are exempt — they
-        // route by reply id, and dropping one would hang its caller.
-        if !matches!(event, BackendEvent::CommandDone { .. })
-            && latest.get(entity).map(|l| l.0) != Ok(*dial)
-        {
+        // pushes can't touch the live link.
+        if latest.get(entity).map(|l| l.0) != Ok(*dial) {
             tracing::debug!(%tv, dial, ?event, "event from a superseded dial dropped");
             continue;
         }
@@ -141,7 +160,7 @@ pub(super) fn apply_backend_events(
                     if !capabilities.is_empty() {
                         enriched.capabilities = capabilities.clone();
                     }
-                    // Root parity: a blank friendly name defaults from
+                    // A blank friendly name defaults from
                     // the device's own model (CEC reads it as the TV's
                     // OSD name) — the manual-entry path's fallback.
                     if enriched.name.is_empty()
@@ -195,9 +214,12 @@ pub(super) fn apply_backend_events(
                     // input restore, which would only nag an off TV.
                     if wake_failed(state.power_state) {
                         tracing::info!(%tv, power = ?state.power_state, "the TV didn't act on the wake");
-                        commands.entity(entity).remove::<DesiredInput>();
+                        let mut e = commands.entity(entity);
+                        e.remove::<DesiredInput>();
+                        action_failed(&mut e);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                     } else {
+                        action_took(&mut commands.entity(entity));
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Connected);
                     }
                 }
@@ -322,9 +344,12 @@ pub(super) fn apply_backend_events(
                 let failed = power.is_some_and(wake_failed);
                 if failed {
                     tracing::info!(%tv, "the in-place wake didn't land");
+                    action_failed(&mut e);
                     publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                 } else if *abandoned {
                     tracing::info!(%tv, "an off interrupted the in-place wake");
+                } else {
+                    action_took(&mut e);
                 }
                 if failed || *abandoned {
                     drop_screen_on_intent(&mut e);
@@ -333,7 +358,7 @@ pub(super) fn apply_backend_events(
             }
             BackendEvent::ConnectFailed { reason } => {
                 // A freshly paired TV fails its pairing on the first
-                // dial failure — no retries, root parity: the terminal
+                // dial failure — no retries: the terminal
                 // carries the typed dial reason (permission code +
                 // node path), and a fresh enrollment rolls back so
                 // nothing unusable persists. Re-pairs keep the TV.
@@ -441,6 +466,7 @@ pub(super) fn apply_backend_events(
                     // the TV goes on as a plain reconnect, which never powers
                     // it on.
                     if wake_dial {
+                        action_failed(&mut e);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                         e.insert(PendingConnect {
                             attempts,
@@ -457,6 +483,7 @@ pub(super) fn apply_backend_events(
                 } else {
                     e.remove::<(PendingConnect, AwaitingDependency)>();
                     if wake_dial {
+                        action_failed(&mut e);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                     }
                     tracing::warn!(%tv, attempts, "dialing gave up; `tisvlay reconnect` retries");
@@ -479,14 +506,8 @@ pub(super) fn apply_backend_events(
             BackendEvent::PowerPhase(phase) => {
                 publish_power_phase(&mut outbox, &site, tv, *phase);
             }
-            BackendEvent::CommandDone { reply, result } => match result {
-                Ok(()) => reply_ok(&mut outbox, Some(*reply)),
-                Err(message) => reply_err(
-                    &mut outbox,
-                    Some(*reply),
-                    WireError::command_failed(message.clone()),
-                ),
-            },
+            // Answered before the TV was resolved.
+            BackendEvent::CommandDone { .. } => {}
         }
     }
 }
@@ -505,7 +526,7 @@ pub(super) fn publish_power_phase(
     phase: payload::PowerPhase,
 ) {
     outbox.0.push(Effect::Wire(WireEffect::Publish {
-        key: keys::tv_path(&site.0, tv, "progress/power"),
+        key: keys::tv_path(&site.0, tv, payload::PowerProgress::PATH),
         payload: json!(payload::PowerProgress { phase }),
     }));
 }
@@ -603,8 +624,8 @@ pub(super) fn apply_pairing_updates(
             PairingUpdate::State(state) => {
                 // The handshake's `complete` is NOT the pairing
                 // terminal: `complete` publishes only once the TV's
-                // first dial succeeds (root parity — the terminal
-                // never precedes a usable TV). Intermediate phases and
+                // first dial succeeds (the terminal never precedes a
+                // usable TV). Intermediate phases and
                 // handshake failures publish as they happen.
                 if !matches!(&**state, PairingState::Complete { .. })
                     && let Ok(session) = pairing.refs.get(entity)
@@ -657,24 +678,21 @@ pub(super) fn apply_pairing_updates(
                                 attempt: session.attempt,
                             });
                         }
-                        // Re-pair: refresh credentials and reconnect. The
-                        // terminal is likewise gated on the reconnect, but
-                        // a failure keeps the (pre-existing) TV. Clearing
-                        // `Reconnecting` supersedes a dial still in flight
-                        // on the old credentials: the verification dial
-                        // spawns now and becomes the TV's `LatestDial`, so
-                        // the old one's outcome is dropped on arrival.
+                        // Re-pair: refresh credentials and reconnect, the
+                        // verification dial superseding one still in
+                        // flight on the old credentials. The terminal is
+                        // likewise gated on the reconnect, but a failure
+                        // keeps the (pre-existing) TV.
                         (None, Some(tv_entity)) => {
                             if let Ok(mut vendor) = writes.vendor.get_mut(tv_entity) {
                                 vendor.config = config.clone();
                             }
                             let mut e = commands.entity(tv_entity);
-                            e.remove::<(ConnectionHandle, RetryAt, Reconnecting)>()
-                                .insert(PairVerifying {
-                                    rollback: false,
-                                    attempt: session.attempt,
-                                });
-                            redial(&mut e, false);
+                            e.insert(PairVerifying {
+                                rollback: false,
+                                attempt: session.attempt,
+                            });
+                            redial_on_new_config(&mut e);
                         }
                         _ => tracing::warn!(%id, "pairing outcome had no home, dropped"),
                     }
@@ -705,8 +723,7 @@ pub(super) fn apply_pairing_updates(
     }
 }
 
-/// Park/unpark network-dependent connections on NIC carrier transitions —
-/// the same guarantee the old daemon's reconnecting-flag dance provided,
+/// Park/unpark network-dependent connections on NIC carrier transitions,
 /// expressed as components (no racing WoL loops: `PendingConnect` is the
 /// single dial gate). Events are scoped: only TVs whose route-resolved
 /// `MonitoredInterface` matches the transitioning NIC react — a wifi
@@ -1132,8 +1149,11 @@ pub(super) fn reconcile_connections(
                         tracing::info!(tv = %id.0, "a held wake expired; reconnecting without it");
                         pending.wake = false;
                         let mut e = commands.entity(entity);
-                        e.remove::<HeldWake>();
+                        // Its input restore too: the reconnect may land
+                        // hours later, on a TV someone is watching.
+                        e.remove::<(HeldWake, DesiredInput)>();
                         drop_screen_on_intent(&mut e);
+                        action_failed(&mut e);
                         publish_power_phase(&mut outbox, &site, &id.0, payload::PowerPhase::Failed);
                     }
                     Some(_) => {}

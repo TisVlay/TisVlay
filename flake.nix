@@ -72,10 +72,11 @@
           # services.tisvlay.cec.pulse8.enable.
           pulse8-cec = pkgs.linuxPackages.callPackage ./packaging/nix/pulse8-cec.nix { };
 
-          # slint-viewer pinned to the workspace's slint version (1.18.1);
-          # nixpkgs' is 1.16.1, which predates `--check` / `--screenshot`.
-          # Exposed so the devShell and CI can share one definition.
+          # slint-viewer and slint-lsp at the workspace's slint version;
+          # nixpkgs' lag behind it. Exposed so the devShell and CI can share
+          # one definition.
           slint-viewer = pkgs.callPackage ./packaging/nix/slint-viewer.nix { };
+          slint-lsp = pkgs.callPackage ./packaging/nix/slint-lsp.nix { };
 
           # The workspace's MSRV toolchain, for `just msrv`. The version is
           # read from Cargo.toml's `rust-version` (padded to x.y.z), so the
@@ -86,6 +87,14 @@
               parts = builtins.length (builtins.splitVersion floor);
             in
             pkgs.rust-bin.stable.${if parts == 2 then "${floor}.0" else floor}.minimal;
+
+          # The tray's pictures for the user guide, from a Plasma session in
+          # a virtual machine. Not a check: it is built when the pictures
+          # are wanted (`just docs-tray-shots`).
+          tray-shots = pkgs.callPackage ./packaging/nix/shots-tray.nix {
+            package = self.packages.${system}.tisvlay;
+            module = self.nixosModules.default;
+          };
         };
 
         # NixOS VM test: boots a VM with services.tisvlay.enable = true
@@ -108,6 +117,7 @@
           let
             slintRuntimeLibs = pkgs.callPackage ./packaging/nix/slint-runtime.nix { };
             slintViewer = self.packages.${system}.slint-viewer;
+            slintLsp = self.packages.${system}.slint-lsp;
             # The same pinned cargo-about the package builds with, so the
             # dev shell's license bundle matches the shipped one.
             cargoAbout = pkgs.callPackage ./packaging/nix/cargo-about.nix { };
@@ -165,7 +175,29 @@
                 # sbom-check` compares with it through rust-audit-info (and jq).
                 # release.yml installs the same versions.
                 cargo-auditable
-                cargo-cyclonedx
+                # CycloneDX re-published the 0.5.10 tag after nixpkgs
+                # hashed it; the two trees differ only in upstream's own
+                # release tooling (its cargo-dist version), so take the
+                # tag's current hash. The lockfile, and so the vendor
+                # hash, didn't change. Drop the override once nixpkgs
+                # carries the new hash.
+                (
+                  let
+                    src = pkgs.fetchFromGitHub {
+                      owner = "CycloneDX";
+                      repo = "cyclonedx-rust-cargo";
+                      rev = "cargo-cyclonedx-0.5.10";
+                      hash = "sha256-Ne+oufpXfI19KwRjnBAPeSM65ja+5O26+Yl8e+DUsjM=";
+                    };
+                  in
+                  pkgs.cargo-cyclonedx.overrideAttrs {
+                    inherit src;
+                    cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
+                      inherit src;
+                      hash = "sha256-aUfygtpGleCpuetyJHGHzs8J5VFkrk996ZqmTYgTwEk=";
+                    };
+                  }
+                )
                 rust-audit-info
                 jq
                 # uuidgen gives each SBOM its serial number (`just sbom`).
@@ -218,11 +250,13 @@
                 prek
                 # slint-lsp on $PATH so editor integrations (VSCode Slint
                 # extension, Helix, Neovim) pick up the system-provided LSP
-                # instead of failing to find a bundled binary.
+                # instead of failing to find a bundled binary, at the
+                # workspace's slint version (packaging/nix/slint-lsp.nix).
                 # Tracks slint-ui/slint#2577 (NixOS LSP discovery).
-                slint-lsp
-                # slint-viewer pinned to 1.18.1 (packaging/nix/slint-viewer.nix)
-                # for headless `--check` / `--screenshot` during GUI work.
+                slintLsp
+                # slint-viewer at the workspace's slint version
+                # (packaging/nix/slint-viewer.nix) for headless `--check` /
+                # `--screenshot` during GUI work.
                 slintViewer
                 socat
                 tcpdump

@@ -25,13 +25,16 @@ export enum ProfileKind {
 /// One TV that references a profile. Carries the UUID for
 /// click-through navigation (`Profiles.open-tv(uuid)`), the
 /// friendly name for the Used-by-row LinkText, and the per-TV
-/// `automated` state — drives the LinkText's `text-color` tint
+/// `eligible` state — drives the LinkText's `text-color` tint
 /// (success/info) so the Used-by row reads the same 3-state
 /// classification the master-list row aggregate uses.
 export struct ProfileTvRef {
     uuid: string,
     name: string,
-    automated: bool,
+    eligible: bool,
+    /// How the TV's automation stands: the wire token the `Automation`
+    /// global turns into a word, a color and a glyph.
+    automation: string,
 }
 
 /// One inheritable field rendered as a row in the detail editor.
@@ -143,7 +146,7 @@ export struct ProfileRow {
     /// — Slint has no array-join expression, so Rust pre-computes
     /// the summary.
     referenced-by-summary: string,
-    /// True iff at least one referencing TV is currently automated.
+    /// True iff at least one referencing TV is currently eligible.
     /// Combined with `referenced-by.length` to derive the 3-state
     /// row classification: Unassigned (empty), Assigned (non-empty,
     /// `!active`), Active (non-empty, `active`).
@@ -157,20 +160,17 @@ export global Profiles {
     callback select(ProfileKind, string);
     /// "+" button on a section header → user typed a name in the
     /// `NameInputDialog` → Confirm. Rust dispatches to
-    /// `Manager1.CreateSystemProfile(name)` /
-    /// `Session1.CreateUserProfile(name)`. Duplicate-name rejection
+    /// the system or user profile create rpc. Duplicate-name rejection
     /// surfaces as a toast (Slint pure functions can't iterate
     /// existing names for client-side validation).
     callback confirm-create(ProfileKind, string);
     /// Detail-header Delete after the user clicks through the
     /// confirm-delete dialog. Argument 2 is the UUID. Rust routes
-    /// to `Manager1.DeleteSystemProfile` /
-    /// `Session1.DeleteUserProfile`.
+    /// to the system or user profile delete rpc.
     callback confirm-delete(ProfileKind, string);
     /// Confirm-duplicate from the name-input dialog. Args:
     /// `(kind, source_uuid, new_name)`. Rust routes to
-    /// `Manager1.DuplicateSystemProfile` /
-    /// `Session1.DuplicateUserProfile`. The new profile's locally-
+    /// the system or user profile duplicate rpc. The new profile's locally-
     /// set fields mirror the source; the daemon validates the new
     /// name (non-empty, reserved-name, uniqueness) and surfaces
     /// rejections as a toast.
@@ -225,8 +225,7 @@ export global Profiles {
     /// patch through `UpdateSystemProfile` / `UpdateUserProfile`. The
     /// daemon-side validation rules (empty / reserved / duplicate /
     /// rename-default) surface as a toast; the master list +
-    /// detail header redraw from the echoed `SystemProfileChanged` /
-    /// `UserProfileChanged` signal.
+    /// detail header redraw from the profile key's published update.
     callback rename-selected(string);
 
     in property <[ProfileRow]> system;
@@ -259,8 +258,7 @@ export global Profiles {
     /// Field-editor rows for the currently selected profile. Rust
     /// primes this whenever the selection changes (master-list
     /// click, auto-select after add, refresh after `ReloadConfig`),
-    /// and refreshes individual rows on a `SystemProfileChanged` /
-    /// `UserProfileChanged` signal echo. Empty when no profile is
+    /// and refreshes individual rows on the profile key's published update. Empty when no profile is
     /// selected.
     in property <[ProfileFieldEntry]> editor-fields;
     /// The FROM THE TV card's rows for the selected profile — what the

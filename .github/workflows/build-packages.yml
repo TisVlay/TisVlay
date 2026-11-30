@@ -26,7 +26,9 @@ jobs:
   # One leg per architecture, each natively on its own runner (`just
   # package-*` targets the host's architecture). Zig still pins the glibc
   # baseline; building natively avoids cross sysroots for the GUI's
-  # fontconfig link.
+  # fontconfig link. ci.yml's `packages` job repeats these steps up to
+  # SBOMs on a PR that touches what the packages are built from; keep its
+  # pins in step with these.
   build:
     strategy:
       matrix:
@@ -55,12 +57,12 @@ jobs:
       # shell's; bump them together after a `nix flake update`. cargo-about
       # is the same 0.9.1 as packaging/nix/cargo-about.nix and ci.yml.
       - name: Setup
-        uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: |
             cargo-about@0.9.1
-            cargo-auditable@0.7.6
-            cargo-cyclonedx@0.5.9
+            cargo-auditable@0.7.7
+            cargo-cyclonedx@0.5.10
             cargo-nfpm@0.1.3
             cargo-zigbuild@0.23.4
             just

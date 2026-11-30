@@ -104,15 +104,27 @@ pub(super) fn arm_screen_verify(
     target_on: bool,
     escalated: bool,
 ) {
+    commands
+        .entity(entity)
+        .insert(screen_verify(clock, retry, target_on, escalated));
+}
+
+/// A screen dispatch's first verify, one verify delay from now.
+fn screen_verify(
+    clock: &Clock,
+    retry: Option<&DispatchRetry>,
+    target_on: bool,
+    escalated: bool,
+) -> DispatchVerify {
     let delay = retry
         .map(|r| r.0.verify_delay)
         .unwrap_or_else(|| tisvlay_core::RetryConfig::default().verify_delay);
-    commands.entity(entity).insert(DispatchVerify {
+    DispatchVerify {
         target_on,
         attempts: 1,
         verify_at: clock.0 + delay,
         escalated,
-    });
+    }
 }
 
 /// Refuse a screen-off to a TV being redialed through an outage, ahead of
@@ -176,7 +188,9 @@ pub(super) fn dispatch_screen(
     row: ScreenRow,
     restore_to: Option<String>,
 ) -> Result<(), WireError> {
-    let (handle, pending, traits, link, retry, power) = row;
+    // The row's pending dial is the state before this batch; the
+    // screen-off below checks for one when its commands apply.
+    let (handle, _, traits, link, retry, power) = row;
     if traits.is_some_and(|t| t.0.emulate_screen_via_power) {
         if on {
             return power_on_tv(
@@ -190,8 +204,10 @@ pub(super) fn dispatch_screen(
         }
         if let Some(handle) = handle {
             let _ = handle.cmd_tx.send(BackendCmd::PowerOff(None));
-        } else if pending {
-            // Screen off is power off here: it cancels a held wake.
+        } else {
+            // Screen off is power off here: it cancels a held wake. The
+            // cancel checks for one when it applies, so an on earlier in
+            // this batch (whose dial the query can't see yet) counts.
             cancel_held_wake(commands, entity);
         }
         // Otherwise a satisfied no-op: a dark, unreachable TV already is
@@ -267,15 +283,21 @@ pub(super) fn dispatch_screen(
             arm_screen_verify(commands, entity, clock, retry, true, true);
             armed
         }
-        None if !on && pending => {
-            // A dial is in flight: latch the intent so the reconnect
-            // re-asserts `screen_off` over the fresh link — the locked-
-            // idle timer racing a boot wake must not be swallowed.
-            arm_screen_verify(commands, entity, clock, retry, false, false);
+        None if !on => {
+            // A dial in flight latches the intent, so the reconnect
+            // re-asserts `screen_off` over the fresh link: the locked-idle
+            // timer racing a boot wake must not be swallowed. The dial is
+            // checked when the commands apply, so one an on earlier in this
+            // batch started counts. With none, it's a satisfied no-op: a
+            // dark, disconnected TV already is screen-off.
+            let verify = screen_verify(clock, retry, false, false);
+            commands.entity(entity).queue(move |mut e: EntityWorldMut| {
+                if e.contains::<PendingConnect>() {
+                    e.insert(verify);
+                }
+            });
             Ok(())
         }
-        // Satisfied no-op: a dark, disconnected TV already is screen-off.
-        None if !on => Ok(()),
         _ => Err(WireError::not_connected(id)),
     }
 }
@@ -321,14 +343,18 @@ pub(super) fn verify_dispatch(
         }
         if power.is_some_and(|p| p.is_screen_on == verify.target_on) {
             tracing::debug!(tv = %id.0, target_on = verify.target_on, "screen dispatch verified");
-            commands.entity(entity).remove::<DispatchVerify>();
+            let mut e = commands.entity(entity);
+            e.remove::<DispatchVerify>();
+            action_took(&mut e);
             continue;
         }
         let Some(handle) = handle else {
             // No link and no dial left: the wake this verify rode is
             // gone for good — the intent dies observably instead of
             // re-escalating forever.
-            commands.entity(entity).remove::<DispatchVerify>();
+            let mut e = commands.entity(entity);
+            e.remove::<DispatchVerify>();
+            action_failed(&mut e);
             publish_dispatch_failed(&mut outbox, &site, &id.0, verify.target_on);
             continue;
         };
@@ -364,7 +390,9 @@ pub(super) fn verify_dispatch(
                 continue;
             }
         }
-        commands.entity(entity).remove::<DispatchVerify>();
+        let mut e = commands.entity(entity);
+        e.remove::<DispatchVerify>();
+        action_failed(&mut e);
         publish_dispatch_failed(&mut outbox, &site, &id.0, verify.target_on);
     }
 }
@@ -462,22 +490,17 @@ pub(super) fn publish_dispatch_failed(
 }
 
 /// Map system events (DPMS, sleep, greeter idle) through the profile onto
-/// every automated TV — screen actions ride the reliable tier, and
+/// every eligible TV — screen actions ride the reliable tier, and
 /// wake-capable power/screen-on reach even disconnected TVs via the wake
 /// dial. Connector-scoped events apply only to TVs matched to exactly
-/// that connector; global events (no connector) reach every automated
+/// that connector; global events (no connector) reach every eligible
 /// TV.
 #[expect(
     clippy::type_complexity,
     reason = "bevy system: its Query types spell out the components it reads"
 )]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a bevy system: its parameters are its declared data access; the groups other systems share are already SystemParam structs"
-)]
 pub(super) fn dispatch_system_events(
     mut reader: MessageReader<InEvent>,
-    profile: Res<SystemProfile>,
     mut commands: Commands,
     clock: Res<Clock>,
     q: Query<
@@ -512,17 +535,13 @@ pub(super) fn dispatch_system_events(
             {
                 continue;
             }
-            if meta.is_some_and(|m| !m.automated) {
+            if meta.is_some_and(|m| !m.eligible) {
                 tracing::debug!(tv = %id.0, ?event, "automation gated off");
                 continue;
             }
-            let Some((action, restore, while_streaming)) = resolve_action(
-                event,
-                meta.map(|meta| &meta.0),
-                &profile_index,
-                &bodies,
-                &profile,
-            ) else {
+            let Some((action, restore, while_streaming)) =
+                resolve_action(event, meta.map(|meta| &meta.0), &profile_index, &bodies)
+            else {
                 tracing::debug!(tv = %id.0, ?event, "no action for system event");
                 continue;
             };
@@ -560,9 +579,9 @@ pub(super) fn dispatch_system_events(
                         let _ = handle.cmd_tx.send(BackendCmd::PowerOff(None));
                         Ok(())
                     } else {
-                        if pending {
-                            cancel_held_wake(&mut commands, entity);
-                        }
+                        // The cancel checks for a held wake when it applies,
+                        // so an on earlier in this batch counts too.
+                        cancel_held_wake(&mut commands, entity);
                         // An off TV is off; one behind an outage isn't,
                         // and this couldn't reach it.
                         if in_outage {
@@ -592,7 +611,7 @@ pub(super) fn dispatch_system_events(
                 Err(error) => {
                     tracing::debug!(tv = %id.0, ?event, ?action, code = ?error.code, "profile action not dispatched");
                 }
-                Ok(()) => {}
+                Ok(()) => note_origin(&mut commands.entity(entity), true),
             }
         }
     }
@@ -600,7 +619,7 @@ pub(super) fn dispatch_system_events(
 
 /// This step's going-off events: run each one's system-profile sleep for a
 /// managed TV, never while a stream arms the TV. The TV powering off by
-/// itself is also gated on the TV's input (`automated`), since it says
+/// itself is also gated on the TV's input (`eligible`), since it says
 /// nothing about the PC unless the TV was showing it; the remote's power
 /// key is addressed to the PC, so it isn't. Also reports a sleep the daemon
 /// couldn't take as `event/dispatch-failed`.
@@ -653,7 +672,7 @@ pub(super) fn dispatch_going_off(
             tracing::debug!(%tv, ?event, "not managed");
             continue;
         }
-        if event == GoingOffEvent::TvPowerOff && meta.is_some_and(|m| !m.automated) {
+        if event == GoingOffEvent::TvPowerOff && meta.is_some_and(|m| !m.eligible) {
             tracing::debug!(%tv, ?event, "automation gated off");
             continue;
         }

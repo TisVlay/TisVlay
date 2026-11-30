@@ -213,9 +213,8 @@ licenses-html:
 # per-locale `.po`, marking new entries fuzzy and obsoleting
 # removed ones.
 #
-# `.mo` files are generated at compile time by `slint_build`, so
-# there's no separate compile recipe. `cargo build` after editing
-# a `.po` is enough to refresh runtime catalogs.
+# Nothing compiles the `.po` files to `.mo` yet: only English ships.
+# docs/i18n.md says what the first translation needs.
 gui_lang_dir := "crates/tisvlay-gui/lang"
 gui_pot := gui_lang_dir + "/tisvlay-gui.pot"
 
@@ -278,6 +277,30 @@ docs-serve:
     mdbook-mermaid install docs/book
     mdbook serve docs/book --open
 
+# The real window, filled from made-up state and drawn off screen by
+# Slint's software renderer: no display, no daemon, nobody at the mouse.
+# The fonts and the icon theme are this machine's, so nothing in CI makes
+# or compares the pictures. The tray's two are another recipe's.
+#
+# Make the user guide's screenshots of the settings window
+[group('docs')]
+docs-screenshots:
+    cargo run --package tisvlay-gui-app --features screenshots --bin tisvlay-screenshots -- docs/screenshots
+
+# What the desktop draws of the tray isn't the tray's to draw off screen,
+# so these come from a real panel: a NixOS virtual machine with a Plasma
+# session, TisVlay as its module installs it, and TVs on the mock backend
+# (packaging/nix/shots-tray.nix). It wants KVM, and its first build
+# fetches a desktop. The result also holds the icon in each state.
+#
+# Make the user guide's screenshots of the tray
+[group('docs')]
+docs-tray-shots:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shots="$(nix build --no-link --print-out-paths .#tray-shots)"
+    install -m 644 "$shots"/system_tray_{hover,menu}.png docs/screenshots/
+
 # Regenerate every generated partial from the code it documents.
 [group('docs')]
 docs-gen:
@@ -299,7 +322,7 @@ cov_baseline_lines := "84"
 # Exclude separate test infrastructure crates/files from coverage reports.
 # Inline #[cfg(test)] modules share source files with production and remain
 # in the llvm-cov denominator; see docs/testing.md.
-cov_exclude := "--ignore-filename-regex '(tisvlay-(test|mock)/|test_server)'"
+cov_exclude := "--ignore-filename-regex '(tisvlay-(test|mock)/|test_server|tisvlay-gui-app/src/(screenshots|bin/screenshots)\\.rs)'"
 
 # Where `_cov-collect` records the test run's exit status, so the report
 # recipes can still render coverage after a failure and then exit with it.
@@ -319,6 +342,8 @@ _cov-collect:
     #!/usr/bin/env bash
     set -uo pipefail
     export CARGO_PROFILE_DEV_DEBUG=line-tables-only
+    # A binary left by an earlier build counts as code never run.
+    cargo llvm-cov clean --workspace
     status=0
     cargo llvm-cov --no-report nextest --workspace --all-features --no-fail-fast || status=$?
     cargo test --workspace --all-features --doc || { rc=$?; [ "$status" = 0 ] && status=$rc; }
@@ -453,6 +478,79 @@ tray-start:
             --socket "{{ socket }}" --user-socket "{{ user_socket }}" \
             --site "{{ site }}"
 
+# A daemon, a session service and a tray of their own, under
+# target/tray-stage and apart from the dev stack's and the packaged ones:
+# their own sockets, nothing kept, and one TV on the mock backend, put into
+# the state asked for (automated, paused, unreachable, unresponsive, unmanaged), or
+# `no-daemon` for a tray whose daemon has gone. Look for a second tray icon
+# on the panel. Ctrl-C ends it all.
+#
+# Stage a mock TV with its automation in a given state, for a look at the tray's icon
+[group('dev')]
+tray-stage automation="automated":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ automation }}" in
+        automated | paused | unreachable | unresponsive | unmanaged | no-daemon) ;;
+        *)
+            echo "tray-stage: the automation is automated, paused, unreachable, unresponsive, unmanaged or no-daemon, not '{{ automation }}'" >&2
+            exit 2
+            ;;
+    esac
+    stage="{{ justfile_directory() }}/target/tray-stage"
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    cargo build --quiet --profile test --bin tisvlay
+    bin=target/debug/tisvlay
+    at=(--socket "$stage/zenoh.sock" --user-socket "$stage/session.sock" --site stage)
+    cli() { "$bin" "${at[@]}" "$@"; }
+    # Polls a command until it succeeds: the services answer once they're up.
+    until_ok() { until "$@" > /dev/null 2>&1; do sleep 0.2; done; }
+    trap 'kill $(jobs -p) 2> /dev/null || true' EXIT
+    "$bin" service daemon --socket "$stage/zenoh.sock" --site stage \
+        --ephemeral --ssdp-port 0 2> "$stage/daemon.log" &
+    daemon=$!
+    until_ok cli status
+    "$bin" service session --system-socket "$stage/zenoh.sock" \
+        --user-socket "$stage/session.sock" --site stage --ephemeral 2> "$stage/session.log" &
+    "$bin" service tray "${at[@]}" --config "$stage/tray.toml" 2> "$stage/tray.log" &
+    # Only the unresponsive stage's mock ignores a blank: the stock profile
+    # blanks a TV as a stream starts, which would break the paused one too.
+    ignores=false
+    if [ "{{ automation }}" = unresponsive ]; then ignores=true; fi
+    params='{"address":"mock://stage","pairing":"accept","ignore_blank":'"$ignores"'}'
+    tv=$(cli pair "Stage" --vendor mock --params "$params" | tail -1)
+    until_ok cli automation "$tv"
+    case "{{ automation }}" in
+        unmanaged) cli managed "$tv" off ;;
+        paused)
+            until_ok cli stream status
+            cli stream start
+            ;;
+        unreachable)
+            # A device node the mock can't open: the TV waits for it.
+            cli config "$tv" '{"local_device":"/dev/tisvlay-stage-absent","device_unavailable":true}'
+            ;;
+        unresponsive)
+            # A profile that blanks the TV as a stream starts, on a mock
+            # that ignores the blank.
+            until_ok cli stream status
+            body='{"on_stream_start":{"action":"screen_off","restore_input":false,"while_streaming":true}}'
+            profile=$(cli profile user create "Stage" --body "$body")
+            cli user-profile "$tv" "$profile"
+            cli stream start
+            ;;
+        no-daemon) kill "$daemon" ;;
+        automated) ;;
+    esac
+    echo "Staged: {{ automation }}. The icons are in $stage/tray-icons; Ctrl-C ends it."
+    if [ "{{ automation }}" != no-daemon ]; then
+        # The daemon's own word for it, once it has settled.
+        sleep 4
+        cli automation "$tv"
+    fi
+    wait
+
 # Start the GUI (paired with `daemon-start`). GUI_MCP / GUI_LIVE toggle
 # the Slint MCP server and in-app .slint hot reload; both are slint
 # dependency features passed on the command line, so a plain build never
@@ -515,9 +613,10 @@ cli *args:
 
 # --- Packaging ----------------------------------------------------------
 
-# Min glibc the produced binaries support. Coverage table and bump
+# Min glibc the produced binaries support, and what each package declares
+# as its dependency. Coverage table and bump
 # rationale: packaging/README.md.
-glibc_baseline := "2.34"
+glibc_baseline := "2.39"
 
 # Architecture the distro packages target: the host's by default, so each
 # CI runner builds its own natively. ARCH=aarch64 on an x86_64 host
@@ -573,6 +672,68 @@ package-archlinux: licenses-html completions package-build
 # Build all package formats
 [group('package')]
 package-all: package-deb package-rpm package-archlinux
+
+# What each container is asked after installing its package: the command
+# runs on that distribution's glibc and finds its libraries, and
+# completes its own words; the window's binary runs as far as saying its
+# release, which needs fontconfig, which it links, and not the libraries
+# it loads at run time to draw with; and everything the package ships is
+# in place. CtrlAssist's recipe.
+_package_checks := '''
+    set -eu
+    tisvlay --version
+    COMPLETE=fish tisvlay -- tisvlay st | grep -q status
+    tisvlay-gui --version
+    for file in \
+        /usr/share/applications/org.tisvlay.Gui.desktop \
+        /usr/share/dbus-1/services/org.tisvlay.Gui.service \
+        /usr/lib/systemd/system/tisvlay-daemon.service \
+        /usr/lib/systemd/system/tisvlay-wakeup.service \
+        /usr/lib/systemd/user/tisvlay-session.service \
+        /usr/lib/systemd/user/tisvlay-tray.service \
+        /usr/lib/systemd/user/tisvlay-greeter.service \
+        /usr/lib/systemd/user/tisvlay-greeter-gdm.service \
+        /usr/lib/udev/hwdb.d/70-tisvlay-rc-cec.hwdb \
+        /usr/share/polkit-1/rules.d/50-tisvlay.rules \
+        /usr/share/bash-completion/completions/tisvlay \
+        /usr/share/zsh/site-functions/_tisvlay \
+        /usr/share/fish/vendor_completions.d/tisvlay.fish \
+        /usr/share/doc/tisvlay/NOTICE \
+        /usr/share/doc/tisvlay/THIRD-PARTY-LICENSES.html
+    do test -s "$file" || { echo "missing: $file"; exit 1; }; done
+    echo "installed and working"
+'''
+
+# Needs docker. Each package is installed by its distribution's own
+# package manager, which also resolves the libraries it declares, in a
+# container that has never seen the build. Ubuntu 24.04 is the oldest
+# glibc the baseline covers. The containers have no systemd, so the units
+# are checked for being there, not for starting. The newest package of
+# each kind is the one installed, the directory keeping earlier releases'.
+#
+# Install each package in a clean container of its distribution and try it
+[group('package')]
+package-test: package-all
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dist=target/{{ _package_triple }}/dist
+    newest() { basename "$(ls -t "$dist"/$1 | head -1)"; }
+    deb=$(newest 'tisvlay_*.deb') rpm=$(newest 'tisvlay-*.rpm') arch=$(newest 'tisvlay-*.pkg.tar.zst')
+    try() {
+        local image=$1 install=$2
+        echo "--- $image"
+        docker run --rm -v "$PWD/$dist:/dist:ro" "$image" sh -c "$install && $checks"
+    }
+    checks={{ quote(_package_checks) }}
+    try debian:13 "apt-get update -qq && apt-get install -y -qq /dist/$deb >/dev/null"
+    # Ubuntu's image tells dpkg to leave out /usr/share/doc; a real
+    # install doesn't, so that is lifted before installing.
+    try ubuntu:24.04 "rm -f /etc/dpkg/dpkg.cfg.d/excludes && apt-get update -qq && apt-get install -y -qq /dist/$deb >/dev/null"
+    try fedora:latest "dnf install -y -q /dist/$rpm >/dev/null"
+    # Arch's image does the same through pacman's NoExtract, and comes
+    # with no package database, which the window's libraries are
+    # resolved from.
+    try archlinux:latest "sed -i '/^NoExtract/d' /etc/pacman.conf && pacman -Sy --noconfirm >/dev/null && pacman -U --noconfirm /dist/$arch >/dev/null"
 
 sbom_dir := "target/sbom"
 

@@ -111,12 +111,10 @@ pub struct MockVendorConfig {
     /// Make this mock TV behave like a poll-only backend.
     ///
     /// When `true`, the mock connection's `subscribe_state` returns
-    /// `NotSupported` instead of a push channel — modeling a backend
-    /// (e.g. an Epson projector over a request/response transport) that
-    /// has no real-time state stream. The daemon then drives the TV
-    /// through its periodic `state_poll_loop` / `get_state` path and
-    /// the reliable-dispatch active-verify path instead of subscription
-    /// pushes. Default `false` (push, like LG) so existing mock-based
+    /// `NotSupported` instead of a push channel — modeling a backend over
+    /// a request/response transport with no real-time state stream. Its
+    /// state then refreshes only on reconnect and through the world's
+    /// verify reads after its own power and screen commands. Default `false` (push, like LG) so existing mock-based
     /// tests are unaffected.
     #[serde(default)]
     pub disable_subscription: bool,
@@ -142,6 +140,13 @@ pub struct MockVendorConfig {
     /// (network-shaped) so existing mock-based tests are unaffected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_device: Option<String>,
+
+    /// When `true`, a blank is acknowledged and ignored, as
+    /// [`MockHandle::set_screen_off_noop`](crate::handle::MockHandle::set_screen_off_noop)
+    /// does from inside a test: the knob a daemon run by hand is given,
+    /// to stage an action that doesn't take effect. Default `false`.
+    #[serde(default)]
+    pub ignore_blank: bool,
 }
 
 fn default_wake() -> bool {
@@ -199,6 +204,7 @@ impl Default for MockVendorConfig {
             reachable_in_standby: false,
             emulate_screen_via_power: false,
             local_device: None,
+            ignore_blank: false,
         }
     }
 }

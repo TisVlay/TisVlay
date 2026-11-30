@@ -35,10 +35,13 @@ pub struct TvView {
     pub has_mute: bool,
     pub has_backlight: bool,
     pub managed: bool,
-    pub automated: bool,
+    pub eligible: bool,
     /// A stream currently arms this TV — surfaced as a read-only tray
     /// indicator.
     pub stream_armed: bool,
+    /// Whether the TV's automation can do its job, as the daemon judges
+    /// it: what the icon's mark and the TV's line in the menu say.
+    pub automation: payload::Automation,
     pub system_profile: Option<Uuid>,
     pub user_profile: Option<Uuid>,
 }
@@ -62,8 +65,9 @@ impl TvView {
             has_mute: tv.capabilities.contains(Capabilities::MUTE),
             has_backlight: tv.capabilities.contains(Capabilities::BACKLIGHT),
             managed: tv.managed,
-            automated: tv.automated,
+            eligible: tv.eligible,
             stream_armed: tv.stream_armed,
+            automation: tv.automation,
             system_profile: tv.system_profile,
             user_profile,
         }

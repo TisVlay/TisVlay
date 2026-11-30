@@ -134,7 +134,7 @@ pub(crate) fn add_tv(
 }
 
 /// Remove a TV. Despawning it unindexes it, deletes its keys, and
-/// releases its route monitoring (`TvId`'s hooks).
+/// releases its route and device monitoring (`TvId`'s hooks).
 pub(crate) fn remove_tv(
     In(id): In<Uuid>,
     mut commands: Commands,
@@ -187,7 +187,7 @@ pub(crate) fn reconnect(
 }
 
 pub(crate) fn power_on(
-    In((id, restore_input)): In<(Uuid, bool)>,
+    In((id, restore_input, from_profile)): In<(Uuid, bool, bool)>,
     mut commands: Commands,
     index: Res<TvIndex>,
     clock: Res<Clock>,
@@ -210,6 +210,7 @@ pub(crate) fn power_on(
         (handle, traits, link, power),
         restore_to,
     )?;
+    note_origin(&mut commands.entity(entity), from_profile);
     Ok(Ack {})
 }
 
@@ -354,7 +355,7 @@ pub(crate) fn switch_input(
 }
 
 pub(crate) fn set_screen(
-    In((id, on, restore_input)): In<(Uuid, bool, bool)>,
+    In((id, on, restore_input, from_profile)): In<(Uuid, bool, bool, bool)>,
     mut commands: Commands,
     index: Res<TvIndex>,
     clock: Res<Clock>,
@@ -373,6 +374,7 @@ pub(crate) fn set_screen(
     };
     refuse_off_during_outage(&mut commands, entity, id, on, in_outage.get(entity).is_ok())?;
     dispatch_screen(&mut commands, &clock, entity, id, on, row, restore_to)?;
+    note_origin(&mut commands.entity(entity), from_profile);
     Ok(Ack {})
 }
 
@@ -400,11 +402,23 @@ pub(crate) fn update_config(
     In((id, patch)): In<(Uuid, tisvlay_protocol::rpc::UpdateConfig)>,
     mut commands: Commands,
     index: Res<TvIndex>,
+    profiles: Res<ProfileIndex>,
     q: Query<LinkQuery>,
     mut writes: SettingsWrites,
     mut outbox: ResMut<Outbox>,
 ) -> Result<Ack, WireError> {
     let entity = tv_entity(&index, id)?;
+    // As set-system-profile refuses it: a dangling id would silently run
+    // the default profile. A malformed one is the patch's bad request.
+    if let Some(profile) = patch
+        .0
+        .get("system_profile")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok())
+        && profiles.get(&profile).is_none()
+    {
+        return Err(WireError::profile_not_found(profile));
+    }
     apply_config_patch(
         &mut commands,
         entity,
@@ -431,10 +445,14 @@ pub(super) fn apply_managed(
             redial(&mut e, false);
         }
     } else {
-        // Managed gates automation, not connectivity (root parity):
+        // Managed gates automation, not connectivity:
         // the connection stays up so state remains live and manual
-        // control keeps working; only profile-driven actions stop.
-        commands.entity(entity).remove::<Managed>();
+        // control keeps working; only profile-driven actions stop. With
+        // them goes what a profile's last action left: the TV starts
+        // clean when it is managed again.
+        commands
+            .entity(entity)
+            .remove::<(Managed, ProfileIntent, Unresponsive)>();
     }
 }
 
@@ -550,9 +568,7 @@ pub(super) fn apply_config_patch(
             .get(entity)
             .unwrap_or((None, false, None, None, None, None));
         if handle.is_some() || pending {
-            let mut e = commands.entity(entity);
-            e.remove::<(ConnectionHandle, RetryAt)>();
-            redial(&mut e, false);
+            redial_on_new_config(&mut commands.entity(entity));
         }
     }
     Ok(())

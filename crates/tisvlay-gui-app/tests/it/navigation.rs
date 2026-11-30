@@ -12,10 +12,12 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tisvlay_gui::keys::{bind_key_router, key_seen, recover_if_unhandled};
 use tisvlay_gui::{
     AppWindow, Couch, Daemon, EditPane, Help, Nav, PairingWizard, Pane, ProfileFieldEntry,
-    ProfileKind, ProfileRow, Profiles, Tray, TvViewModel, WizardDiscoveredTv,
+    ProfileKind, ProfileRow, ProfileTvRef, Profiles, Tray, TvViewModel, WizardDiscoveredTv,
 };
 
-use crate::support::{find_by_accessible_id, press, press_shift_tab, press_text, settle};
+use crate::support::{
+    elapse, find_by_accessible_id, press, press_shift_tab, press_text, scroll_at, settle,
+};
 
 /// The shell's first Tab stop: the active pane's sidebar item (the
 /// others are stepped with Up and Down, not Tab). Reload follows it
@@ -54,10 +56,9 @@ fn tab_from_a_fresh_window_lands_on_the_first_settings_switch() {
     let app = boot_settings();
     let toggles = record_toggles(&app);
 
-    // Past the sidebar (Reload is disabled without a daemon) and the
-    // couch-mode select and spin box, the pane's first switch is the
-    // next stop; `nav-scope` left the order.
-    tabs(&app, SIDEBAR_STOPS + 3);
+    // Past the sidebar (Reload is disabled without a daemon), the
+    // pane's first switch is the next stop; `nav-scope` left the order.
+    tabs(&app, SIDEBAR_STOPS + 1);
     assert!(toggles.borrow().is_empty(), "Tab alone toggles nothing");
     assert_eq!(visible_rings(&app), 1, "the focused switch draws the ring");
 
@@ -74,24 +75,16 @@ fn shift_tab_from_the_first_stop_wraps_to_the_last_not_the_window_scope() {
     i_slint_backend_testing::init_no_event_loop();
     let app = boot_settings();
     let toggles = record_toggles(&app);
-    let sent = Rc::new(RefCell::new(0));
-    let sink = sent.clone();
-    app.global::<Tray>().on_send_test_notification(move || {
-        *sink.borrow_mut() += 1;
-    });
 
     press(&app, Key::Tab);
     // Backwards from the first stop (the active pane's sidebar item).
     // Before `nav-scope` left the Tab order this landed on the
     // window-filling scope, an invisible stop where Return does nothing;
-    // now it wraps to the window's last stop, the "Send test
-    // notification" button.
+    // now it wraps to the window's last stop, couch mode's scale.
     press_shift_tab(&app);
-    press(&app, Key::Return);
-    assert_eq!(
-        *sent.borrow(),
-        1,
-        "Return on the wrapped-to last stop fires its button"
+    assert!(
+        ring_on(&app, "settings-couch-scale"),
+        "Shift+Tab wrapped to the last stop"
     );
     assert!(
         toggles.borrow().is_empty(),
@@ -144,9 +137,8 @@ fn tab_reaches_a_text_field_below_the_fold() {
     i_slint_backend_testing::init_no_event_loop();
     let app = boot_tv_in_edit_mode();
 
-    // The field is under the LineEdit's clip and scrolled out of view,
-    // which Slint's Tab traversal skips on its own; the field's reach
-    // scope takes the Tab and forwards focus in.
+    // The field's input is under a clip and scrolled out of view; the
+    // traversal reaches it anyway, and selects its text on the way in.
     let stop = tab_to_name_field(&app).expect("40 Tabs reach the CONFIG edit form's name field");
     assert!(
         stop > 1,
@@ -161,9 +153,9 @@ fn shift_tab_leaves_a_text_field_without_bouncing_back() {
     let edit = app.global::<EditPane>();
     tab_to_name_field(&app).expect("40 Tabs reach the CONFIG edit form's name field");
 
-    // Backwards out of the field: the reach scope is disabled while the
-    // field has focus, so focus moves to the previous stop and typing
-    // no longer reaches the field.
+    // Backwards out of the field: couch mode's scope is off on a
+    // desktop, so focus moves to the previous stop and typing no longer
+    // reaches the field.
     press_shift_tab(&app);
     press_text(&app, SharedString::from("y"));
     assert_eq!(edit.get_name(), "x", "Shift+Tab left the field");
@@ -176,6 +168,20 @@ fn shift_tab_leaves_a_text_field_without_bouncing_back() {
         "z",
         "Tab re-entered the field (its text was selected on tab-in)"
     );
+}
+
+/// The input is the field's desktop stop and reports the field's row
+/// and id to `Nav` itself, from its deferred focus handler.
+#[test]
+fn tab_into_a_text_field_reports_its_row_and_id() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tv_in_edit_mode();
+    tab_to_name_field(&app).expect("40 Tabs reach the CONFIG edit form's name field");
+    settle();
+    let nav = app.global::<Nav>();
+    assert_eq!(nav.get_column(), 2, "the field is a detail stop");
+    assert_eq!(nav.get_focus_id(), "tv-edit-name", "the field's id");
+    assert!(nav.get_focus_row() > 0, "the field's row");
 }
 
 /// Focus rings drawn at full opacity: the focused control's, and only
@@ -298,7 +304,7 @@ fn the_pane_follows_focus_along_the_sidebar_and_return_enters_it() {
     assert!(ring_on(&app, "sidebar-settings"));
     press(&app, Key::Return);
     assert!(
-        ring_on(&app, "settings-couch-mode"),
+        ring_on(&app, "settings-notify-tv-connection"),
         "Return entered the Settings pane at its first stop"
     );
     assert_eq!(
@@ -596,28 +602,29 @@ fn down_and_up_step_through_the_tab_order() {
     let toggles = record_toggles(&app);
 
     // Down from nothing lands on the active sidebar item; Right enters
-    // the pane, and Down then walks its stops as Tab does: the couch
-    // select and spin box, then the first switch.
+    // the pane at its first switch, and Down then walks its stops as
+    // Tab does: the next switch.
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
-    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "settings-notify-tv-connection"));
     press(&app, Key::DownArrow);
     press(&app, Key::Return);
     assert_eq!(
-        toggles.borrow().len(),
-        1,
+        toggles.borrow().as_slice(),
+        [("tv_pairing".to_string(), true)],
         "Return on the switch Down reached"
     );
 
-    // Up goes back a stop (the spin box, which keeps Up/Down from its
-    // field), Down returns.
+    // Up goes back a stop, and Down past the switches reaches the
+    // button that sends a test notification.
     press(&app, Key::UpArrow);
-    press(&app, Key::DownArrow);
-    press(&app, Key::Return);
-    assert_eq!(
-        toggles.borrow().len(),
-        2,
-        "Up then Down came back to the switch"
+    assert!(ring_on(&app, "settings-notify-tv-connection"));
+    for _ in 0..4 {
+        press(&app, Key::DownArrow);
+    }
+    assert!(
+        ring_on(&app, "settings-notify-test"),
+        "the test button is the notifications' last stop"
     );
 }
 
@@ -632,12 +639,123 @@ fn an_open_select_keeps_up_and_down() {
         .on_mode_changed(move |mode| sink.borrow_mut().push(mode.to_string()));
 
     // The couch-mode select: Return opens it, Down moves its highlight
-    // rather than focus, Return picks the second entry, "On".
-    tabs(&app, SIDEBAR_STOPS + 1);
+    // rather than focus, Return picks the second entry, "On". It is
+    // past the four switches and the test button.
+    tabs(&app, SIDEBAR_STOPS + 6);
     press(&app, Key::Return);
     press(&app, Key::DownArrow);
     press(&app, Key::Return);
     assert_eq!(modes.borrow().as_slice(), ["on"]);
+}
+
+/// The enum picks a test saw: field name and value.
+type Picks = Rc<RefCell<Vec<(String, String)>>>;
+
+/// The profile editor showing one enum field, `mode`, with `count`
+/// options named `o1` on, its value the `current`-th, and the picks it
+/// commits.
+fn boot_long_select(count: usize, current: usize) -> (AppWindow, Picks) {
+    let app = boot_profile_selected();
+    let options: Vec<SharedString> = (1..=count)
+        .map(|i| SharedString::from(format!("o{i}")))
+        .collect();
+    let entry = ProfileFieldEntry {
+        field_name: SharedString::from("mode"),
+        label: SharedString::from("mode"),
+        kind: SharedString::from("enum"),
+        options: ModelRc::new(VecModel::from(options)),
+        current_value: SharedString::from(format!("o{current}")),
+        is_locally_set: true,
+        ..ProfileFieldEntry::default()
+    };
+    app.global::<Profiles>()
+        .set_editor_fields(ModelRc::new(VecModel::from(vec![entry])));
+    make_tall(&app);
+    bind_key_router(&app);
+    let picks = Rc::new(RefCell::new(Vec::new()));
+    let sink = picks.clone();
+    app.global::<Profiles>()
+        .on_value_edited(move |name, v| sink.borrow_mut().push((name.to_string(), v.to_string())));
+    (app, picks)
+}
+
+/// The open flyout's rectangle: top, bottom, and the center.
+fn flyout_rect(app: &AppWindow) -> (f32, f32, (f32, f32)) {
+    let flyout = ElementHandle::find_by_element_id(app, "SelectOverlay::flyout")
+        .next()
+        .expect("the open flyout");
+    let (pos, size) = (flyout.absolute_position(), flyout.size());
+    (
+        pos.y,
+        pos.y + size.height,
+        (pos.x + size.width / 2.0, pos.y + size.height / 2.0),
+    )
+}
+
+/// Whether an option row labeled `label` lies inside the open flyout.
+/// The select's own button shows the current value with the same label,
+/// outside the flyout, so any match inside counts.
+fn option_in_flyout(app: &AppWindow, label: &str) -> bool {
+    let (top, bottom, _) = flyout_rect(app);
+    ElementHandle::find_by_accessible_label(app, label).any(|text| {
+        let (pos, size) = (text.absolute_position(), text.size());
+        pos.y >= top && pos.y + size.height <= bottom
+    })
+}
+
+#[test]
+fn a_select_opens_on_its_value_and_keeps_the_cursor_in_view() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, picks) = boot_long_select(12, 8);
+    assert!(tab_to(&app, "profiles-field-mode"));
+    press(&app, Key::Return);
+    assert!(
+        option_in_flyout(&app, "o8"),
+        "the list opens scrolled to its value, past the visible rows"
+    );
+    assert!(
+        !option_in_flyout(&app, "o1"),
+        "the first option is above the fold"
+    );
+    for _ in 0..4 {
+        press(&app, Key::DownArrow);
+    }
+    assert!(option_in_flyout(&app, "o12"), "the cursor stays in view");
+    press(&app, Key::Return);
+    assert_eq!(
+        picks.borrow().as_slice(),
+        [("mode".to_string(), "o12".to_string())]
+    );
+}
+
+#[test]
+fn a_wheel_scroll_in_the_flyout_doesnt_lose_the_cursor() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, _picks) = boot_long_select(12, 1);
+    assert!(tab_to(&app, "profiles-field-mode"));
+    press(&app, Key::Return);
+    let (_, _, (x, y)) = flyout_rect(&app);
+    scroll_at(&app, x, y, -200.0);
+    // The wheel scroll animates; let it land.
+    elapse(300);
+    assert!(
+        !option_in_flyout(&app, "o1"),
+        "the wheel scrolled the first option away"
+    );
+    // The pointer rests on a row now, which made it the cursor; Up past
+    // the top puts the cursor on the first row, above the scrolled view,
+    // and the row brings itself back in.
+    for _ in 0..12 {
+        press(&app, Key::UpArrow);
+    }
+    let visible: Vec<String> = (1..=12)
+        .map(|i| format!("o{i}"))
+        .filter(|label| option_in_flyout(&app, label))
+        .collect();
+    assert!(
+        option_in_flyout(&app, "o1"),
+        "the cursor row came back into view; visible: {visible:?}"
+    );
 }
 
 #[test]
@@ -1287,11 +1405,14 @@ fn in_couch_mode_a_spin_box_types_only_after_return() {
     app.global::<Couch>()
         .on_scale_changed(move |v| sink.borrow_mut().push(v));
 
-    // Down to the active sidebar item, Right into the pane (its couch
-    // select), Down to the couch-scale spin box.
+    // Down to the active sidebar item, Right into the pane (its first
+    // switch), Down past the notifications and the couch select to the
+    // couch-scale spin box.
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
-    press(&app, Key::DownArrow);
+    for _ in 0..6 {
+        press(&app, Key::DownArrow);
+    }
     assert!(
         ring_on(&app, "settings-couch-scale"),
         "the spin box is focused"
@@ -1421,10 +1542,16 @@ fn up_and_down_jump_rows_in_the_tv_detail() {
     app.set_selected_tv_index(0);
     make_tall(&app);
 
-    // Into the detail (Power), then Down: Managed, then the System
-    // select, past Managed's "i".
+    // Into the detail (Power), then Down: the Automation row, whose one
+    // stop is its "i", Managed, then the System select, past Managed's
+    // "i".
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
+    assert!(
+        ring_on(&app, "tv-detail-tv-1-help-automation"),
+        "Down reached the Automation row"
+    );
     press(&app, Key::DownArrow);
     assert!(
         ring_on(&app, "tv-detail-tv-1-managed"),
@@ -1477,6 +1604,56 @@ fn the_about_header_is_two_rows() {
 }
 
 #[test]
+fn a_slider_has_height_and_takes_a_pointer_click() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_tvs(ModelRc::new(VecModel::from(vec![TvViewModel {
+        uuid: SharedString::from("tv-1"),
+        name: SharedString::from("TV"),
+        connected: true,
+        has_backlight: true,
+        backlight: 10,
+        ..Default::default()
+    }])));
+    app.set_selected_tv_index(0);
+    app.set_active_pane(Pane::Tvs);
+    make_tall(&app);
+    let backlights = Rc::new(RefCell::new(Vec::new()));
+    let sink = backlights.clone();
+    app.global::<Daemon>()
+        .on_set_backlight(move |_, value| sink.borrow_mut().push(value));
+
+    // A slider sized to nothing draws its track but takes no pointer:
+    // the keys still reach it, so only a click tells.
+    let slider = ElementHandle::find_by_accessible_label(&app, "Backlight")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Slider))
+        .expect("the Backlight slider renders");
+    assert!(
+        slider.size().height >= 20.0,
+        "the slider has its height, not {}",
+        slider.size().height
+    );
+    // And it sits level with its row's label.
+    let label = ElementHandle::find_by_accessible_label(&app, "Backlight")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Text))
+        .expect("the Backlight label renders");
+    let middle = |e: &ElementHandle| e.absolute_position().y + e.size().height / 2.0;
+    assert!(
+        (middle(&slider) - middle(&label)).abs() < 1.0,
+        "the slider's middle ({}) is level with the label's ({})",
+        middle(&slider),
+        middle(&label)
+    );
+    slider.mock_single_click(PointerEventButton::Left);
+    settle();
+    let written = backlights.borrow();
+    assert!(
+        written.last().is_some_and(|v| (40..=60).contains(v)),
+        "a click at the middle moved the value there: {written:?}"
+    );
+}
+
+#[test]
 fn in_couch_mode_a_slider_adjusts_only_once_entered() {
     i_slint_backend_testing::init_no_event_loop();
     let app = AppWindow::new().expect("AppWindow::new");
@@ -1498,12 +1675,12 @@ fn in_couch_mode_a_slider_adjusts_only_once_entered() {
     app.global::<Daemon>()
         .on_set_backlight(move |_, value| sink.borrow_mut().push(value));
 
-    // Down the rows to the Backlight slider: Power, Managed, System,
-    // User, the three FROM THE TV rows, Backlight.
+    // Down the rows to the Backlight slider: Power, Automation, Managed,
+    // System, User, the three FROM THE TV rows, Backlight.
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
     press(&app, Key::Return);
-    for _ in 0..7 {
+    for _ in 0..8 {
         press(&app, Key::DownArrow);
     }
     // Idle: Right walks the row (to the "i"), writing nothing; Left
@@ -1547,9 +1724,11 @@ fn escape_walks_from_an_icon_to_the_row_to_the_sidebar_and_stops_on_a_desktop() 
     app.global::<Nav>()
         .on_close(move || *sink.borrow_mut() += 1);
 
-    // Into the detail, down to the System row, out to its pencil.
+    // Into the detail, down past Automation and Managed to the System
+    // row, out to its pencil.
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
@@ -1686,8 +1865,10 @@ fn an_anchor_finds_its_stop_again_by_id_after_the_pane_was_recreated() {
 
     // On the System row's pencil, as a click-through leaves it; the
     // pane switch destroys the pane, and coming back re-creates it.
+    // Down from Power: the Automation row, Managed, then System.
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
@@ -1742,8 +1923,11 @@ fn boot_on_managed_row() -> AppWindow {
     )])));
     app.set_selected_tv_index(0);
     make_tall(&app);
+    // Down from Power, past the Automation row, whose one stop is its
+    // help.
     tabs(&app, SIDEBAR_STOPS + 3);
     press(&app, Key::Return);
+    press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
     assert!(ring_on(&app, "tv-detail-tv-1-managed"));
     app
@@ -1758,7 +1942,7 @@ fn return_on_an_i_pins_its_help_until_focus_leaves_the_row() {
     // Right to the row's "i", a ringed stop; Return pins its help.
     press(&app, Key::RightArrow);
     assert!(
-        ring_on(&app, "tv-detail-tv-1-help-Managed"),
+        ring_on(&app, "tv-detail-tv-1-help-managed"),
         "the \"i\" is a ringed stop"
     );
     press(&app, Key::Return);
@@ -1782,7 +1966,7 @@ fn return_on_an_i_pins_its_help_until_focus_leaves_the_row() {
     press(&app, Key::Escape);
     assert!(!help.get_shown(), "Escape closes");
     assert!(
-        ring_on(&app, "tv-detail-tv-1-help-Managed"),
+        ring_on(&app, "tv-detail-tv-1-help-managed"),
         "and leaves focus on the \"i\""
     );
 }
@@ -1804,7 +1988,9 @@ fn menu_toggles_the_focused_rows_help_without_moving_focus() {
     );
     press(&app, Key::Menu);
     assert!(!help.get_shown(), "Menu again closed it");
-    // A row without help, like the Power row: nothing opens.
+    // A row without help, like the Power row, above the Automation row:
+    // nothing opens.
+    press(&app, Key::UpArrow);
     press(&app, Key::UpArrow);
     press(&app, Key::Menu);
     assert!(!help.get_shown());
@@ -1863,6 +2049,49 @@ fn an_icon_button_shows_its_tip_after_focus_lingers() {
     assert_eq!(help.get_text(), "Edit system profile");
     press(&app, Key::LeftArrow);
     assert!(!help.get_shown(), "focus moving on hides it");
+}
+
+#[test]
+fn a_clicked_profile_hands_focus_to_duplicate_without_its_tip() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_active_pane(Pane::Profiles);
+    let profiles = app.global::<Profiles>();
+    let help = app.global::<Help>();
+    let row = ProfileRow {
+        uuid: SharedString::from("p-1"),
+        name: SharedString::from("Gaming"),
+        display_name: SharedString::from("Gaming"),
+        ..ProfileRow::default()
+    };
+    profiles.set_system(ModelRc::new(VecModel::from(vec![row.clone()])));
+    let weak = app.as_weak();
+    profiles.on_select(move |kind, uuid| {
+        if let Some(app) = weak.upgrade() {
+            let profiles = app.global::<Profiles>();
+            profiles.set_selected_kind(kind);
+            profiles.set_selected_uuid(uuid);
+            profiles.set_selected_row(row.clone());
+        }
+    });
+
+    // A click hands focus to the detail's Duplicate, but focus a mouse
+    // user can't see opens no tip, however long it lingers.
+    find_by_accessible_id(&app, "profiles-row-p-1")
+        .expect("the profile row renders")
+        .mock_single_click(PointerEventButton::Left);
+    settle();
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(800));
+    settle();
+    assert!(!help.get_shown(), "no tip for focus the click placed");
+    // Once focus shows, the focused Duplicate's tip follows.
+    app.global::<Nav>().set_focus_visible(true);
+    settle();
+    assert!(ring_on(&app, "profiles-duplicate-button"));
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(800));
+    settle();
+    assert!(help.get_shown(), "the tip shows with the ring");
+    assert_eq!(help.get_text(), "Duplicate profile");
 }
 
 #[test]
@@ -2117,7 +2346,7 @@ fn right_at_the_end_of_a_row_keeps_its_pinned_help() {
     // comes back, and the bubble must not notice.
     press(&app, Key::RightArrow);
     assert!(
-        ring_on(&app, "tv-detail-tv-1-help-Managed"),
+        ring_on(&app, "tv-detail-tv-1-help-managed"),
         "focus stayed on the \"i\""
     );
     assert!(help.get_shown(), "the probe hop didn't close the help");
@@ -2241,6 +2470,83 @@ fn a_column_request_for_the_sidebar_isnt_answered_by_a_tv_list_with_no_selection
     );
 }
 
+/// The sidebar's rows for the managed TVs are on the rail between About
+/// and Reload, an unmanaged TV's having none, and Return on one opens
+/// TVs with its TV selected.
+#[test]
+fn the_sidebars_tv_rows_are_on_the_rail_and_open_their_tv() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_daemon_available(true);
+    let tv = |uuid: &str, managed: bool, automation: &str| TvViewModel {
+        uuid: SharedString::from(uuid),
+        name: SharedString::from(format!("TV {uuid}")),
+        connected: true,
+        managed,
+        automation: SharedString::from(automation),
+        ..Default::default()
+    };
+    app.set_tvs(ModelRc::new(VecModel::from(vec![
+        tv("tv-1", true, "automated"),
+        tv("tv-2", false, "unmanaged"),
+        tv("tv-3", true, "paused"),
+    ])));
+    app.set_tvs_first_managed(0);
+    app.set_active_pane(Pane::Settings);
+    bind_key_router(&app);
+    let navigated = record_navigation(&app);
+
+    // The rows are one Tab stop among them, after the active pane's
+    // item: the first managed TV's while none has focus.
+    press(&app, Key::Tab);
+    assert!(ring_on(&app, "sidebar-settings"));
+    press(&app, Key::Tab);
+    assert!(
+        ring_on(&app, "sidebar-tv-tv-1"),
+        "Tab reaches the rows by their one stop"
+    );
+    press(&app, Key::Tab);
+    assert!(
+        !ring_on(&app, "sidebar-tv-tv-3"),
+        "and leaves them by the next, not by another row"
+    );
+    // Back onto the row, and up the rail from it to About.
+    press_shift_tab(&app);
+    assert!(ring_on(&app, "sidebar-tv-tv-1"));
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "sidebar-about"));
+
+    // Down the rail from About: the first TV's row, past the unmanaged
+    // TV to the third's, then Reload.
+    press(&app, Key::DownArrow);
+    assert!(
+        ring_on(&app, "sidebar-tv-tv-1"),
+        "past About, the first row"
+    );
+    press(&app, Key::DownArrow);
+    assert!(
+        ring_on(&app, "sidebar-tv-tv-3"),
+        "an unmanaged TV has no row to stop on"
+    );
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "sidebar-reload"));
+    // And back up the same way.
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "sidebar-tv-tv-3"));
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "sidebar-tv-tv-1"));
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "sidebar-about"));
+
+    // Return on a row opens TVs on its TV.
+    press(&app, Key::DownArrow);
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "sidebar-tv-tv-3"));
+    press(&app, Key::Return);
+    assert_eq!(navigated.borrow().last(), Some(&Pane::Tvs));
+    assert_eq!(app.get_selected_tv_index(), 2);
+}
+
 #[test]
 fn the_rail_stops_at_both_ends_and_the_couch_cycle_wraps() {
     i_slint_backend_testing::init_no_event_loop();
@@ -2305,6 +2611,86 @@ fn removing_the_last_tv_with_others_left_lands_on_the_list() {
     );
 }
 
+/// The list is updated in place, so removing a TV before the selected
+/// one hands the selected detail instance the next TV: it opens at its
+/// top, not where the removed TV's detail was scrolled to.
+#[test]
+fn a_detail_reused_for_another_tv_opens_at_its_top() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-a", "tv-b", "tv-c"]);
+    app.set_selected_tv_index(1);
+    settle();
+    let top = find_by_accessible_id(&app, "tv-detail-tv-b-power")
+        .expect("tv-b's detail shows its Power button")
+        .absolute_position()
+        .y;
+    // Wheel down over the detail's body: the Power button scrolls out.
+    scroll_at(&app, 500.0, 300.0, -600.0);
+    elapse(300);
+    assert!(
+        find_by_accessible_id(&app, "tv-detail-tv-b-power")
+            .is_none_or(|power| power.absolute_position().y < top),
+        "the detail scrolled"
+    );
+    // The daemon removes tv-a: the surviving rows shift down in place
+    // and the last row goes, as sync_vec_model_merging leaves it.
+    let tvs = app.get_tvs();
+    let model = tvs
+        .as_any()
+        .downcast_ref::<VecModel<TvViewModel>>()
+        .expect("the test's own VecModel");
+    let b = model.row_data(1).expect("tv-b");
+    let c = model.row_data(2).expect("tv-c");
+    model.set_row_data(0, b);
+    model.set_row_data(1, c);
+    model.remove(2);
+    settle();
+    settle();
+    let power = find_by_accessible_id(&app, "tv-detail-tv-c-power")
+        .expect("tv-c's detail shows, with its Power button in view");
+    assert_eq!(
+        power.absolute_position().y,
+        top,
+        "the body is back at its top"
+    );
+}
+
+/// A profile used by more TVs than fit beside the badges lists them
+/// all, wrapped, within the window.
+#[test]
+fn a_profile_used_by_four_tvs_names_them_all() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_profile_selected();
+    let profiles = app.global::<Profiles>();
+    let names = ["Living Room TV", "Bedroom TV", "Office TV", "Den TV"];
+    let refs: Vec<ProfileTvRef> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| ProfileTvRef {
+            uuid: SharedString::from(format!("tv-{i}")),
+            name: SharedString::from(*name),
+            eligible: false,
+            automation: SharedString::from("paused"),
+        })
+        .collect();
+    let mut row = profiles.get_selected_row();
+    row.referenced_by = ModelRc::new(VecModel::from(refs));
+    profiles.set_system(ModelRc::new(VecModel::from(vec![row.clone()])));
+    profiles.set_selected_row(row);
+    settle();
+    let width = app.window().size().width as f32 / app.window().scale_factor();
+    for name in names {
+        let link = ElementHandle::find_by_accessible_label(&app, name)
+            .next()
+            .unwrap_or_else(|| panic!("{name} is listed and in view"));
+        let right = link.absolute_position().x + link.size().width;
+        assert!(
+            right <= width,
+            "{name} ends inside the window: {right} of {width}"
+        );
+    }
+}
+
 #[test]
 fn a_column_request_for_the_sidebar_isnt_answered_by_a_single_column_pane() {
     i_slint_backend_testing::init_no_event_loop();
@@ -2350,14 +2736,12 @@ fn a_number_field_shows_a_value_that_arrived_while_it_had_focus_once_left() {
     press(&app, Key::UpArrow);
     echo(30);
     press(&app, Key::DownArrow);
-    let input = find_by_accessible_id(&app, "profiles-field-locked_idle_timeout_seconds")
-        .expect("the spin box renders")
-        .query_descendants()
-        .match_accessible_role(AccessibleRole::TextInput)
-        .find_first()
-        .expect("the spin box's text input");
+    // The spin box's accessible value is what its field shows; the
+    // input inside it has no role of its own.
+    let spin_box = find_by_accessible_id(&app, "profiles-field-locked_idle_timeout_seconds")
+        .expect("the spin box renders");
     assert_eq!(
-        input.accessible_value().as_deref(),
+        spin_box.accessible_value().as_deref(),
         Some("30"),
         "the field shows the value that arrived, not what was typed before"
     );

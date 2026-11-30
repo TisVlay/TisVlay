@@ -17,22 +17,74 @@ pub(super) fn derive_stream_armed(
     }
 }
 
-/// Keep the published `automated` flag — and the `automate_when`
+/// How a TV's automation stands, from the facts the world holds: the worst
+/// that applies. An unmanaged TV is out of play whatever else is true of
+/// it. A TV that isn't eligible can't be unreachable, since no action is on
+/// its way to it: managed and on another input, it is paused.
+///
+/// A TV can't be reached while it waits for its network or its device,
+/// and through an outage: its link dropped unannounced, so it may well be
+/// on, and until a dial lands an off is refused and nothing else arrives.
+/// A TV that went to standby and dropped its link as network TVs do is
+/// neither: a wake reaches it.
+fn automation(
+    meta: &payload::Meta,
+    link: Option<&payload::Link>,
+    unresponsive: bool,
+    in_outage: bool,
+) -> payload::Automation {
+    let waiting = link.is_some_and(|link| link.waiting_for.is_some());
+    if !meta.managed {
+        payload::Automation::Unmanaged
+    } else if unresponsive {
+        payload::Automation::Unresponsive
+    } else if meta.eligible && (waiting || in_outage) {
+        payload::Automation::Unreachable
+    } else if meta.stream_armed || !meta.eligible {
+        payload::Automation::Paused
+    } else {
+        payload::Automation::Automated
+    }
+}
+
+/// Keep the published `automation` in step with the link, the two
+/// flags it is derived from and whether a profile's last action failed.
+#[expect(
+    clippy::type_complexity,
+    reason = "bevy system: its Query types spell out the components it reads"
+)]
+pub(super) fn derive_automation(
+    mut q: Query<(
+        &mut State<payload::Meta>,
+        Option<&State<payload::Link>>,
+        Has<Unresponsive>,
+        Has<Outage>,
+    )>,
+) {
+    for (mut meta, link, unresponsive, in_outage) in &mut q {
+        let now = automation(&meta, link.map(|link| &link.0), unresponsive, in_outage);
+        if meta.automation != now {
+            meta.automation = now;
+        }
+    }
+}
+
+/// Keep the published `eligible` flag — and the `automate_when`
 /// projection clients read — in step with profile edits and input
 /// changes.
-pub(super) fn derive_automated(
+pub(super) fn derive_eligible(
     mut q: Query<(&mut State<payload::Meta>, Option<&State<payload::Input>>)>,
     profile_index: Res<ProfileIndex>,
     bodies: Query<&ProfileBody>,
 ) {
     for (mut meta, input) in &mut q {
         let when = resolve_automate_when(&meta, &profile_index, &bodies);
-        let automated = is_automated(&meta, input.map(|input| &input.0), when);
+        let eligible = is_eligible(&meta, input.map(|input| &input.0), when);
         if meta.automate_when != when {
             meta.automate_when = when;
         }
-        if meta.automated != automated {
-            meta.automated = automated;
+        if meta.eligible != eligible {
+            meta.eligible = eligible;
         }
     }
 }
@@ -82,10 +134,10 @@ pub(super) fn publish_wake_list(
     }
 }
 
-/// Publish the shortest enabled greeter idle timeout across automated TVs
+/// Publish the shortest enabled greeter idle timeout across eligible TVs
 /// (`{seconds}`, 0 = disabled) — the cached key `tisvlay-greeter` sizes its
-/// `ext-idle-notify` registration from. Runs after `derive_automated`, so
-/// `meta.automated` is this step's verdict.
+/// `ext-idle-notify` registration from. Runs after `derive_eligible`, so
+/// `meta.eligible` is this step's verdict.
 pub(super) fn publish_greeter_timeout(
     mut outbox: ResMut<Outbox>,
     site: Res<Site>,
@@ -96,20 +148,12 @@ pub(super) fn publish_greeter_timeout(
 ) {
     let mut timeout = 0u64;
     for meta in &q {
-        if !meta.automated {
+        if !meta.eligible {
             continue;
         }
-        let assigned = meta
-            .system_profile
-            .and_then(|id| profile_body(id, &profile_index, &bodies))
-            .and_then(|body| body.idle_timeout_seconds);
-        let inherited = profile_body(
-            tisvlay_core::DEFAULT_SYSTEM_PROFILE_UUID,
-            &profile_index,
-            &bodies,
-        )
-        .and_then(|body| body.idle_timeout_seconds);
-        let seconds = assigned.or(inherited).unwrap_or(0);
+        let seconds = resolve_system_field(Some(&meta.0), &profile_index, &bodies, |body| {
+            body.idle_timeout_seconds
+        });
         if seconds > 0 && (timeout == 0 || seconds < timeout) {
             timeout = seconds;
         }
@@ -118,7 +162,7 @@ pub(super) fn publish_greeter_timeout(
         *last = Some(timeout);
         outbox.0.push(Effect::Wire(WireEffect::Publish {
             key: keys::greeter_timeout(&site.0),
-            payload: json!({ "seconds": timeout }),
+            payload: json!(payload::GreeterTimeout { seconds: timeout }),
         }));
     }
 }

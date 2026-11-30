@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
-use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use serde_json::Value;
@@ -27,7 +26,7 @@ pub(crate) async fn list(
     let values = hydrate(
         session,
         &keys::tv_all(site),
-        Duration::from_millis(400),
+        crate::attributes::STATE_QUIET,
         |_| false,
     )
     .await
@@ -64,13 +63,13 @@ pub(crate) async fn list(
         let name = identity["name"].as_str().unwrap_or("?");
         let vendor = identity["vendor"].as_str().unwrap_or("?");
         let status = link_status(fields.get("state/link"));
-        let managed = if fields
+        // Automated is the plain case, and says nothing.
+        let automation = match fields
             .get("meta/config")
-            .is_none_or(|v| v["managed"] != false)
+            .and_then(|v| v["automation"].as_str())
         {
-            ""
-        } else {
-            " [unmanaged]"
+            None | Some("automated") => String::new(),
+            Some(automation) => format!(" [{automation}]"),
         };
         // Backend's primary descriptor (LG: IP): the vendor schema's
         // first field names it, the redacted config carries the value.
@@ -84,7 +83,7 @@ pub(crate) async fn list(
         .unwrap_or_else(|| "?".into());
         writeln!(
             io::stdout(),
-            "  {id} - {name} ({descriptor}) [{status}] <{vendor}>{managed}"
+            "  {id} - {name} ({descriptor}) [{status}] <{vendor}>{automation}"
         )?;
     }
     Ok(())
@@ -136,11 +135,13 @@ pub(crate) async fn watch(session: &Session, site: &str) -> Result<()> {
         .recovery(RecoveryConfig::default().heartbeat())
         .await
         .map_err(|e| anyhow!("subscribe: {e}"))?;
-    writeln!(
-        io::stdout(),
+    let mut interrupt = crate::pairing::interrupt()?;
+    // On stderr, so stdout carries only samples.
+    let _ = writeln!(
+        io::stderr(),
         "watching {} (ctrl-c to stop)",
         keys::all(site)
-    )?;
+    );
     loop {
         tokio::select! {
             sample = subscriber.recv_async() => match sample {
@@ -159,7 +160,7 @@ pub(crate) async fn watch(session: &Session, site: &str) -> Result<()> {
                 }
                 Err(_) => return Ok(()),
             },
-            _ = tokio::signal::ctrl_c() => return Ok(()),
+            _ = interrupt.recv() => return Ok(()),
         }
     }
 }

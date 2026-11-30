@@ -1,7 +1,8 @@
-//! tisvlay-tray: the root ksni tray reshaped for zenoh. The menu renders
+//! tisvlay-tray: the ksni system tray. The menu renders
 //! from the SDK clients' mirrors of the daemon (plus the session
 //! service's user keys when its socket exists); every click is an rpc.
 
+mod badge;
 pub mod notify;
 pub mod service;
 pub mod state;
@@ -13,7 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use ksni::TrayMethods;
-use tisvlay_protocol::payload::{self, PairingPhase};
+use tisvlay_protocol::payload::{self, PairingPhase, StatePayload as _};
 use tisvlay_protocol::{bootstrap, keys};
 use tisvlay_runtime::client::{Coalescer, ReconcilerMap};
 use tokio::sync::mpsc;
@@ -21,6 +22,7 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 use zenoh::Session;
 
+use badge::{Badge, Icons, Notice};
 use tray::{ScrollTarget, TrayCommand, TvTray};
 
 #[derive(Clone)]
@@ -31,6 +33,13 @@ enum TrayHandle {
 }
 
 impl TrayHandle {
+    /// The tray's icons as made, for a task that sends notifications.
+    async fn icons(&self) -> Icons {
+        self.update(|tray| tray.icons().clone())
+            .await
+            .unwrap_or_default()
+    }
+
     async fn update<R>(&self, update: impl FnOnce(&mut TvTray) -> R) -> Option<R> {
         match self {
             Self::Desktop(handle) => handle.update(update).await,
@@ -40,8 +49,8 @@ impl TrayHandle {
     }
 }
 
-/// Optimistic per-TV intent for the scroll targets — the root stack's
-/// reconciler pattern: scroll math bases on what the user last asked
+/// Optimistic per-TV intent for the scroll targets — the reconciler
+/// pattern: scroll math bases on what the user last asked
 /// for rather than the daemon cache bouncing during a TV-side ramp, and
 /// the observed echo releases the gate.
 #[derive(Clone)]
@@ -158,11 +167,13 @@ pub async fn run(options: TrayOptions) -> Result<()> {
     // enabled, or a desktop like KDE that ships one). Only a genuine D-Bus
     // failure errors here; we log and stay up on the settings service above
     // rather than let `Restart=on-failure` crash-loop the process.
-    let handle = match TvTray::new(cmd_tx, Arc::clone(&open_gui_pending))
-        .assume_sni_available(true)
-        .spawn()
-        .await
-    {
+    let mut tray = TvTray::new(cmd_tx, Arc::clone(&open_gui_pending));
+    // Beside the user socket, in the user's own runtime directory: a
+    // desktop reads the icons from there by the path the tray names.
+    if let Some(beside) = options.user_socket.parent() {
+        tray.compose_icons(&beside.join("tray-icons"));
+    }
+    let handle = match tray.assume_sni_available(true).spawn().await {
         Ok(handle) => TrayHandle::Desktop(handle),
         Err(e) => {
             warn!(%e, "tray icon unavailable; running headless (settings service only)");
@@ -250,6 +261,7 @@ async fn follow_services(
     // every tray start would be noise).
     let mut last_alive: Option<bool> = None;
     let mut last_mismatch: Option<String> = None;
+    let icons = handle.icons().await;
     let mut started = false;
     loop {
         let view = snapshot(&daemon, session.as_ref()).await;
@@ -269,27 +281,42 @@ async fn follow_services(
             .update(move |tray| {
                 let changes = view.connection_changes(&tray.view);
                 tray.view = view;
+                tray.heard = true;
                 changes
             })
             .await
             .unwrap_or_default();
         for (name, connected) in changes {
+            // A TV gone is the parted plug the tray's icon has for one
+            // that can't be reached.
             let (summary, icon) = if connected {
-                (format!("{name} connected"), "video-display")
+                (
+                    format!("{name} connected"),
+                    icons.notice_icon(Notice::Connected, "video-display"),
+                )
             } else {
-                (format!("{name} disconnected"), "video-display-symbolic")
+                (
+                    format!("{name} disconnected"),
+                    icons.badge_icon(Badge::Unreachable, "video-display-symbolic"),
+                )
             };
-            notifier.notify(notify::Category::TvConnection, &summary, "", icon);
+            notifier.notify(notify::Category::TvConnection, &summary, "", &icon);
         }
         if let Some(was) = last_alive
             && was != alive
         {
             let (summary, icon) = if alive {
-                ("TisVlay daemon is back online", "video-display")
+                (
+                    "TisVlay daemon is back online",
+                    icons.notice_icon(Notice::DaemonBack, "video-display"),
+                )
             } else {
-                ("TisVlay daemon went offline", "dialog-warning")
+                (
+                    "TisVlay daemon went offline",
+                    icons.badge_icon(Badge::NoDaemon, "dialog-warning"),
+                )
             };
-            notifier.notify(notify::Category::DaemonOffline, summary, "", icon);
+            notifier.notify(notify::Category::DaemonOffline, summary, "", &icon);
         }
         // Once per daemon release this tray can't talk to: the menu keeps
         // saying so until the user logs in again.
@@ -298,7 +325,7 @@ async fn follow_services(
                 notify::Category::DaemonOffline,
                 "TisVlay was updated",
                 &tray::mismatch_text(mismatch.as_deref().unwrap_or_default()),
-                "dialog-warning",
+                &icons.notice_icon(Notice::Updated, "dialog-warning"),
             );
         }
         if mismatch.is_some() {
@@ -319,14 +346,14 @@ async fn snapshot(
     daemon: &tisvlay::DaemonClient,
     session: Option<&tisvlay::SessionClient>,
 ) -> state::View {
-    let tvs = daemon.list_tvs().await.unwrap_or_default();
-    let system_profiles = daemon.list_system_profile_bodies().await;
+    let tvs = daemon.list_tvs().unwrap_or_default();
+    let system_profiles = daemon.list_system_profile_bodies();
     let mut user_profiles = std::collections::HashMap::new();
     let mut assignments = std::collections::HashMap::new();
     if let Some(session) = session {
-        user_profiles = session.list_user_profile_bodies().await;
+        user_profiles = session.list_user_profile_bodies();
         for tv in &tvs {
-            if let Some(profile) = session.get_tv_user_profile(tv.uuid).await {
+            if let Some(profile) = session.get_tv_user_profile(tv.uuid) {
                 assignments.insert(tv.uuid, profile);
             }
         }
@@ -334,11 +361,10 @@ async fn snapshot(
     let mut view = state::View::new(&tvs, &system_profiles, &user_profiles, |tv| {
         assignments.get(&tv).copied()
     });
-    view.daemon_alive = daemon.is_available().await;
-    view.daemon_hydrated = daemon.is_hydrated().await;
+    view.daemon_alive = daemon.is_available();
+    view.daemon_hydrated = daemon.is_hydrated();
     view.daemon_mismatch = daemon
         .service_info()
-        .await
         .map(|info| info.version)
         .filter(|theirs| !tisvlay_protocol::compatible(tisvlay_protocol::VERSION, theirs));
     view
@@ -527,7 +553,7 @@ pub fn default_user_socket() -> PathBuf {
 }
 
 /// Terminal pairing phases become toasts — non-terminal progress is the
-/// wizard's job to surface, not the tray's (root stance).
+/// wizard's job to surface, not the tray's.
 async fn spawn_pairing_toasts(
     system: &Session,
     site: &str,
@@ -541,6 +567,7 @@ async fn spawn_pairing_toasts(
         .await
         .map_err(|e| anyhow!("subscribe pairing progress: {e}"))?;
     let site = site.to_string();
+    let icons = handle.icons().await;
     tokio::spawn(async move {
         while let Ok(sample) = sub.recv_async().await {
             let Some(tv) = keys::parse_pairing_progress(&site, sample.key_expr().as_str()) else {
@@ -572,13 +599,13 @@ async fn spawn_pairing_toasts(
                     notify::Category::TvPairing,
                     &format!("{name} paired"),
                     &progress.message,
-                    "security-high",
+                    &icons.notice_icon(Notice::Paired, "security-high"),
                 ),
                 PairingPhase::Failed => notifier.notify(
                     notify::Category::TvPairing,
                     &format!("Pairing {name} failed"),
                     &progress.message,
-                    "dialog-error",
+                    &icons.notice_icon(Notice::PairingFailed, "dialog-error"),
                 ),
                 PairingPhase::AwaitingTv | PairingPhase::AwaitingInput => {}
             }
@@ -595,10 +622,11 @@ async fn spawn_power_cycle_toasts(
     notifier: notify::Notifier,
 ) -> Result<()> {
     let sub = system
-        .declare_subscriber(format!("tisvlay/{site}/tv/*/progress/power"))
+        .declare_subscriber(keys::tv_path_wild(site, payload::PowerProgress::PATH))
         .await
         .map_err(|e| anyhow!("subscribe power progress: {e}"))?;
     let site = site.to_string();
+    let icons = handle.icons().await;
     tokio::spawn(async move {
         while let Ok(sample) = sub.recv_async().await {
             let Some((tv, _)) = keys::parse_tv_path(&site, sample.key_expr().as_str()) else {
@@ -630,19 +658,19 @@ async fn spawn_power_cycle_toasts(
                     notify::Category::TvWake,
                     &format!("Waking {name}…"),
                     "",
-                    "system-run",
+                    &icons.notice_icon(Notice::Waking, "system-run"),
                 ),
                 payload::PowerPhase::Connected => notifier.notify(
                     notify::Category::TvWake,
                     &format!("{name} is awake"),
                     "",
-                    "video-display",
+                    &icons.notice_icon(Notice::Awake, "video-display"),
                 ),
                 payload::PowerPhase::Failed => notifier.notify(
                     notify::Category::TvWake,
                     &format!("Waking {name} failed"),
                     "",
-                    "dialog-error",
+                    &icons.notice_icon(Notice::WakeFailed, "dialog-error"),
                 ),
                 payload::PowerPhase::Connecting
                 | payload::PowerPhase::AwaitingNetwork
@@ -696,7 +724,7 @@ mod orchestration_tests {
             .unwrap();
         let mut watcher = tisvlay::StateWatcher::new(&daemon, None, None, Default::default());
         tokio::time::timeout(Duration::from_secs(10), async {
-            while !daemon.is_available().await {
+            while !daemon.is_available() {
                 watcher.next().await.unwrap();
             }
         })
@@ -820,7 +848,7 @@ mod orchestration_tests {
         let mut session_events =
             tisvlay::StateWatcher::new(&daemon, Some(&session), None, Default::default());
         tokio::time::timeout(Duration::from_secs(10), async {
-            while !session.is_available().await {
+            while !session.is_available() {
                 session_events.next().await.unwrap();
             }
         })

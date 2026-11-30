@@ -4,13 +4,14 @@ Deferred-work index. Each entry is a self-contained spec with rationale, path fo
 
 ## Architecture
 
+- [Follow-ups to a TV's automation and its marks (a failed wake as unreachable, a notification for a state, the sidebar's rows scrolling)](automation-followups.md)
 - [Event-driven power-management redesign](event-driven-power-management.md)
 - [Greeter integration generalization (greetd+wlroots, non-NixOS; GDM shipped)](greeter-integration-generalization.md)
 - [TV-side power prevention (manage LG auto-off Luna settings)](tv-side-power-prevention.md)
 - [Richer `DispatchOutcome` return type for screen_on / screen_off](dispatch-outcome-return-type.md)
 - [Idempotent write rpcs via client-minted ids (extend caller re-issue to writes)](idempotent-write-rpcs.md)
 - [Virtual DRM connector for detached TVs](virtual-drm-connector.md)
-- [CEC backend follow-ups (relative volume, multi-transport identity, DPMS-mirror over USB-CEC, emulated-screen toggle, manual-entry label, vendor-OUI branding, inputattach start limit)](cec-followups.md)
+- [CEC backend follow-ups (relative volume, multi-transport identity, DPMS-mirror over USB-CEC, emulated-screen toggle, manual-entry label, vendor-OUI branding, inputattach start limit, the Pulse-Eight label)](cec-followups.md)
 - [Stable device alias for USB CEC adapters (a udev symlink so configs survive node renumbering)](cec-stable-device-alias.md)
 - [TV-driven PC power and input (what the TV-controls-the-PC plan left unplanned: input-change events, more than one TV, a leave-alone wake value, the EEPROM lever and a driver patch, LG remote keys and pointer)](tv-controls-pc.md)
 - [Wake follow-ups (a dialing wake an off doesn't cancel, a screen intent's in-place wake without `dispatch-failed`, LG's dial-phase resend rate, the in-place failure toast, LG's wait for its first push, a power-on as an in-place wake ends, pushes during an in-place wake, untested hardware paths)](wake-followups.md)
@@ -24,6 +25,7 @@ Deferred-work index. Each entry is a self-contained spec with rationale, path fo
 - [Polkit gating for multi-user shared workstations](polkit-multi-user.md)
 - [Typed pairing-failure follow-ups (more dial codes, handshake device errors, GUI recovery actions)](typed-failed-reason-payload.md)
 - [Tray notification settings: a partial `tray.toml` doesn't parse (per-field defaults, or document it strict)](notification-subsystem-followups.md)
+- [The tray's serving link opened on the session's token, with no retry loop (from CtrlAssist)](tray-serving-link-without-retry.md)
 - [Shared supervised-task helper (tray link / idle adapter / netlink monitor / seat and logind watches)](supervised-task-helper.md)
 - [Eager remote-state refresh on gated events (world-side DPMS path)](eager-remote-state-refresh.md)
 - [Stream detection follow-ups (Steam/Parsec + udev detectors, GNOME port, tray quick-toggle, allow-list GUI, Sunshine poll off-switch, PipeWire test fake)](stream-followups.md)
@@ -53,6 +55,10 @@ Deferred-work index. Each entry is a self-contained spec with rationale, path fo
 - ["Open logs" affordance](open-logs-affordance.md)
 - [Re-enable Slint `accessibility` feature once upstream blockers clear](re-enable-slint-accessibility.md)
 - [Theme-icon upgrade for the default-profile indicator](profile-default-emblem-theme-icon.md)
+- [Optional help on the shared `Group` widget (from CtrlAssist)](gui-group-help.md)
+- [The tray's scroll wheel counted in notches (from CtrlAssist)](tray-scroll-wheel-notches.md)
+- [Ids of their own for a detail's hidden copy (from CtrlAssist)](gui-hidden-copy-focus-ids.md)
+- [Smaller things CtrlAssist does differently (window without a session bus, tray left click, os-release, focused VM checks, tray notifications)](from-ctrlassist-smaller.md)
 - [Contextual-help pencil/info double-affordance density](contextual-help-followups.md)
 - [Row navigation in the detail panes (how TV and game menus generalize directional navigation, behind the GUI's row model; the deferred inline row editor and hint strip)](gui-spatial-navigation.md)
 

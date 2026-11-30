@@ -38,13 +38,17 @@ Three checks take minutes cold or need the network, so they run as CI jobs rathe
 
 - **Docs-only:** `docs/`, `.claude/`, the root `README.md`, `LICENSE`, `.config/.readthedocs.yaml`, and the guide, security policy and templates under `.github/` (not its workflows or `dependabot.yml`). Crate READMEs don't count: each is its crate's rustdoc, and its examples run as doctests.
 - **Book inputs:** `docs/book/`, `docs/screenshots/`, `docs/artwork/`, the root `README.md` (the book's introduction includes it) and `.config/.readthedocs.yaml`.
+- **Packaging inputs:** the `justfile`, `packaging/`, any `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, and the `ci`, `build-packages` and `release` workflows.
 
 | Change | Jobs |
 |---|---|
 | Docs-only | `checks` (file checks, typos and the workflow linters) |
 | Docs-only, touching the book | `checks`, `docs` |
 | Anything else | `checks`, `ci`, `msrv`, `features`, `docs` |
+| Touching a packaging input | also `packages`: the packages and their SBOMs build as the release builds them, unsigned, on both architectures (`just package-all`, `just sbom-check`) |
 | Draft PR | `checks` only; marking it ready starts the full run |
+
+A tag is otherwise the first to find that the packages no longer build, which is what `packages` is for. Its steps and tool pins are those of the `build` job in `build-packages.yml`, kept in step by hand: that workflow can't be called from `ci.yml`, since its signing jobs ask for a token `ci.yml` doesn't grant.
 
 If the diff can't be computed, everything runs. A new push to a PR cancels its in-progress run; pushes to main never cancel each other. The `CI result` job fails if any job failed or was cancelled, and counts gated-off jobs as passing, so it's the one check to require if main gets branch protection.
 
@@ -127,10 +131,10 @@ In the workspace `Cargo.toml`:
 
 The GUI is split across two crates so the Slint-generated code — about 120k lines of Rust, compiled on one thread by rustc's front end — builds alongside the zenoh/SDK chain instead of after it. Each has a build script:
 
-- [`tisvlay-gui/build.rs`](../crates/tisvlay-gui/build.rs) **compiles the Slint UI** via `slint_build::compile("ui/main.slint")`, generating the Rust code that `slint::include_modules!()` in that crate reads at compile time (plus the `lang/` catalogs' `.mo` files). The crate depends only on `slint`. Slint names the gettext domain after this package, which is why the UI crate holds the `tisvlay-gui` name.
+- [`tisvlay-gui/build.rs`](../crates/tisvlay-gui/build.rs) **compiles the Slint UI** from the crate's `slint-project.json` (the main file and the language edition) via `slint_build::compile_with_config`, generating the Rust code that `slint::include_modules!()` in that crate reads at compile time (plus the `lang/` catalogs' `.mo` files). The crate depends only on `slint`. Slint names the gettext domain after this package, which is why the UI crate holds the `tisvlay-gui` name.
 - [`tisvlay-gui-app/build.rs`](../crates/tisvlay-gui-app/build.rs) belongs to the crate with the handwritten code and the `tisvlay-gui` binary (its library is still named `tisvlay_gui`), and does two things:
 
-1. **Emit `VERGEN_*` env vars** for the diagnostic blob's `gui.{target,rustc,git_sha}` fields. Hand-rolled rather than via `vergen-gix`, which would pull tens of gitoxide crates for three env vars: target triple from cargo's `TARGET`, rustc semver parsed from `rustc -V`, git SHA from `git rev-parse --short=7 HEAD`. Failures emit the `VERGEN_IDEMPOTENT_OUTPUT` sentinel (vendored tarball, Nix sandbox without `.git/`, missing git binary); `diagnostic::maybe_git_sha` collapses that to JSON `null`.
+1. **Emit `TISVLAY_BUILD_*` env vars** for the diagnostic blob's `gui.{target,rustc,git_sha}` fields. Hand-rolled rather than via `vergen-gix`, which would pull tens of gitoxide crates for three env vars: target triple from cargo's `TARGET`, rustc semver parsed from `rustc -V`, git SHA from `git rev-parse --short=7 HEAD`. Failures emit the `TISVLAY_BUILD_UNKNOWN` sentinel (vendored tarball, Nix sandbox without `.git/`, missing git binary); `diagnostic::maybe_git_sha` collapses that to JSON `null`.
 2. **Generate the bundled-dep license HTML** via `cargo-about generate`. On `Err(NotFound)` (cargo-about not on `$PATH`) writes a stub-blob HTML so the build still succeeds. The About-pane "View notices" button shows install instructions in the stub case.
 
 CI provisions `cargo-about` via `taiki-e/install-action` (the Setup step), so the `licenses-html` gate and `build.rs` both run the real generator; the stub fallback covers only ad-hoc builds outside CI / the dev shell where `cargo-about` isn't on `$PATH`. Shipped distro builds invoke `just licenses-html` from the Nix dev shell where `cargo-about` is provisioned. See [licensing.md](licensing.md) for the packaging path.
@@ -199,10 +203,11 @@ The published crates release in lockstep on the shared workspace version, and at
 - **`#[non_exhaustive]`** goes on:
   - error enums and their code enums (core's `Error`, `ConfigError`, `PairingErrorCode` and `DeviceErrorCode`; the protocol's `RpcError`);
   - `PowerState`, which grows as TVs report new states;
+  - the SDK's `StateEvent`, which grows with each new mirror and lifecycle signal, and whose consumers already treat any event as a cue to re-read;
   - options structs (the SDK's `StateWatcherConfig`), which callers build from `default()` and then set fields on;
   - records vendors build through constructors rather than struct literals (`TvState::new()`, `Credentials::new()`), so a new field doesn't break them.
 
-  It stays off enums whose every arm matters to a caller (`AutomateWhen`, `SessionAction`, `EventAction`, `PairingState`, `PairingCommand`, `Transport`): there, the compiler demanding a new arm is worth more than additive evolution. It also stays off the structs callers build with literals, such as the records vendors construct (`InputInfo`, `DiscoveredTv`, `PairingField`). There a new field is a lockstep minor bump, and the attribute would forbid that construction outright. A workspace match on a non-exhaustive enum from another crate needs a fallback arm, and the arm says what an unknown variant means.
+  It stays off enums whose every arm matters to a caller (`AutomateWhen`, `SessionAction`, `EventAction`, `PairingState`, `PairingCommand`, `Transport`, and the SDK's `PairTerminal` and `NotificationCategory`): there, the compiler demanding a new arm is worth more than additive evolution. It also stays off the structs callers build with literals, such as the records vendors construct (`InputInfo`, `DiscoveredTv`, `PairingField`). There a new field is a lockstep minor bump, and the attribute would forbid that construction outright. A workspace match on a non-exhaustive enum from another crate needs a fallback arm, and the arm says what an unknown variant means.
 - **Public dependencies** are the crates whose types appear in a published API, so their major-version bumps are breaking for us too. Each crate's README lists its own under "Public dependencies" and names the items that expose them. Today those are:
   - core: tokio, uuid, bitflags, serde, toml, serde_json and async-trait;
   - the protocol: zenoh, core, serde, serde_json and uuid;
@@ -223,6 +228,8 @@ Patterns to revisit when their gating condition fires:
 - **cargo-shear vs `[lints.cargo]`**: when the toolchain pin reaches the release that stabilizes cargo's own lints, try `[workspace.lints.cargo] unused_dependencies` and `missing_lints_inheritance`. If they cover what shear finds, retire `just shear`.
 - **clippy's generic `allow-in-tests`** (rust-clippy#17520): once it ships, replace the per-lint `allow-*-in-tests` keys in `.config/clippy.toml`, and delete the integration-test roots' `#![expect(clippy::unwrap_used, clippy::panic)]`.
 - **The yearly pedantic probe**: once a year, run clippy once with `-W clippy::pedantic` (and the nursery lints worth a look) and consider new hand-picked lints for `[workspace.lints]`. No group is ever enabled (§ Lint policy).
+- **A Slint release with slint-ui/slint#14927**: drop `Focusable`'s `init` that runs `focus-in` for a control created with focus, and the notes on it in [concerns/slint-gotchas.md](concerns/slint-gotchas.md) and [gui/remote-navigation.md](gui/remote-navigation.md); the navigation tests cover the created-and-focused case.
+- **nixpkgs' `slint-lsp` reaching the Slint pin**: delete `packaging/nix/slint-lsp.nix` and use nixpkgs' package in the dev shell.
 - **tombi**: when nixpkgs reaches the pinned version, drop the flake override. Bump the pin and CI's `tombi@<version>` together.
 - **actionlint and `$/`**: once actionlint accepts GitHub's self-repository `uses: $/…` syntax, switch `release.yml`'s call to `build-packages.yml` over to it and drop that line's zizmor ignore. Then check that the next tag's attestations still name `build-packages.yml` as the signer.
 - **The linux-cec fork**: the workspace's `[patch.crates-io]` takes linux-cec (and its linux-cec-sys and linux-cec-macros siblings) from our fork's `rc-passthru` branch, for the log-address flags setter `remote_keys` needs and a fix for reading a claim in progress. Once a linux-cec release carries both (the drafts are [bugs/upstream-linux-cec-log-addr-flags.md](bugs/upstream-linux-cec-log-addr-flags.md) and [bugs/upstream-linux-cec-unclaimed-slots.md](bugs/upstream-linux-cec-unclaimed-slots.md)), drop the `[patch]`, `deny.toml`'s `allow-git` entry and `packaging/nix/package.nix`'s `outputHashes` entry. Until then, moving the `rev` (by hand or a Dependabot bump) moves the `outputHashes` hash with it, and `just sbom-check` can't tell the fork from crates.io's 0.2.1, since it compares `name@version`.
