@@ -158,6 +158,39 @@ async fn an_unreachable_automated_tv_is_blocked() {
     wait_automation(&mut effects, "automated").await;
 }
 
+/// A TV whose link dropped unannounced, with its route still there, can't
+/// be reached either: it may well be on, and nothing arrives until a dial
+/// lands. It is automated again once one does.
+#[tokio::test]
+async fn a_tv_in_an_outage_is_unreachable() {
+    let (mut effects, client, handle) = spawn_reactor();
+    add_connected_tv(&mut effects, &client, "mock://outage-stands").await;
+    let t0 = Instant::now();
+    client.tick(t0);
+    handle.set_unreachable("mock://outage-stands", true);
+    handle.cut_link("mock://outage-stands");
+    wait_automation(&mut effects, "unreachable").await;
+
+    handle.set_unreachable("mock://outage-stands", false);
+    client.tick(t0 + Duration::from_secs(600));
+    wait_automation(&mut effects, "automated").await;
+}
+
+/// A TV that announced its standby and dropped its link, as a network TV
+/// does, is no outage: a wake reaches it, and its automation stands as it
+/// did.
+#[tokio::test]
+async fn a_tv_in_standby_isnt_unreachable() {
+    let (mut effects, client, _handle) = spawn_reactor();
+    let id = add_connected_tv(&mut effects, &client, "mock://standby-stands").await;
+    client.command(Command::PowerOff { id, reply: None });
+    collect_until(&mut effects, |e| link_connected(e, false)).await;
+    assert_quiet(&mut effects, Duration::from_millis(300), |e| {
+        shows(e, "unreachable")
+    })
+    .await;
+}
+
 /// An unmanaged TV that can't be reached stays out of play: nothing is on
 /// its way to it.
 #[tokio::test]

@@ -115,6 +115,8 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 ## Deviations
 
+- **A TV in an outage is Unreachable too,** found in a review of the branch: a TV whose link dropped unannounced, with its route still there, is redialed without end and refuses an off meanwhile, and it read as Automated, since only a route or a device known gone counted. A TV that announced its standby and dropped its link, as a network TV does, is still neither: a wake reaches it.
+- **The sidebar's TV rows are one Tab stop among them,** at the maintainer's word after trying them: the row with focus, or the first managed TV's while none has. They were on the arrows' rail alone.
 - **The window's glyphs are the tray's marks, from one table.** They were first the theme's symbolic glyphs, tinted by the window, which draws an image in one color: Breeze has no symbolic warning sign, and its next warning glyph, a cloud with a mark, was nothing like the tray's triangle. The recoloring that keeps a sign's white symbol, and the glyph and color for each state, moved from the tray into `tisvlay-icons` (`compose`, `mark`), and the window loads each mark already in its color. The word beside it keeps the window's own theme color.
 - **The Automation line's one stop is its help,** so Up and Down in a TV's detail pass through it between Power and Managed.
 - **The sidebar's TV rows aren't Tab stops.** They are on the rail, for Up and Down between About and Reload, and Tab still crosses the sidebar by its one stop. CtrlAssist made its rows one Tab stop among them.
