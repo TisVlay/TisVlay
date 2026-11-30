@@ -565,6 +565,13 @@ pub(crate) fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
         .iter()
         .filter(|t| t.automation == tisvlay::Automation::Automated.as_str())
         .count() as i32;
+    // The sidebar's rows are one Tab stop among them: the first managed
+    // TV's, while none has focus.
+    let first_managed = tvs
+        .iter()
+        .position(|t| t.managed)
+        .and_then(|at| i32::try_from(at).ok())
+        .unwrap_or(-1);
     // The list is sorted by name, so a rename, pair or removal can move
     // the selected TV: the selection follows its id, not its index.
     let selected = usize::try_from(app.get_selected_tv_index())
@@ -593,6 +600,7 @@ pub(crate) fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
     }
     app.set_tvs_connected_count(connected_count);
     app.set_tvs_automated_count(automated_count);
+    app.set_tvs_first_managed(first_managed);
     sync_vec_model(&app.get_system_profiles(), snapshot.system_profiles, |m| {
         app.set_system_profiles(m);
     });

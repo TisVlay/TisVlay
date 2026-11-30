@@ -2495,15 +2495,33 @@ fn the_sidebars_tv_rows_are_on_the_rail_and_open_their_tv() {
         tv("tv-2", false, "unmanaged"),
         tv("tv-3", true, "paused"),
     ])));
+    app.set_tvs_first_managed(0);
     app.set_active_pane(Pane::Settings);
     bind_key_router(&app);
     let navigated = record_navigation(&app);
 
-    // Down the rail from Settings: About, the first TV's row, past the
-    // unmanaged TV to the third's, then Reload.
+    // The rows are one Tab stop among them, after the active pane's
+    // item: the first managed TV's while none has focus.
     press(&app, Key::Tab);
-    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "sidebar-settings"));
+    press(&app, Key::Tab);
+    assert!(
+        ring_on(&app, "sidebar-tv-tv-1"),
+        "Tab reaches the rows by their one stop"
+    );
+    press(&app, Key::Tab);
+    assert!(
+        !ring_on(&app, "sidebar-tv-tv-3"),
+        "and leaves them by the next, not by another row"
+    );
+    // Back onto the row, and up the rail from it to About.
+    press_shift_tab(&app);
+    assert!(ring_on(&app, "sidebar-tv-tv-1"));
+    press(&app, Key::UpArrow);
     assert!(ring_on(&app, "sidebar-about"));
+
+    // Down the rail from About: the first TV's row, past the unmanaged
+    // TV to the third's, then Reload.
     press(&app, Key::DownArrow);
     assert!(
         ring_on(&app, "sidebar-tv-tv-1"),
