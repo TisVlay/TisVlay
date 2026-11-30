@@ -1,9 +1,9 @@
 // Settings pane.
 //
-// Houses cross-pane settings — currently the NOTIFICATIONS group
-// (backed by the tray's settings rpcs) plus a "Send test notification"
-// button so users can verify their DE's notification stack
-// independently of category gating. When the tray service isn't
+// Houses cross-pane settings: the NOTIFICATIONS group (backed by the
+// tray's settings rpcs), whose last row sends a test notification so
+// users can verify their DE's notification stack independently of
+// category gating, and the COUCH MODE group under it. When the tray service isn't
 // running, switches stay visible-but-disabled (last-fetched values
 // surfaced as defaults via `NotificationSettings::default()`);
 // an inline banner above the group explains the runtime constraint.
@@ -22,10 +22,16 @@ import { Group, InlineError, SettingRow, ThemedButton, ThemedSpinBox, ThemedSwit
 component NotificationRow inherits SettingRow {
     in property <bool> checked;
     in property <bool> enabled: true;
+    in property <string> switch-id;
     callback toggled(bool);
 
-    ThemedSwitch {
+    public function focus-switch() {
+        toggle.focus();
+    }
+
+    toggle := ThemedSwitch {
         accessible-label: root.label;
+        accessible-id: root.switch-id;
         checked: root.checked;
         enabled: root.enabled;
         toggled => { root.toggled(self.checked); }
@@ -39,15 +45,21 @@ export component SettingsPane inherits Rectangle {
     property <[string]> couch-modes: [@tr("Follow the session"), @tr("On"), @tr("Off")];
     property <int> mode-index: Couch.mode == "on" ? 1 : Couch.mode == "off" ? 2 : 0;
 
-    // A column request lands on the pane's first control; one for the
-    // sidebar is the shell's.
+    // A column request lands on the pane's first control that can take
+    // focus: the first notification's switch, or couch mode's select
+    // while the tray isn't running and the switches are disabled. One
+    // for the sidebar is the shell's.
     property <int> column-mirror: Nav.column-tick;
     changed column-mirror => {
         if (Nav.column-target == 0) {
             return;
         }
         Nav.column-served = Nav.column-tick;
-        couch-select.focus();
+        if (Tray.available) {
+            first-notification.focus-switch();
+        } else {
+            couch-select.focus();
+        }
     }
 
     // A scroll view, not a plain column: couch mode's scale makes this
@@ -68,6 +80,73 @@ export component SettingsPane inherits Rectangle {
             color: Theme.text;
             font-size: Design.font-title-2;
             font-weight: 700;
+        }
+
+        // Inline banner when the tray service is offline. Switches
+        // below stay visible-but-disabled with last-known values so
+        // the user can still see what's configured.
+        if !Tray.available: InlineError {
+            tone: "warn";
+            title: @tr("Tray service is not running");
+            message: @tr("Start it to change these settings.");
+            dismissable: false;
+        }
+
+        // -- NOTIFICATIONS group --
+        //
+        // One switch per notification category, dispatching through
+        // `Tray.set-notification(category, enabled)` to the Rust
+        // handler that wraps each call in a one-field
+        // `NotificationSettingsPatch` for the tray's update rpc.
+        // The category string keys must match `NotificationCategory::key()`
+        // in tisvlay-core; the `slint_notification_keys_match_core` test in
+        // src/lib.rs guards that contract.
+        Group {
+            title: @tr("NOTIFY ME ABOUT");
+
+            first-notification := NotificationRow {
+                switch-id: "settings-notify-tv-connection";
+                label: @tr("TV connection");
+                helper: @tr("Notify when a TV connects or disconnects.");
+                checked: Tray.notifications.tv-connection;
+                enabled: Tray.available;
+                toggled(v) => { Tray.set-notification("tv_connection", v); }
+            }
+            NotificationRow {
+                label: @tr("Pairing outcome");
+                helper: @tr("Notify when pairing or re-pairing completes or fails.");
+                checked: Tray.notifications.tv-pairing;
+                enabled: Tray.available;
+                toggled(v) => { Tray.set-notification("tv_pairing", v); }
+            }
+            NotificationRow {
+                label: @tr("Wake outcome");
+                helper: @tr("Notify when a Wake-on-LAN attempt succeeds or fails.");
+                checked: Tray.notifications.tv-wake;
+                enabled: Tray.available;
+                toggled(v) => { Tray.set-notification("tv_wake", v); }
+            }
+            NotificationRow {
+                label: @tr("Daemon offline");
+                helper: @tr("Notify when the connection to the daemon is lost.");
+                checked: Tray.notifications.daemon-offline;
+                enabled: Tray.available;
+                toggled(v) => { Tray.set-notification("daemon_offline", v); }
+            }
+
+            // Bypasses every category's switch, so a person can tell
+            // the desktop's notification service is reachable apart
+            // from what is switched on.
+            SettingRow {
+                label: @tr("Test notification");
+                helper: @tr("Send one now, to check that your desktop shows notifications.");
+                ThemedButton {
+                    text: @tr("Send test notification");
+                    accessible-id: "settings-notify-test";
+                    enabled: Tray.available;
+                    clicked => { Tray.send-test-notification(); }
+                }
+            }
         }
 
         // -- COUCH MODE group --
@@ -109,91 +188,6 @@ export component SettingsPane inherits Rectangle {
             }
         }
 
-        // Inline banner when the tray service is offline. Switches
-        // below stay visible-but-disabled with last-known values so
-        // the user can still see what's configured.
-        if !Tray.available: InlineError {
-            tone: "warn";
-            title: @tr("Tray service is not running");
-            message: @tr("Start it to change these settings.");
-            dismissable: false;
-        }
-
-        // -- NOTIFICATIONS group --
-        //
-        // One switch per notification category, dispatching through
-        // `Tray.set-notification(category, enabled)` to the Rust
-        // handler that wraps each call in a one-field
-        // `NotificationSettingsPatch` for the tray's update rpc.
-        // The category string keys must match `NotificationCategory::key()`
-        // in tisvlay-core; the `slint_notification_keys_match_core` test in
-        // src/lib.rs guards that contract.
-        Group {
-            title: @tr("NOTIFY ME ABOUT");
-
-            NotificationRow {
-                label: @tr("TV connection");
-                helper: @tr("Notify when a TV connects or disconnects.");
-                checked: Tray.notifications.tv-connection;
-                enabled: Tray.available;
-                toggled(v) => { Tray.set-notification("tv_connection", v); }
-            }
-            NotificationRow {
-                label: @tr("Pairing outcome");
-                helper: @tr("Notify when pairing or re-pairing completes or fails.");
-                checked: Tray.notifications.tv-pairing;
-                enabled: Tray.available;
-                toggled(v) => { Tray.set-notification("tv_pairing", v); }
-            }
-            NotificationRow {
-                label: @tr("Wake outcome");
-                helper: @tr("Notify when a Wake-on-LAN attempt succeeds or fails.");
-                checked: Tray.notifications.tv-wake;
-                enabled: Tray.available;
-                toggled(v) => { Tray.set-notification("tv_wake", v); }
-            }
-            NotificationRow {
-                label: @tr("Daemon offline");
-                helper: @tr("Notify when the connection to the daemon is lost.");
-                checked: Tray.notifications.daemon-offline;
-                enabled: Tray.available;
-                toggled(v) => { Tray.set-notification("daemon_offline", v); }
-            }
-        }
-
-        // -- Stack verification --
-        //
-        // Bypasses every category gate so users can confirm their
-        // DE's notification daemon is reachable. Routes through the
-        // same Notifier as real notifications, with `Normal`
-        // urgency and a fixed copy ("Test notification" / "TisVlay
-        // can reach your desktop's notification service.").
-        Group {
-            title: @tr("STACK VERIFICATION");
-
-            HorizontalLayout {
-                spacing: Design.gap-row;
-
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: center;
-                    Text {
-                        text: @tr("Send a one-off notification to verify your desktop's notification stack is working.");
-                        color: Theme.text-dim;
-                        font-size: Design.font-meta;
-                        wrap: word-wrap;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    ThemedButton {
-                        text: @tr("Send test notification");
-                        enabled: Tray.available;
-                        clicked => { Tray.send-test-notification(); }
-                    }
-                }
-            }
-        }
     }
     }
 }

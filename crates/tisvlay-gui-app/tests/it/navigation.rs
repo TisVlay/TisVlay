@@ -56,10 +56,9 @@ fn tab_from_a_fresh_window_lands_on_the_first_settings_switch() {
     let app = boot_settings();
     let toggles = record_toggles(&app);
 
-    // Past the sidebar (Reload is disabled without a daemon) and the
-    // couch-mode select and spin box, the pane's first switch is the
-    // next stop; `nav-scope` left the order.
-    tabs(&app, SIDEBAR_STOPS + 3);
+    // Past the sidebar (Reload is disabled without a daemon), the
+    // pane's first switch is the next stop; `nav-scope` left the order.
+    tabs(&app, SIDEBAR_STOPS + 1);
     assert!(toggles.borrow().is_empty(), "Tab alone toggles nothing");
     assert_eq!(visible_rings(&app), 1, "the focused switch draws the ring");
 
@@ -76,24 +75,16 @@ fn shift_tab_from_the_first_stop_wraps_to_the_last_not_the_window_scope() {
     i_slint_backend_testing::init_no_event_loop();
     let app = boot_settings();
     let toggles = record_toggles(&app);
-    let sent = Rc::new(RefCell::new(0));
-    let sink = sent.clone();
-    app.global::<Tray>().on_send_test_notification(move || {
-        *sink.borrow_mut() += 1;
-    });
 
     press(&app, Key::Tab);
     // Backwards from the first stop (the active pane's sidebar item).
     // Before `nav-scope` left the Tab order this landed on the
     // window-filling scope, an invisible stop where Return does nothing;
-    // now it wraps to the window's last stop, the "Send test
-    // notification" button.
+    // now it wraps to the window's last stop, couch mode's scale.
     press_shift_tab(&app);
-    press(&app, Key::Return);
-    assert_eq!(
-        *sent.borrow(),
-        1,
-        "Return on the wrapped-to last stop fires its button"
+    assert!(
+        ring_on(&app, "settings-couch-scale"),
+        "Shift+Tab wrapped to the last stop"
     );
     assert!(
         toggles.borrow().is_empty(),
@@ -313,7 +304,7 @@ fn the_pane_follows_focus_along_the_sidebar_and_return_enters_it() {
     assert!(ring_on(&app, "sidebar-settings"));
     press(&app, Key::Return);
     assert!(
-        ring_on(&app, "settings-couch-mode"),
+        ring_on(&app, "settings-notify-tv-connection"),
         "Return entered the Settings pane at its first stop"
     );
     assert_eq!(
@@ -611,28 +602,29 @@ fn down_and_up_step_through_the_tab_order() {
     let toggles = record_toggles(&app);
 
     // Down from nothing lands on the active sidebar item; Right enters
-    // the pane, and Down then walks its stops as Tab does: the couch
-    // select and spin box, then the first switch.
+    // the pane at its first switch, and Down then walks its stops as
+    // Tab does: the next switch.
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
-    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "settings-notify-tv-connection"));
     press(&app, Key::DownArrow);
     press(&app, Key::Return);
     assert_eq!(
-        toggles.borrow().len(),
-        1,
+        toggles.borrow().as_slice(),
+        [("tv_pairing".to_string(), true)],
         "Return on the switch Down reached"
     );
 
-    // Up goes back a stop (the spin box, which keeps Up/Down from its
-    // field), Down returns.
+    // Up goes back a stop, and Down past the switches reaches the
+    // button that sends a test notification.
     press(&app, Key::UpArrow);
-    press(&app, Key::DownArrow);
-    press(&app, Key::Return);
-    assert_eq!(
-        toggles.borrow().len(),
-        2,
-        "Up then Down came back to the switch"
+    assert!(ring_on(&app, "settings-notify-tv-connection"));
+    for _ in 0..4 {
+        press(&app, Key::DownArrow);
+    }
+    assert!(
+        ring_on(&app, "settings-notify-test"),
+        "the test button is the notifications' last stop"
     );
 }
 
@@ -647,8 +639,9 @@ fn an_open_select_keeps_up_and_down() {
         .on_mode_changed(move |mode| sink.borrow_mut().push(mode.to_string()));
 
     // The couch-mode select: Return opens it, Down moves its highlight
-    // rather than focus, Return picks the second entry, "On".
-    tabs(&app, SIDEBAR_STOPS + 1);
+    // rather than focus, Return picks the second entry, "On". It is
+    // past the four switches and the test button.
+    tabs(&app, SIDEBAR_STOPS + 6);
     press(&app, Key::Return);
     press(&app, Key::DownArrow);
     press(&app, Key::Return);
@@ -1412,11 +1405,14 @@ fn in_couch_mode_a_spin_box_types_only_after_return() {
     app.global::<Couch>()
         .on_scale_changed(move |v| sink.borrow_mut().push(v));
 
-    // Down to the active sidebar item, Right into the pane (its couch
-    // select), Down to the couch-scale spin box.
+    // Down to the active sidebar item, Right into the pane (its first
+    // switch), Down past the notifications and the couch select to the
+    // couch-scale spin box.
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
-    press(&app, Key::DownArrow);
+    for _ in 0..6 {
+        press(&app, Key::DownArrow);
+    }
     assert!(
         ring_on(&app, "settings-couch-scale"),
         "the spin box is focused"
