@@ -10,6 +10,9 @@
 //! symbolic-only theme still resolves and color-carrying icons keep
 //! their color where the theme ships it.
 
+pub mod compose;
+pub mod mark;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};

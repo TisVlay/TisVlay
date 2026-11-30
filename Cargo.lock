@@ -6764,6 +6764,7 @@ version = "0.7.0"
 dependencies = [
  "freedesktop-icons",
  "tracing",
+ "usvg",
 ]
 
 [[package]]
@@ -6924,7 +6925,6 @@ dependencies = [
  "tokio",
  "toml 1.2.1+spec-1.1.0",
  "tracing",
- "usvg",
  "uuid",
  "zbus",
  "zenoh",

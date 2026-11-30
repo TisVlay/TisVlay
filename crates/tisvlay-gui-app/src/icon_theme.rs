@@ -20,6 +20,16 @@ pub(crate) fn load_color_icon(names: &[&str]) -> slint::Image {
     load(names, Variant::Color)
 }
 
+/// Load the mark for how a TV's automation stands: the theme's glyph in
+/// the mark's own color, as the tray draws it, so the window and the
+/// tray show one mark. Where the theme hasn't a glyph that can be
+/// recolored, the theme's own is shown as it is.
+pub(crate) fn load_mark(mark: tisvlay_icons::mark::Mark) -> slint::Image {
+    mark.svg(false)
+        .and_then(|svg| slint::Image::load_from_svg_data(svg.as_bytes()).ok())
+        .unwrap_or_else(|| load(mark.names(), mark.form()))
+}
+
 /// Resolve then load. Returns the default empty image on total miss or a
 /// Slint decode failure; Slint draws nothing for an empty source so the
 /// layout degrades gracefully to label-only.
