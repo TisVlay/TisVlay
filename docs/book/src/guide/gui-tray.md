@@ -45,7 +45,7 @@ Create, rename, duplicate, and delete profiles, and edit what each event does, i
 
 ### Settings
 
-The **Settings** page controls the tray's desktop [notifications](#notifications) and has a **Send test notification** button to check that your desktop's notification system works. If the tray service isn't running, the switches are dimmed and a banner says so. Its **COUCH MODE** group sets how the window behaves on a TV across the room; see [From a remote or gamepad](#from-a-remote-or-gamepad).
+The **Settings** page starts with the tray's desktop [notifications](#notifications): a switch for each kind, and a **Send test notification** button under them to check that your desktop's notification system works. If the tray service isn't running, the switches are dimmed and a banner says so. Its **COUCH MODE** group, below, sets how the window behaves on a TV across the room; see [From a remote or gamepad](#from-a-remote-or-gamepad).
 
 ![The Settings page](../docs/screenshots/settings_pane.png)
 
