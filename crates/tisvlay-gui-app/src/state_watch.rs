@@ -749,7 +749,7 @@ fn profile_row_into_slint(raw: ProfileRowRaw) -> ProfileRow {
 /// that no longer exist. The repeater fires `row_changed` /
 /// `row_added` / `row_removed` signals — never a model reset — so
 /// child widgets survive across pushes.
-fn sync_vec_model<T: Clone + 'static>(
+pub(crate) fn sync_vec_model<T: Clone + 'static>(
     current: &ModelRc<T>,
     new_rows: Vec<T>,
     fallback: impl FnOnce(ModelRc<T>),

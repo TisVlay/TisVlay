@@ -176,11 +176,14 @@ pub(crate) fn fill_picked_tv_name(wizard: &PairingWizard<'_>, default: &str) {
 }
 
 /// Push `entries` into the wizard's `discovered` Slint model.
-/// Caller has already locked + mutated `entries`; this just rebuilds
-/// the visible view from the updated source-of-truth.
+/// Caller has already locked + mutated `entries`; this brings the
+/// visible rows up to date in the model they are already in, so a TV
+/// found while a row has focus adds its row and leaves the others be.
 pub(crate) fn publish_wizard_entries(wizard: &PairingWizard<'_>, entries: &[WizardEntry]) {
     let rows: Vec<WizardDiscoveredTv> = entries.iter().map(WizardEntry::to_slint).collect();
-    wizard.set_discovered(ModelRc::new(VecModel::from(rows)));
+    crate::state_watch::sync_vec_model(&wizard.get_discovered(), rows, |model| {
+        wizard.set_discovered(model);
+    });
 }
 
 /// Clear all wizard state and close the wizard. Also bumps the
@@ -948,6 +951,20 @@ mod tests {
         assert!(discovered.access_warning);
         let manual = rows.row_data(1).expect("manual row is projected");
         assert_eq!(manual.brand, "mock");
+
+        // A TV found later joins the model the rows are already in: a
+        // new model would have every row made again, and the one with
+        // focus lost.
+        let mut more = entries;
+        more.push(WizardEntry {
+            id: "late-1".into(),
+            name: "Late TV".into(),
+            vendor: "mock".into(),
+            ..Default::default()
+        });
+        publish_wizard_entries(&wizard, &more);
+        assert!(wizard.get_discovered() == rows, "the model stays");
+        assert_eq!(rows.row_count(), 3);
         assert!(manual.source_label.is_empty());
         assert!(!manual.access_warning);
     }
