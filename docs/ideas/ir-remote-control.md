@@ -25,6 +25,16 @@ A Flirc USB gen 2 (USB `20a0:0006`, firmware v4.10.7, SKU "Flirc 2.0 [dori]") on
 - **Sending is raw HID alone.** `flirc_util` opened the dongle's first hidraw interface and no USB device node, so a unit's `DeviceAllow` needs hidraw only. The nodes are root's by default: a udev rule gives them to the daemon's group (`SUBSYSTEM=="hidraw", ATTRS{idVendor}=="20a0", ATTRS{idProduct}=="0006"`).
 - **The dongle has no keys recorded,** so it types nothing at the desktop when it sees a remote.
 
+### Without Flirc's tool
+
+`crates/tisvlay-ir` is a bench probe, `tisvlay-ir-probe`, and nothing depends on it: it is no backend. It encodes a NEC frame itself, holds LG's codes as a closed list, and speaks the dongle's command protocol over its hidraw node as `flirc-rs` describes it, with no dependency beyond the standard library for the device. On the same bench it read the firmware's version, stepped the C3's volume and switched its input to HDMI 2 and back, each read back through the daemon.
+
+- **The protocol is small:** a `getversion`, then an `irtranset` header (the count of timings, the gap, the frames) and the timings in `irtransraw` reports of 52 bytes. A NEC frame is three of those.
+- **The gap's unit depends on the firmware:** milliseconds from 4.10, microseconds before, so a backend reads the version first.
+- **The dongle answers before it has sent.** A send of four frames returned in 0.2 s, and the frames take about twice that to leave the LED. A backend waits out the burst itself before the next send, since the dongle doesn't say when it is done.
+- **A read of a hidraw node blocks,** so the probe reads on a thread. A backend would read it through tokio.
+- **`irp` isn't needed for NEC,** which is twenty lines. It earns its place with the protocols the kernel can't encode and with Pronto codes.
+
 ## Open questions
 
 ### The backend model
@@ -59,4 +69,4 @@ The first session settled that the C3 honors the discrete codes, that they take 
 - Whether three repeats are enough for a discrete code, and how the spacing matters.
 - Whether a C3 or G4 drops HDMI hotplug or changes its EDID in a longer standby on this GPU. It didn't in 39 s.
 - The same on a G4.
-- The dongle spoken to without Flirc's tool: the four transmit commands `flirc-rs` documents, from Rust.
+- How long the dongle takes to send a transmission, measured, so a backend knows how long to wait before the next.

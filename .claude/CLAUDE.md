@@ -33,6 +33,8 @@ tisvlay/
 │   │                             # (Coalescer/ReconcilerMap, profile refs)
 │   ├── tisvlay-lg/                # LG WebOS vendor implementation (SSAP over wss)
 │   ├── tisvlay-cec/               # HDMI-CEC vendor implementation (linux-cec)
+│   ├── tisvlay-ir/                # IR bench probe (unpublished, an experiment): NEC frames,
+│   │                             # LG's codes, a Flirc USB over hidraw; no backend yet
 │   ├── tisvlay-ssdp/              # SSDP multicast transport (LG discovery)
 │   ├── tisvlay-mock/              # In-memory mock backend (always registered, unpublished)
 │   ├── tisvlay-icons/             # freedesktop icon-theme resolution (GUI and tray), and the
