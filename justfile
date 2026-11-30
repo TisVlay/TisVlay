@@ -277,6 +277,30 @@ docs-serve:
     mdbook-mermaid install docs/book
     mdbook serve docs/book --open
 
+# The real window, filled from made-up state and drawn off screen by
+# Slint's software renderer: no display, no daemon, nobody at the mouse.
+# The fonts and the icon theme are this machine's, so nothing in CI makes
+# or compares the pictures. The tray's two are another recipe's.
+#
+# Make the user guide's screenshots of the settings window
+[group('docs')]
+docs-screenshots:
+    cargo run --package tisvlay-gui-app --features screenshots --bin tisvlay-screenshots -- docs/screenshots
+
+# What the desktop draws of the tray isn't the tray's to draw off screen,
+# so these come from a real panel: a NixOS virtual machine with a Plasma
+# session, TisVlay as its module installs it, and TVs on the mock backend
+# (packaging/nix/shots-tray.nix). It wants KVM, and its first build
+# fetches a desktop. The result also holds the icon in each state.
+#
+# Make the user guide's screenshots of the tray
+[group('docs')]
+docs-tray-shots:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shots="$(nix build --no-link --print-out-paths .#tray-shots)"
+    install -m 644 "$shots"/system_tray_{hover,menu}.png docs/screenshots/
+
 # Regenerate every generated partial from the code it documents.
 [group('docs')]
 docs-gen:
@@ -298,7 +322,7 @@ cov_baseline_lines := "84"
 # Exclude separate test infrastructure crates/files from coverage reports.
 # Inline #[cfg(test)] modules share source files with production and remain
 # in the llvm-cov denominator; see docs/testing.md.
-cov_exclude := "--ignore-filename-regex '(tisvlay-(test|mock)/|test_server)'"
+cov_exclude := "--ignore-filename-regex '(tisvlay-(test|mock)/|test_server|tisvlay-gui-app/src/(screenshots|bin/screenshots)\\.rs)'"
 
 # Where `_cov-collect` records the test run's exit status, so the report
 # recipes can still render coverage after a failure and then exit with it.

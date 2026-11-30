@@ -43,3 +43,16 @@ The rules below were each learned by getting it wrong first. The reasons are her
 - **Why mdBook:** it's a single Rust binary in nixpkgs, with no Python toolchain to add. Reconsider it if the guide ever needs versioned or translated docs.
 - **A new preprocessor** has to be installed in three places: `flake.nix`, the `docs` job in `.github/workflows/ci.yml`, and `.config/.readthedocs.yaml`. Keep their versions in step.
 - **The release version partial** comes from the workspace `Cargo.toml`: `just release-bump` regenerates it with the bump, and `just docs-gen-check` fails if it's stale. It assumes `main`'s version equals the latest release, which is untrue from a release PR's merge until that release is published.
+
+## Screenshots
+
+The window's pictures under `docs/screenshots/` are made by a command, not taken by hand: `just docs-screenshots` writes all eight. Make them again whenever the window changes, and commit them with the change.
+
+- **How:** `tisvlay-screenshots` is a second binary of the window's crate (`crates/tisvlay-gui-app/src/screenshots.rs`). It builds the real window on a platform of its own, fills it from made-up state as the window's tests fill theirs, draws it off screen with Slint's software renderer at twice the density, and writes PNG files. No display, no daemon, nobody at the mouse.
+- **A new picture** is a `Shot` in that file's table: its file name, a dark or light scheme, an accent color and a view. A view the tool can't show yet needs its made-up state added there.
+- **The made-up state** has one TV for each way a TV's automation can stand, and a profile of each kind beside the default ones. No picture shows a real address or serial number.
+- **Built only with the `screenshots` feature,** so the shipped window has no software renderer. The feature also brings in `i-slint-core`, pinned to the release `slint` is: a platform made outside Slint has no public way to say dark or light. The license bundle is made with every feature on, so it names the software renderer too (`packaging/licensing/about.toml`).
+- **Not compared in CI:** the fonts and the icon theme are the machine's, so two machines don't make the same bytes. The tool is kept out of the coverage figure, being run and looked at, not tested.
+- **The pictures are 1440 by 960,** the window's 720 by 480 at twice the density, with no title bar: a window drawn off screen has none.
+- **The tray's two** (`system_tray_menu.png`, `system_tray_hover.png`) are the desktop's drawing, not the tray's, so that tool can't make them. `just docs-tray-shots` does, from a real panel: a NixOS virtual machine with a Plasma session logged in, TisVlay as its module installs it, and TVs on the mock backend (`packaging/nix/shots-tray.nix`). The machine's pointer is placed and clicked from outside, the icon found on the screen by its mark's green, and each picture cut to the panel's corner with the flat wallpaper taken out. It wants KVM, and its first build fetches a desktop. Its result also holds the icon when paused, unreachable and with no daemon, which the guide doesn't use yet.
+- **To look at a state on your own panel,** `just tray-stage <state>` sets it up beside your own tray.
