@@ -115,7 +115,7 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 ## Deviations
 
-- **The window's glyphs are the theme's symbolic ones, tinted,** not the files the tray composes: the window draws an image in one color, so the warning's is a symbolic warning glyph where the tray's is the theme's colored sign with its symbol kept white.
+- **The window's glyphs are the tray's marks, from one table.** They were first the theme's symbolic glyphs, tinted by the window, which draws an image in one color: Breeze has no symbolic warning sign, and its next warning glyph, a cloud with a mark, was nothing like the tray's triangle. The recoloring that keeps a sign's white symbol, and the glyph and color for each state, moved from the tray into `tisvlay-icons` (`compose`, `mark`), and the window loads each mark already in its color. The word beside it keeps the window's own theme color.
 - **The Automation line's one stop is its help,** so Up and Down in a TV's detail pass through it between Power and Managed.
 - **The sidebar's TV rows aren't Tab stops.** They are on the rail, for Up and Down between About and Reload, and Tab still crosses the sidebar by its one stop. CtrlAssist made its rows one Tab stop among them.
 - **More managed TVs than the sidebar has room for** aren't scrolled: the rows push Reload and the services' dots down. Not looked at with more than a few.
