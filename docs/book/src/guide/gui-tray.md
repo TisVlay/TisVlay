@@ -76,7 +76,7 @@ Under Plasma Bigscreen, a gamepad's D-pad, Cross and Circle are the arrows, OK a
 
 The tray applet starts with your graphical session. Click its icon for a menu with one submenu per TV, and a **Settings** entry that opens the window. The icon is in color while the service is running and at least one TV is connected, and a flat monochrome glyph otherwise. Each TV's own menu entry also has an icon showing whether it's connected and automated, connected but not automated, or disconnected.
 
-![The tray menu, with the Office TV's submenu open](../docs/screenshots/system_tray_menu.png)
+![The tray menu, with a TV's submenu open](../docs/screenshots/system_tray_menu.png)
 
 > **GNOME users:** vanilla GNOME (Fedora and others) ships no system-tray host, so the icon won't appear until you install the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/) (`gnome-shell-extension-appindicator`; the `.deb` and `.rpm` suggest it, and Ubuntu bundles its own). Without it the tray still runs: notifications work and the window is unaffected. Only the icon and menu are missing. KDE Plasma needs nothing.
 
