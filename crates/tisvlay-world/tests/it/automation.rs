@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use support::*;
 use tisvlay_core::SystemProfileConfig;
-use tisvlay_world::{Command, InEvent, ProfileRecord, SystemEvent, WireEffect, WorldClient};
+use tisvlay_world::{Command, InEvent, ProfileRecord, Reply, SystemEvent, WireEffect, WorldClient};
 use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
@@ -32,8 +32,8 @@ async fn a_blank_that_doesnt_take(
     client: &WorldClient,
     id: Uuid,
     from_profile: bool,
+    t0: Instant,
 ) {
-    let t0 = Instant::now();
     client.tick(t0);
     if from_profile {
         client.send(InEvent::System {
@@ -220,7 +220,7 @@ async fn a_profiles_failed_action_breaks_until_one_takes() {
     let (mut effects, client, handle) = spawn_reactor();
     let id = add_connected_tv(&mut effects, &client, "mock://breaks").await;
     handle.set_screen_off_noop("mock://breaks", true);
-    a_blank_that_doesnt_take(&mut effects, &client, id, true).await;
+    a_blank_that_doesnt_take(&mut effects, &client, id, true, Instant::now()).await;
     wait_automation(&mut effects, "unresponsive").await;
 
     // Worse than paused: a stream arming the TV doesn't hide it.
@@ -247,6 +247,35 @@ async fn a_profiles_failed_action_breaks_until_one_takes() {
     wait_automation(&mut effects, "automated").await;
 }
 
+/// Any command the TV acknowledges ends it too, and so does unmanaging
+/// the TV, which starts clean when it is managed again.
+#[tokio::test]
+async fn an_acknowledged_command_or_unmanaging_ends_unresponsive() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let id = add_connected_tv(&mut effects, &client, "mock://acks").await;
+    handle.set_screen_off_noop("mock://acks", true);
+    a_blank_that_doesnt_take(&mut effects, &client, id, true, Instant::now()).await;
+    wait_automation(&mut effects, "unresponsive").await;
+    client.command(Command::SetVolume {
+        id,
+        level: 12,
+        reply: Some(Reply::new(70)),
+    });
+    wait_automation(&mut effects, "automated").await;
+
+    // The world's clock has moved on past the first try's ticks.
+    let later = Instant::now() + Duration::from_secs(10);
+    a_blank_that_doesnt_take(&mut effects, &client, id, true, later).await;
+    wait_automation(&mut effects, "unresponsive").await;
+    set_managed(&mut effects, &client, id, false).await;
+    set_managed(&mut effects, &client, id, true).await;
+    let seen = collect_until(&mut effects, |e| shows(e, "automated")).await;
+    assert!(
+        !seen.iter().any(|e| shows(e, "unresponsive")),
+        "managed again, the TV starts clean: {seen:#?}"
+    );
+}
+
 /// A person's action that doesn't take effect is answered to that person:
 /// it isn't for the TV's automation to say.
 #[tokio::test]
@@ -254,7 +283,7 @@ async fn a_persons_failed_action_doesnt_break() {
     let (mut effects, client, handle) = spawn_reactor();
     let id = add_connected_tv(&mut effects, &client, "mock://manual-fails").await;
     handle.set_screen_off_noop("mock://manual-fails", true);
-    a_blank_that_doesnt_take(&mut effects, &client, id, false).await;
+    a_blank_that_doesnt_take(&mut effects, &client, id, false, Instant::now()).await;
     assert_quiet(&mut effects, Duration::from_millis(300), |e| {
         shows(e, "unresponsive")
     })
