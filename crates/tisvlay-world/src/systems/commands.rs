@@ -447,8 +447,12 @@ pub(super) fn apply_managed(
     } else {
         // Managed gates automation, not connectivity:
         // the connection stays up so state remains live and manual
-        // control keeps working; only profile-driven actions stop.
-        commands.entity(entity).remove::<Managed>();
+        // control keeps working; only profile-driven actions stop. With
+        // them goes what a profile's last action left: the TV starts
+        // clean when it is managed again.
+        commands
+            .entity(entity)
+            .remove::<(Managed, ProfileIntent, Unresponsive)>();
     }
 }
 

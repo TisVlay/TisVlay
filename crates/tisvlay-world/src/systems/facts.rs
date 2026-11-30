@@ -83,7 +83,14 @@ pub(super) fn apply_backend_events(
         // one would hang its caller.
         if let BackendEvent::CommandDone { reply, result } = event {
             match result {
-                Ok(()) => reply_ok(&mut outbox, Some(*reply)),
+                Ok(()) => {
+                    // The TV did as it was told: whatever a profile's
+                    // last action left, it answers again.
+                    if let Some(entity) = index.get(tv) {
+                        action_took(&mut commands.entity(entity));
+                    }
+                    reply_ok(&mut outbox, Some(*reply));
+                }
                 Err(message) => reply_err(
                     &mut outbox,
                     Some(*reply),

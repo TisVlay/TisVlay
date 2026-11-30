@@ -115,6 +115,8 @@ CtrlAssist, whose code was started from this repository, did the like for its ru
 
 ## Deviations
 
+- **Any command the TV acknowledges ends Unresponsive,** a volume or an input change as much as a screen action or a power-on, and so does unmanaging the TV, which starts clean when managed again: both at the maintainer's word after the review. It was ended by a verified screen action or a landed wake alone, and came back with a TV managed again.
+- **Left for QA:** a TV switched off at the mains is Unresponsive each time a profile tries to wake it, where Unreachable might read truer for a wake that got no answer at all.
 - **A TV in an outage is Unreachable too,** found in a review of the branch: a TV whose link dropped unannounced, with its route still there, is redialed without end and refuses an off meanwhile, and it read as Automated, since only a route or a device known gone counted. A TV that announced its standby and dropped its link, as a network TV does, is still neither: a wake reaches it.
 - **The sidebar's TV rows are one Tab stop among them,** at the maintainer's word after trying them: the row with focus, or the first managed TV's while none has. They were on the arrows' rail alone.
 - **The window's glyphs are the tray's marks, from one table.** They were first the theme's symbolic glyphs, tinted by the window, which draws an image in one color: Breeze has no symbolic warning sign, and its next warning glyph, a cloud with a mark, was nothing like the tray's triangle. The recoloring that keeps a sign's white symbol, and the glyph and color for each state, moved from the tray into `tisvlay-icons` (`compose`, `mark`), and the window loads each mark already in its color. The word beside it keeps the window's own theme color.
