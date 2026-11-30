@@ -54,7 +54,6 @@ Deferred-work index. Each entry is a self-contained spec with rationale, path fo
 - ["Open logs" affordance](open-logs-affordance.md)
 - [Re-enable Slint `accessibility` feature once upstream blockers clear](re-enable-slint-accessibility.md)
 - [Theme-icon upgrade for the default-profile indicator](profile-default-emblem-theme-icon.md)
-- [List rows updated in place, so focus and scroll survive a change (from CtrlAssist)](gui-list-rows-in-place.md)
 - [Optional help on the shared `Group` widget (from CtrlAssist)](gui-group-help.md)
 - [The tray's scroll wheel counted in notches (from CtrlAssist)](tray-scroll-wheel-notches.md)
 - [Ids of their own for a detail's hidden copy (from CtrlAssist)](gui-hidden-copy-focus-ids.md)
