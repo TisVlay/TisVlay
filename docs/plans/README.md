@@ -26,6 +26,4 @@ When a plan is in flight, list it here with a one-line summary of the work it co
 
 > - [`example-feature.md`](example-feature.md) — short description of what's landing and why a multi-commit PR benefits from an upfront design doc.
 
-- [`tv-standing.md`](tv-standing.md) — a standing per TV (unresponsive, unreachable, paused, automated, unmanaged) that the daemon publishes and the tray, window and CLI show; a wire change with open design questions.
-
 Remove the entry when the plan retires and its file deletes (per Convention above). Git history is the archive — no need to maintain a retired-plans list here.

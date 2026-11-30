@@ -98,9 +98,9 @@ Vanilla GNOME has no system-tray host. See [GUI & Tray](../guide/gui-tray.md#tra
 
 ## Automation does nothing
 
-Work through these in the app:
+Start with what the app says: on the TV's page, **STATUS → Automation** sums up [how its automation stands](../guide/automation.md#how-a-tvs-automation-stands) and why. **Paused**, **Unreachable** and **Unresponsive** each name what is in the way. If it says **Automated** and still nothing happens, or **Unmanaged**, work through these:
 
-1. **The TV must be managed.** On its page, the **Managed** switch under **STATUS** must be on. (The TV list shows **Unmanaged** in amber if it isn't.)
+1. **The TV must be managed.** On its page, the **Managed** switch under **STATUS** must be on. (The TV list shows **Unmanaged** if it isn't.)
 2. **The Session dot must be green.** Lock and idle events come from the per-user session service.
 3. **Check what the TV's profiles say.** The **PROFILES** group on its page shows which system and user profile it uses; use the pencil to see what each event does. A system profile's **Automate when** setting can limit automation to when the TV is on your PC's input; see [Which TVs react](../guide/automation.md#which-tvs-react).
 4. **Did you stream in remotely?** Wake actions are held back on purpose while a stream has the TV armed. The tray shows **Stream active**; see [Streaming](../guide/streaming.md).

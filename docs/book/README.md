@@ -26,7 +26,7 @@ The rules below were each learned by getting it wrong first. The reasons are her
 
 | Fact | Page |
 |---|---|
-| Profile semantics, inheritance, the automation gate, event meanings | Automation |
+| Profile semantics, inheritance, the automation gate, event meanings, how a TV's automation stands and its marks | Automation |
 | The file schema and reload rules | Configuration Files |
 | Stream behavior | Streaming |
 | Tray and window behavior | GUI & Tray |

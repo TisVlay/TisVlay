@@ -4,6 +4,7 @@ Deferred-work index. Each entry is a self-contained spec with rationale, path fo
 
 ## Architecture
 
+- [Follow-ups to a TV's automation and its marks (a failed wake as unreachable, a notification for a state, the sidebar's rows scrolling)](automation-followups.md)
 - [Event-driven power-management redesign](event-driven-power-management.md)
 - [Greeter integration generalization (greetd+wlroots, non-NixOS; GDM shipped)](greeter-integration-generalization.md)
 - [TV-side power prevention (manage LG auto-off Luna settings)](tv-side-power-prevention.md)
