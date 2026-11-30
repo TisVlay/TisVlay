@@ -6,7 +6,7 @@ TisVlay has two desktop frontends: a **settings window** for setup and configura
 
 Launch **TisVlay** from your application menu. Launching it again focuses the existing window. The window follows your desktop's light or dark theme and accent color.
 
-The sidebar has four pages (**TVs**, **Profiles**, **Settings**, **About**) and, at the bottom:
+The sidebar has four pages (**TVs**, **Profiles**, **Settings**, **About**). Under them is a line for each managed TV, with the mark for [how its automation stands](./automation.md#how-a-tvs-automation-stands); click one to open that TV from any page. At the bottom:
 
 - **Reload**, which re-reads the configuration files from disk. You only need it if you edit them by hand; see [Hand-editing and reloading](./configuration.md#hand-editing-and-reloading). If a file can't be applied, a banner above the page names the file and the problem until you dismiss it or a later Reload succeeds.
 - Three status dots for the **Daemon**, **Session**, and **Tray** services. A filled dot means the service is running: green if it works with this window, amber if it's on a slightly different patch release (still compatible), red if it can't be used. A hollow dot means it isn't running.
@@ -20,13 +20,13 @@ Two banners can appear above any page:
 
 ### TVs
 
-The list on the left shows each TV with a green dot when it's connected, and whether it's **Managed**, **Automated** (managed, and currently being acted on), or **Unmanaged**. The header counts how many are connected, and the **+** button opens the wizard to [add a TV](../getting-started/pairing.md). Select a TV to see its details:
+The list on the left shows each TV with [how its automation stands](./automation.md#how-a-tvs-automation-stands): **Automated**, **Paused**, **Unreachable**, **Unresponsive** or **Unmanaged**, each with its mark. The header counts how many are automated, and the **+** button opens the wizard to [add a TV](../getting-started/pairing.md). A name too long for the list slides to show its end while the pointer or the focus ring is on its row. Select a TV to see its details; the two chips beside its name say whether it's connected and, again, how its automation stands.
 
 ![A TV's detail page, in the light theme](../docs/screenshots/tvs_pane_2.png)
 
 | Group | What it has |
 |-------|-------------|
-| **STATUS** | **Power on / Power off**, with the current state (including transitional states like *Warming up…*), and the **Managed** switch. |
+| **STATUS** | **Power on / Power off**, with the current state (including transitional states like *Warming up…*); **Automation**, with a sentence saying why it stands as it does (which input the TV is on, or what it's waiting for); and the **Managed** switch. |
 | **PROFILES** | The **System** and **User** profile this TV uses, with a pencil that jumps to that profile in the editor. See [Automation](./automation.md). |
 | **PICTURE** | **Backlight** and **Screen** (on/off). Turning the screen off blanks the panel while the TV stays powered. |
 | **AUDIO** | **Volume** and **Mute**. |
@@ -74,7 +74,9 @@ Under Plasma Bigscreen, a gamepad's D-pad, Cross and Circle are the arrows, OK a
 
 ## Tray applet (`tisvlay-tray`)
 
-The tray applet starts with your graphical session. Click its icon for a menu with one submenu per TV, and a **Settings** entry that opens the window. The icon is in color while the service is running and at least one TV is connected, and a flat monochrome glyph otherwise. Each TV's own menu entry also has an icon showing whether it's connected and automated, connected but not automated, or disconnected.
+The tray applet starts with your graphical session. Click its icon for a menu with one submenu per TV, and a **Settings** entry that opens the window.
+
+The icon is a display with a mark at its lower right for [how your TVs' automation stands](./automation.md#how-a-tvs-automation-stands), the one that most wants a look across all of them: a green play when all is well, down to a red warning sign. With no managed TV it's the display alone, and a red error sign means the service isn't running or is on another release. Each TV's own menu entry has the same mark by itself, dimmed while that TV is off, and a TV that isn't simply automated says why at the top of its submenu.
 
 ![The tray menu, with a TV's submenu open](../docs/screenshots/system_tray_menu.png)
 
@@ -92,7 +94,7 @@ A TV that is on and reachable offers:
 
 Controls a TV doesn't support are left out. A TV that is off or unreachable, including an HDMI-CEC TV in standby, offers only **Power On (Wake)**, **Profiles**, and **Manage**/**Unmanage**. If the service isn't running the menu says **Daemon unavailable**, with no TVs added it says **No TVs configured**, and right after an upgrade it may say **Version mismatch** and name both releases: see [Troubleshooting](../operations/troubleshooting.md#version-mismatch).
 
-**Hover** over the icon for a summary of each TV.
+**Hover** over the icon for a summary of each TV: its volume and backlight, and how its automation stands where it isn't simply automated.
 
 ![The tray tooltip, listing each TV's volume and backlight](../docs/screenshots/system_tray_hover.png)
 
@@ -102,7 +104,7 @@ While a stream has any TV armed, the menu shows a read-only **Stream active** li
 
 ## Notifications
 
-The tray shows desktop notifications for changes that happen while it's running (not for the state it finds when it starts). Each category can be switched on or off under **Settings → NOTIFY ME ABOUT**, and all are on by default:
+The tray shows desktop notifications for changes that happen while it's running (not for the state it finds when it starts). Each has the tray's display for its icon, with a mark for what happened: a plug for a connection, a link for pairing, a power sign for a wake, in green when it went well and red when it didn't. Each category can be switched on or off under **Settings → NOTIFY ME ABOUT**, and all are on by default:
 
 | Setting | Notifies you when |
 |---------|-------------------|

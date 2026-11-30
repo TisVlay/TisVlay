@@ -101,7 +101,7 @@ For an event to do anything to a TV, three things must agree:
 
 Manual actions from the app, the tray, or the command line always run, regardless.
 
-| Managed | Automate when | TV on its primary input? | Automated? |
+| Managed | Automate when | TV on its primary input? | Do events reach it? |
 |:-------:|:-------------:|:------------------------:|:----------:|
 | no | any | any | no |
 | yes | `always` | any | **yes** |
@@ -114,6 +114,22 @@ Manual actions from the app, the tray, or the command line always run, regardles
 ### Streams
 
 A separate gate applies on top: while a stream has a TV armed, wake actions are suppressed unless the event's stream toggle is set to fire. It's independent of **Automate when**. The rules are in [Streaming](./streaming.md#what-it-does-when-armed).
+
+## How a TV's automation stands
+
+TisVlay sums up, for each TV, whether its profiles can do their job right now, in one of five words. The window, the tray and the command line all show the same one, with the same mark and color.
+
+| It says | Mark | Meaning | What to do |
+|---------|------|---------|------------|
+| **Automated** | Green play | The profiles act on this TV, and nothing is in the way. | Nothing. |
+| **Paused** | Blue pause | The automation is standing down on purpose: a stream has the TV armed, or the TV is on another input than its primary and **Automate when** leaves it alone there. | Nothing; it resumes by itself when the stream ends or the TV is back on its input. |
+| **Unreachable** | Amber disconnected plug | The TV is waiting for its network or its adapter, or dropped its connection while it was on and isn't answering, so the next action can't reach it. A TV that is simply off isn't unreachable: a wake reaches it. | It's tried again until it answers. See [A TV shows Disconnected](../operations/troubleshooting.md#a-tv-shows-disconnected) if it stays that way. |
+| **Unresponsive** | Red warning sign | The last action a profile took on this TV was sent and didn't take effect: a screen that stayed lit, a wake the TV didn't act on. | It clears when the next action on the TV works, yours or a profile's: changing its volume from the tray is enough. Turning **Managed** off and on clears it too. If it keeps coming back, see [Troubleshooting](../operations/troubleshooting.md). |
+| **Unmanaged** | The display alone | The TV's **Managed** switch is off, so its profiles don't act on it. | Turn **Managed** on if you want it automated. |
+
+When more than one applies, the one that most wants a look wins: Unresponsive, then Unreachable, then Paused. An unmanaged TV is never any of them.
+
+Only an action a profile took makes a TV Unresponsive. When something you asked for yourself fails, the window, the tray or the command line tells you there and then.
 
 ## How profiles resolve
 
