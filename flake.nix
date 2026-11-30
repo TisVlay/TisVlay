@@ -87,6 +87,14 @@
               parts = builtins.length (builtins.splitVersion floor);
             in
             pkgs.rust-bin.stable.${if parts == 2 then "${floor}.0" else floor}.minimal;
+
+          # The tray's pictures for the user guide, from a Plasma session in
+          # a virtual machine. Not a check: it is built when the pictures
+          # are wanted (`just docs-tray-shots`).
+          tray-shots = pkgs.callPackage ./packaging/nix/shots-tray.nix {
+            package = self.packages.${system}.tisvlay;
+            module = self.nixosModules.default;
+          };
         };
 
         # NixOS VM test: boots a VM with services.tisvlay.enable = true

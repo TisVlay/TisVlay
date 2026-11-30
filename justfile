@@ -287,6 +287,20 @@ docs-serve:
 docs-screenshots:
     cargo run --package tisvlay-gui-app --features screenshots --bin tisvlay-screenshots -- docs/screenshots
 
+# What the desktop draws of the tray isn't the tray's to draw off screen,
+# so these come from a real panel: a NixOS virtual machine with a Plasma
+# session, TisVlay as its module installs it, and TVs on the mock backend
+# (packaging/nix/shots-tray.nix). It wants KVM, and its first build
+# fetches a desktop. The result also holds the icon in each state.
+#
+# Make the user guide's screenshots of the tray
+[group('docs')]
+docs-tray-shots:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shots="$(nix build --no-link --print-out-paths .#tray-shots)"
+    install -m 644 "$shots"/system_tray_{hover,menu}.png docs/screenshots/
+
 # Regenerate every generated partial from the code it documents.
 [group('docs')]
 docs-gen:

@@ -15,6 +15,7 @@ Everything in the TisVlay app is also available from a terminal with the `tisvla
 | **Backlight**, **Volume**, **Mute** | `tisvlay backlight`, `tisvlay volume`, `tisvlay mute` |
 | **Current** input / **Primary** input | `tisvlay input`, `tisvlay primary-input` |
 | **Managed** switch | `tisvlay managed <id> on\|off` |
+| **Automation**, and the mark beside a TV | `tisvlay automation <id>` |
 | **PROFILES** dropdowns | `tisvlay system-profile`, `tisvlay user-profile` |
 | **Profiles** page | `tisvlay profile system …`, `tisvlay profile user …` |
 | **CONFIG** (edit a TV) | `tisvlay config` |
