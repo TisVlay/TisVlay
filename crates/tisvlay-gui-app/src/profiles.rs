@@ -982,7 +982,7 @@ enum SystemOrUser {
     User(UserProfileBody),
 }
 
-struct PreparedEditorRows {
+pub(crate) struct PreparedEditorRows {
     main: Vec<ProfileFieldRaw>,
     from_tv: Vec<ProfileFieldRaw>,
     stream: Vec<ProfileFieldRaw>,
@@ -990,7 +990,7 @@ struct PreparedEditorRows {
     same_profile: bool,
 }
 
-fn prepare_editor_rows(
+pub(crate) fn prepare_editor_rows(
     state: &mut ProfileEditorState,
     kind: EditorKind,
     uuid: Uuid,
@@ -1041,30 +1041,33 @@ fn push_editor_rows(
     let mut state = editor.lock();
     let prepared = prepare_editor_rows(&mut state, kind, uuid);
 
-    on_ui(&app_weak, move |app| {
-        let profiles = app.global::<Profiles>();
-        push_card_model(
-            profiles.get_editor_fields(),
-            prepared.main,
-            prepared.same_profile,
-            |m| {
-                profiles.set_editor_fields(m);
-            },
-        );
-        push_card_model(
-            profiles.get_editor_from_tv_fields(),
-            prepared.from_tv,
-            prepared.same_profile,
-            |m| profiles.set_editor_from_tv_fields(m),
-        );
-        push_card_model(
-            profiles.get_editor_stream_fields(),
-            prepared.stream,
-            prepared.same_profile,
-            |m| profiles.set_editor_stream_fields(m),
-        );
-        profiles.set_editor_can_reset_all(prepared.can_reset_all);
-    });
+    on_ui(&app_weak, move |app| show_editor_rows(&app, prepared));
+}
+
+/// Put prepared rows into the editor's cards, on the event loop's thread.
+pub(crate) fn show_editor_rows(app: &AppWindow, prepared: PreparedEditorRows) {
+    let profiles = app.global::<Profiles>();
+    push_card_model(
+        profiles.get_editor_fields(),
+        prepared.main,
+        prepared.same_profile,
+        |m| {
+            profiles.set_editor_fields(m);
+        },
+    );
+    push_card_model(
+        profiles.get_editor_from_tv_fields(),
+        prepared.from_tv,
+        prepared.same_profile,
+        |m| profiles.set_editor_from_tv_fields(m),
+    );
+    push_card_model(
+        profiles.get_editor_stream_fields(),
+        prepared.stream,
+        prepared.same_profile,
+        |m| profiles.set_editor_stream_fields(m),
+    );
+    profiles.set_editor_can_reset_all(prepared.can_reset_all);
 }
 
 /// Push one card's rows into its Slint model. Updates in place when
