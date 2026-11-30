@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/TisVlay/TisVlay/compare/tisvlay-v0.7.0...tisvlay-v0.8.0) - 2026-11-30
+
+### Added
+
+- `TvInfo::automation`, a TV's automation as the daemon derives it
+
+### Changed
+
+- [**breaking**] `TvInfo::automated` is `TvInfo::eligible`
+
+### Fixed
+
+- *(sdk)* queue what a subscription delivers without bound
+
 ## [0.7.0](https://github.com/TisVlay/TisVlay/compare/tisvlay-v0.6.0...tisvlay-v0.7.0) - 2026-11-17
 
 ### Added

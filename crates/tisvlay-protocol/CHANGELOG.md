@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/TisVlay/TisVlay/compare/tisvlay-protocol-v0.7.0...tisvlay-protocol-v0.8.0) - 2026-11-30
+
+### Added
+
+- a TV's automation on `meta/config`: `automated`, `paused`, `unreachable`, `unresponsive` or `unmanaged`, derived by the daemon
+- [**breaking**] the `set-screen` and `power-on` requests say whether a profile asked (`from_profile`)
+
+### Changed
+
+- [**breaking**] `meta/config`'s `automated` flag is `eligible`
+
 ## [0.7.0](https://github.com/TisVlay/TisVlay/compare/tisvlay-protocol-v0.6.0...tisvlay-protocol-v0.7.0) - 2026-11-17
 
 ### Added
