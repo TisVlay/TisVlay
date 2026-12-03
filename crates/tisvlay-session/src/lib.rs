@@ -180,8 +180,9 @@ pub struct SessionStack {
     /// the test Rig both report through it.
     pub stream: StreamClient,
     /// Resolved user idle timeouts as `(locked, unlocked)` seconds —
-    /// each the min enabled across eligible TVs, 0 = disabled — the
-    /// wayland idle adapter re-registers on change.
+    /// each the min enabled across eligible TVs, 0 = disabled. The idle
+    /// adapter re-registers its watch on every send: a changed value, or
+    /// the same one again when the desk locks or unlocks.
     pub idle_timeouts: watch::Receiver<(u64, u64)>,
     /// Shared lock state: the lock watcher writes it (`LockedHint` seed +
     /// edges), the idle adapter's lock-wake policy reads it, and the core
@@ -1013,13 +1014,22 @@ impl Core {
             // under the timeout that opened it. A lock from the keyboard
             // follows activity, which closed it already; one with no
             // input behind it (a remote lock, the TV's power key locking
-            // the PC) leaves a desk nobody is at.
+            // the PC) leaves a desk nobody is at, and the locked rule,
+            // counting from this lock, opens it.
             SessionEvent::Lock => {}
             // Anything else is someone at the desk.
             _ => {
                 self.idle_fired = None;
                 self.drift_at.clear();
             }
+        }
+        // Each idle rule applies to one lock state, and a rule that idled
+        // under the other one said nothing: its edge is spent, and the
+        // watch won't repeat it for a desk nobody touches. So the lock
+        // state changing starts the rules over, and the one that now
+        // applies counts its timeout from here.
+        if matches!(event, SessionEvent::Lock | SessionEvent::Unlock) {
+            self.idle_tx.send_modify(|_| {});
         }
         // Post-stream return watch: a disconnect arms it (the next local
         // presence pulse wakes the panel the disconnect left dark); every
@@ -1660,17 +1670,45 @@ const WATCH_RETRY: Duration = Duration::from_secs(5);
 ///   `Idled`/`Resumed` edges fire `IdleTimeout`/`IdleResume` while
 ///   unlocked.
 ///
-/// Timeouts re-register on change; registration failures retry (the
-/// compositor may be restarting). A fresh watch starts out not idle, so a
+/// The watch re-registers when the timeouts change and when the desk locks
+/// or unlocks, so the rule a lock state brings into force counts from that
+/// edge instead of having idled, unheard, under the other state.
+/// Registration failures retry (the compositor may be restarting). A fresh
+/// watch starts out not idle, so a
 /// re-registration while the user is away would lose the unlocked rule's
 /// `Resumed`; the always-on probe sends that `IdleResume` instead.
 /// Runs until the client closes.
 pub async fn idle_adapter(
-    mut timeouts: watch::Receiver<(u64, u64)>,
+    timeouts: watch::Receiver<(u64, u64)>,
     client: SessionClient,
     is_locked: Arc<AtomicBool>,
     local_return_armed: Arc<AtomicBool>,
 ) {
+    idle_adapter_on(
+        start_idle_watch,
+        timeouts,
+        client,
+        is_locked,
+        local_return_armed,
+    )
+    .await;
+}
+
+/// [`idle_adapter`] over a given idle transport: `start` attaches a watch
+/// for the notifications and returns its guard, or `None` while no
+/// transport is available.
+pub async fn idle_adapter_on<W, F>(
+    mut start: impl FnMut(
+        Vec<tisvlay_runtime::wayland::IdleNotification>,
+        mpsc::UnboundedSender<(u32, tisvlay_runtime::wayland::IdleTransition)>,
+    ) -> F,
+    mut timeouts: watch::Receiver<(u64, u64)>,
+    client: SessionClient,
+    is_locked: Arc<AtomicBool>,
+    local_return_armed: Arc<AtomicBool>,
+) where
+    F: Future<Output = Option<W>>,
+{
     let mut owed = OwedResume::default();
     loop {
         let (locked_secs, unlocked_secs) = *timeouts.borrow_and_update();
@@ -1689,7 +1727,7 @@ pub async fn idle_adapter(
         push_idle(LOCKED_IDLE_TAG, locked_secs);
         push_idle(UNLOCKED_IDLE_TAG, unlocked_secs);
         let (wl_tx, mut transitions) = mpsc::unbounded_channel();
-        let Some(_guard) = start_idle_watch(notifications, wl_tx).await else {
+        let Some(_guard) = start(notifications, wl_tx).await else {
             warn!("no idle transport available; retrying");
             tokio::select! {
                 changed = timeouts.changed() => {
