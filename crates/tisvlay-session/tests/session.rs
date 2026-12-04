@@ -19,8 +19,10 @@ use tisvlay_protocol::caller::{Caller, RpcError};
 use tisvlay_protocol::endpoint::{Unary, manager, user_profile, user_stream};
 use tisvlay_protocol::error::ErrorCode;
 use tisvlay_protocol::{bootstrap, keys, rpc};
+use tisvlay_runtime::wayland::{IdleNotification, IdleTransition};
 use tisvlay_session::sunshine::{Observation, StaticProbe};
 use tisvlay_session::{SessionEvent, SessionOptions, SessionStack, StreamReport};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 use zenoh::Session;
 use zenoh::handlers::FifoChannelHandler;
@@ -1859,7 +1861,7 @@ async fn the_locker_locks_the_seat_session() {
     let fake = tisvlay_test::fake_logind::FakeLogind::register(&service_conn)
         .await
         .expect("fake logind");
-    let (requests, rx) = tokio::sync::mpsc::unbounded_channel();
+    let (requests, rx) = mpsc::unbounded_channel();
     let locker_conn = bus.connect().await.expect("locker conn");
     tokio::spawn(tisvlay_session::run_locker(locker_conn, rx));
 
@@ -2238,4 +2240,173 @@ async fn a_backgrounded_sessions_idle_window_reblanks_nothing() {
             && payload_json(s)["state"] == "screenoff"
     })
     .await;
+}
+
+/// One watch the idle adapter attached on the fake transport: what it
+/// registered, and the channel its transitions arrive on.
+struct FakeWatch {
+    notifications: Vec<IdleNotification>,
+    transitions: mpsc::UnboundedSender<(u32, IdleTransition)>,
+}
+
+impl FakeWatch {
+    /// Report the rule registered at `timeout_ms` as idle.
+    fn idle(&self, timeout_ms: u32) {
+        let rule = self
+            .notifications
+            .iter()
+            .find(|n| n.timeout_ms == timeout_ms)
+            .expect("no rule registered at that timeout");
+        // A send to a watch the adapter has replaced is a compositor event
+        // for a destroyed notification: it goes nowhere.
+        let _ = self.transitions.send((rule.tag, IdleTransition::Idled));
+    }
+}
+
+/// Run the idle adapter against a fake transport, once the session has
+/// resolved a one-second locked timeout: each watch it attaches arrives on
+/// the returned channel, the first already taken as the second value.
+async fn fake_idle_adapter(rig: &Rig) -> (mpsc::UnboundedReceiver<FakeWatch>, FakeWatch) {
+    let mut timeouts = rig.stack.idle_timeouts.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        timeouts.wait_for(|(locked, _)| *locked == 1),
+    )
+    .await
+    .expect("locked idle timeout never resolved")
+    .expect("session core gone");
+    let (tx, mut watches) = mpsc::unbounded_channel();
+    tokio::spawn(tisvlay_session::idle_adapter_on(
+        move |notifications, transitions| {
+            let _ = tx.send(FakeWatch {
+                notifications,
+                transitions,
+            });
+            async { Some(()) }
+        },
+        rig.stack.idle_timeouts.clone(),
+        rig.stack.client.clone(),
+        rig.stack.is_locked.clone(),
+        rig.stack.local_return_armed.clone(),
+    ));
+    let first = next_watch(&mut watches).await;
+    (watches, first)
+}
+
+/// The next watch the adapter attaches; panics when it attaches none.
+async fn next_watch(watches: &mut mpsc::UnboundedReceiver<FakeWatch>) -> FakeWatch {
+    tokio::time::timeout(Duration::from_secs(5), watches.recv())
+        .await
+        .expect("the idle adapter attached no fresh watch")
+        .expect("idle adapter gone")
+}
+
+/// The locked rule's timeout in `fake_idle_adapter`'s rig.
+const LOCKED_RULE_MS: u32 = 1000;
+
+/// A lock with no input behind it (a stream's undo command locking the
+/// desk as it disconnects) lands on a desk already idle past the locked
+/// timeout. The locked rule idled while the desk was still unlocked, where
+/// it means nothing, so a watch kept across the lock never reports it
+/// again. The lock starts the rules over: the locked one counts from the
+/// lock, its idle timeout fires, and a panel that lights itself hours
+/// later is drift.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lock_on_an_idle_desk_still_idles() {
+    let rig = rig().await;
+    let tv = add_tv(&rig, "Den", "mock://idle-lock").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    let tap = history_sub(&rig.client, keys::session_event(&rig.site, "*")).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    create_and_assign(
+        &rig,
+        tv,
+        json!({ "name": "Idle lock", "locked_idle_timeout_seconds": 1 }),
+    )
+    .await;
+    let (mut watches, unlocked_watch) = fake_idle_adapter(&rig).await;
+
+    // Unlocked, and nobody at the desk: the locked rule idles and is
+    // ignored.
+    unlocked_watch.idle(LOCKED_RULE_MS);
+
+    // The lock, with no input before or after it. It blanks the TV.
+    rig.stack
+        .is_locked
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        rig.stack.client.send(SessionEvent::Lock),
+        "session core gone"
+    );
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+
+    // The rules start over at the lock, and the locked one idles again.
+    // Re-driven until the tap shows the idle timeout: the tap is a plain
+    // put, and a repeated idle timeout on a dark TV changes nothing.
+    let locked_watch = next_watch(&mut watches).await;
+    let idle_key = keys::session_event(&rig.site, "idle");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    'tapped: loop {
+        locked_watch.idle(LOCKED_RULE_MS);
+        let step = tokio::time::Instant::now() + Duration::from_millis(500);
+        while let Ok(Ok(sample)) = tokio::time::timeout_at(step, tap.recv_async()).await {
+            if sample.key_expr().as_str() == idle_key {
+                break 'tapped;
+            }
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the locked rule's idle timeout never reached the core"
+        );
+    }
+
+    // The panel lights itself; one grace period later it is dark again.
+    rig.mock
+        .inject_power_state("mock://idle-lock", tisvlay_core::PowerState::Active);
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "active"
+    })
+    .await;
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+}
+
+/// The mirror: an unlock with no input behind it starts the rules over
+/// too, so the unlocked one counts a full timeout from the unlock.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unlock_starts_the_idle_rules_over() {
+    let rig = rig().await;
+    let tv = add_tv(&rig, "Den", "mock://idle-unlock").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    create_and_assign(
+        &rig,
+        tv,
+        json!({ "name": "Idle unlock", "locked_idle_timeout_seconds": 1 }),
+    )
+    .await;
+    rig.stack
+        .is_locked
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (mut watches, _locked_watch) = fake_idle_adapter(&rig).await;
+
+    rig.stack
+        .is_locked
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        rig.stack.client.send(SessionEvent::Unlock),
+        "session core gone"
+    );
+    next_watch(&mut watches).await;
 }
