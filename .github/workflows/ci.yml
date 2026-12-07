@@ -156,7 +156,7 @@ jobs:
             cargo-nextest
             cargo-shear@1.14.0
             just
-            tombi@1.7.1
+            tombi@1.11.3
             typos@1.51.1
 
       - name: Cache

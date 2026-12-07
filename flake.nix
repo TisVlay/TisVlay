@@ -72,11 +72,10 @@
           # services.tisvlay.cec.pulse8.enable.
           pulse8-cec = pkgs.linuxPackages.callPackage ./packaging/nix/pulse8-cec.nix { };
 
-          # slint-viewer and slint-lsp at the workspace's slint version;
-          # nixpkgs' lag behind it. Exposed so the devShell and CI can share
-          # one definition.
+          # slint-viewer at the workspace's slint version; nixpkgs' lags
+          # behind it. Exposed so the devShell and CI can share one
+          # definition.
           slint-viewer = pkgs.callPackage ./packaging/nix/slint-viewer.nix { };
-          slint-lsp = pkgs.callPackage ./packaging/nix/slint-lsp.nix { };
 
           # The workspace's MSRV toolchain, for `just msrv`. The version is
           # read from Cargo.toml's `rust-version` (padded to x.y.z), so the
@@ -117,7 +116,6 @@
           let
             slintRuntimeLibs = pkgs.callPackage ./packaging/nix/slint-runtime.nix { };
             slintViewer = self.packages.${system}.slint-viewer;
-            slintLsp = self.packages.${system}.slint-lsp;
             # The same pinned cargo-about the package builds with, so the
             # dev shell's license bundle matches the shipped one.
             cargoAbout = pkgs.callPackage ./packaging/nix/cargo-about.nix { };
@@ -127,24 +125,6 @@
               hash = "sha256-PpflbxUL6/xwqeHw2OhPLcB1fi0VLbItzhdYkLqZuP0=";
             };
             cargoNfpm = pkgs.callPackage (import "${cargoNfpmSrc}/nix/package.nix") { };
-            # tombi (TOML formatter, `just fmt`) pinned to the version CI
-            # installs (`tombi@1.7.1` in ci.yml), so local and CI formatting
-            # can't disagree; nixpkgs lags behind. Bump both together, and
-            # drop this override once nixpkgs reaches the pin.
-            tombiSrc = pkgs.fetchFromGitHub {
-              owner = "tombi-toml";
-              repo = "tombi";
-              tag = "v1.7.1";
-              hash = "sha256-eeBtmMrkDWOADw7FMLLD8hYq5WYg/aFyATtYIMFYFk0=";
-            };
-            tombi = pkgs.tombi.overrideAttrs {
-              version = "1.7.1";
-              src = tombiSrc;
-              cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
-                src = tombiSrc;
-                hash = "sha256-YJLhWIwB3Y8836Rq4ahRzBSnhp7bH8w2/oXfRVTOPXg=";
-              };
-            };
           in
           pkgs.mkShell {
             packages =
@@ -160,11 +140,7 @@
                 # cargo-hack checks each feature in isolation (`just hack`);
                 # every other gate builds with --all-features.
                 cargo-hack
-                # nixpkgs' cargo-llvm-cov fails its own test suite (the
-                # instrumented test binaries segfault under nixpkgs' rustc),
-                # so the binary cache has no build of it; skip those tests.
-                # Drop the override once nixpkgs builds it again.
-                (pkgs.cargo-llvm-cov.overrideAttrs { doCheck = false; })
+                cargo-llvm-cov
                 cargo-nextest
                 # cargo-shear finds unused and misplaced dependencies
                 # (`just shear`) by parsing sources; no build needed.
@@ -175,29 +151,7 @@
                 # sbom-check` compares with it through rust-audit-info (and jq).
                 # release.yml installs the same versions.
                 cargo-auditable
-                # CycloneDX re-published the 0.5.10 tag after nixpkgs
-                # hashed it; the two trees differ only in upstream's own
-                # release tooling (its cargo-dist version), so take the
-                # tag's current hash. The lockfile, and so the vendor
-                # hash, didn't change. Drop the override once nixpkgs
-                # carries the new hash.
-                (
-                  let
-                    src = pkgs.fetchFromGitHub {
-                      owner = "CycloneDX";
-                      repo = "cyclonedx-rust-cargo";
-                      rev = "cargo-cyclonedx-0.5.10";
-                      hash = "sha256-Ne+oufpXfI19KwRjnBAPeSM65ja+5O26+Yl8e+DUsjM=";
-                    };
-                  in
-                  pkgs.cargo-cyclonedx.overrideAttrs {
-                    inherit src;
-                    cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
-                      inherit src;
-                      hash = "sha256-aUfygtpGleCpuetyJHGHzs8J5VFkrk996ZqmTYgTwEk=";
-                    };
-                  }
-                )
+                cargo-cyclonedx
                 rust-audit-info
                 jq
                 # uuidgen gives each SBOM its serial number (`just sbom`).
@@ -250,18 +204,21 @@
                 prek
                 # slint-lsp on $PATH so editor integrations (VSCode Slint
                 # extension, Helix, Neovim) pick up the system-provided LSP
-                # instead of failing to find a bundled binary, at the
-                # workspace's slint version (packaging/nix/slint-lsp.nix).
-                # Tracks slint-ui/slint#2577 (NixOS LSP discovery).
-                slintLsp
+                # instead of failing to find a bundled binary. nixpkgs' is at
+                # the workspace's slint version; an LSP older than the edition
+                # in the crate's `slint-project.json` can't read the project
+                # file. Tracks slint-ui/slint#2577 (NixOS LSP discovery).
+                slint-lsp
                 # slint-viewer at the workspace's slint version
                 # (packaging/nix/slint-viewer.nix) for headless `--check` /
                 # `--screenshot` during GUI work.
                 slintViewer
                 socat
                 tcpdump
-                # TOML formatter (`just fmt`; config in .config/tombi.toml),
-                # pinned above.
+                # TOML formatter (`just fmt`; config in .config/tombi.toml).
+                # ci.yml installs the same version (`tombi@<version>`), so
+                # local and CI formatting can't disagree: move that pin
+                # with a flake update that moves nixpkgs' tombi.
                 tombi
                 # Spell checker for code, docs and identifiers (`just typos`;
                 # config in .config/typos.toml).
