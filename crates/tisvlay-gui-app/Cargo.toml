@@ -81,7 +81,7 @@ tisvlay-tray = { workspace = true }
 zenoh = { workspace = true }
 # Headless Slint backend for element-tree tests; preliminary API, so
 # pinned exactly with slint.
-i-slint-backend-testing = "=1.19.0"
+i-slint-backend-testing = "=1.19.1"
 
 [lints]
 workspace = true
