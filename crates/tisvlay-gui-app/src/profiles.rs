@@ -1931,7 +1931,9 @@ fn snapshot_user_body(state: &ProfileEditorState, uuid: Uuid) -> anyhow::Result<
 /// Snapshots the cached body, applies `mutate`, then writes it back
 /// and caches what it wrote, so a second edit before the published
 /// echo builds on this one. The lock is held only for the snapshot and
-/// the cache write; the daemon round-trip happens between them.
+/// the cache write; the daemon round-trip happens between them, and no
+/// other edit of a system profile runs meanwhile (the window queues
+/// them), so no snapshot is taken with a write still out.
 async fn update_system_field(
     editor: &ProfileEditor,
     daemon: &DaemonClient,

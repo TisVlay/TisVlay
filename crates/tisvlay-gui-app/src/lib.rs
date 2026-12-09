@@ -76,7 +76,7 @@ use tisvlay::{
 };
 use tisvlay_core::DEFAULT_SYSTEM_PROFILE_UUID;
 use tisvlay_runtime::client::{Coalescer, ReconcilerMap};
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{Notify, RwLock, mpsc};
 use tracing::{debug, info, warn};
 
 use crate::state::StateSnapshot;
@@ -308,19 +308,44 @@ fn current_selection(app_weak: &slint::Weak<AppWindow>) -> Option<(EditorKind, u
     uuid::Uuid::parse_str(&uuid_str).ok().map(|u| (kind, u))
 }
 
-/// What a profile edit runs against: the editor cache and both clients.
+/// A profile edit waiting its turn in an [`edit_queue`].
+type EditJob = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// A queue that runs the edits sent to it one at a time, in the order
+/// they were sent. An edit writes its profile's whole body, built on the
+/// body the edit before it cached: run at once, two edits build on the
+/// same body and the later write drops the earlier one's field, and a
+/// run of steps on one field reaches the service in any order. Must be
+/// called inside the tokio runtime, which runs the queue's worker.
+fn edit_queue() -> mpsc::UnboundedSender<EditJob> {
+    let (edits, mut queued) = mpsc::unbounded_channel::<EditJob>();
+    tokio::spawn(async move {
+        while let Some(edit) = queued.recv().await {
+            edit.await;
+        }
+    });
+    edits
+}
+
+/// What a profile edit runs against: the editor cache, both clients, and
+/// a queue of edits for each service, so an edit waiting on one service
+/// holds up none for the other.
 #[derive(Clone)]
 struct ProfileEditCtx {
     editor: ProfileEditor,
     daemon: Arc<DaemonClient>,
     session: Arc<RwLock<Option<SessionClient>>>,
+    system_edits: mpsc::UnboundedSender<EditJob>,
+    user_edits: mpsc::UnboundedSender<EditJob>,
 }
 
 impl ProfileEditCtx {
-    /// Run `run` on the profile selected when the edit fired, off the UI
-    /// thread. A failure is logged as `edit` and toasted through `failed`,
-    /// a translated "…: {0}" format the error text fills.
-    fn spawn<Fut>(
+    /// Queue `run` on the profile selected when the edit fired, to run
+    /// off the UI thread once the edits queued before it for the same
+    /// service are done. A failure is logged as `edit` and toasted
+    /// through `failed`, a translated "…: {0}" format the error text
+    /// fills.
+    fn queue<Fut>(
         &self,
         app_weak: &slint::Weak<AppWindow>,
         edit: &'static str,
@@ -334,12 +359,19 @@ impl ProfileEditCtx {
         };
         let task = run(self.clone(), kind, uuid);
         let app_weak = app_weak.clone();
-        tokio::spawn(async move {
+        let edits = match kind {
+            EditorKind::System => &self.system_edits,
+            EditorKind::User => &self.user_edits,
+        };
+        let queued = edits.send(Box::pin(async move {
             if let Err(e) = task.await {
                 warn!(edit, error = %e, "profile edit failed");
                 show_toast(app_weak, &failed.replace("{0}", &error_text(&*e)));
             }
-        });
+        }));
+        if queued.is_err() {
+            warn!(edit, "profile edit dropped: its queue has stopped");
+        }
     }
 }
 
@@ -1543,18 +1575,20 @@ fn register_callbacks(
     }
 
     // The profile edits act on the selection the UI shows when they fire,
-    // off the UI thread. A failure toasts; every edit is retryable by
-    // picking the value again.
+    // off the UI thread and one at a time for each service. A failure
+    // toasts; every edit is retryable by picking the value again.
     let edits = ProfileEditCtx {
         editor,
         daemon: daemon.clone(),
         session: session.clone(),
+        system_edits: edit_queue(),
+        user_edits: edit_queue(),
     };
     {
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_value_edited(move |field, value| {
             let (field, value) = (field.to_string(), value.to_string());
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "value_edited",
                 gettext("Save change failed: {0}"),
@@ -1571,7 +1605,7 @@ fn register_callbacks(
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_restore_edited(move |field, checked| {
             let field = field.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "restore_edited",
                 gettext("Save change failed: {0}"),
@@ -1588,7 +1622,7 @@ fn register_callbacks(
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_stream_gated(move |field, fires_while_streaming| {
             let field = field.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "stream_gated",
                 gettext("Save change failed: {0}"),
@@ -1611,7 +1645,7 @@ fn register_callbacks(
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_value_edited_number(move |field, value| {
             let field = field.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "value_edited_number",
                 gettext("Save change failed: {0}"),
@@ -1628,7 +1662,7 @@ fn register_callbacks(
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_value_edited_bool(move |field, value| {
             let field = field.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "value_edited_bool",
                 gettext("Save change failed: {0}"),
@@ -1645,7 +1679,7 @@ fn register_callbacks(
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_reset_field(move |field| {
             let field = field.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "reset_field",
                 gettext("Reset field failed: {0}"),
@@ -1658,7 +1692,7 @@ fn register_callbacks(
     {
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_reset_all(move || {
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "reset_all",
                 gettext("Reset all failed: {0}"),
@@ -1672,7 +1706,7 @@ fn register_callbacks(
         let app_weak = app.as_weak();
         profiles_global.on_rename_selected(move |new_name| {
             let new_name = new_name.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "rename_selected",
                 gettext("Rename failed: {0}"),
@@ -4462,6 +4496,98 @@ mod tests {
         )
         .await;
         wait_for_ui(&bench.app, |app| shows_copied_field(app, ProfileKind::User));
+    }
+
+    /// Edits fired together all land, in the order they fired. Every
+    /// edit writes its profile's whole body: one built beside another,
+    /// on the same body, takes the other's field back out, and a run of
+    /// steps on one field can end on any of them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn profile_edits_fired_together_all_land_in_order() {
+        let bench = profile_bench().await;
+        let app = &bench.app;
+        let nav = nav::wire(
+            app,
+            bench.daemon.clone(),
+            bench.session.clone(),
+            bench.editor.clone(),
+        );
+        register_callbacks(
+            app,
+            bench.daemon.clone(),
+            bench.session.clone(),
+            Arc::new(RwLock::new(None)),
+            Reconcilers::default(),
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(None)),
+            bench.editor.clone(),
+            &nav,
+        );
+        let profiles = app.global::<Profiles>();
+        let select = async |kind: EditorKind, slint_kind: ProfileKind, id: uuid::Uuid| {
+            profiles.set_selected_kind(slint_kind);
+            profiles.set_selected_uuid(id.to_string().into());
+            profiles::select(
+                bench.editor.clone(),
+                bench.daemon.clone(),
+                bench.session.clone(),
+                app.as_weak(),
+                kind,
+                id,
+            )
+            .await;
+        };
+        // A spin box's steps, then two more fields, with no wait between.
+        let edit = |timeout: &str, events: [(&str, &str); 2]| {
+            for step in 1..=8 {
+                profiles.invoke_value_edited_number(timeout.into(), step * 60);
+            }
+            for (event, action) in events {
+                profiles.invoke_value_edited(event.into(), action.into());
+            }
+        };
+
+        select(EditorKind::System, ProfileKind::System, bench.system_source).await;
+        edit(
+            "idle_timeout_seconds",
+            [("on_startup", "screen_off"), ("on_shutdown", "power_off")],
+        );
+        wait_for_system_profile(
+            &bench.daemon,
+            &bench.editor,
+            app,
+            bench.system_source,
+            |body| {
+                body["idle_timeout_seconds"] == 480
+                    && body["on_startup"] == "screen_off"
+                    && body["on_shutdown"] == "power_off"
+            },
+        )
+        .await;
+
+        select(EditorKind::User, ProfileKind::User, bench.user_source).await;
+        edit(
+            "locked_idle_timeout_seconds",
+            [
+                ("on_session_lock", "screen_off"),
+                ("on_session_unlock", "screen_on"),
+            ],
+        );
+        wait_for_user_profile(
+            &bench.daemon,
+            &bench.session,
+            &bench.editor,
+            app,
+            bench.user_source,
+            |body| {
+                body["locked_idle_timeout_seconds"] == 480
+                    && body["on_session_lock"] == "screen_off"
+                    && body["on_session_unlock"] == "screen_on"
+            },
+        )
+        .await;
     }
 
     /// A window over a daemon with the mock backend, its callbacks
