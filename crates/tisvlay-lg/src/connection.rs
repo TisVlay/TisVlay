@@ -1155,8 +1155,11 @@ mod tests {
         assert!(!state.inputs.is_empty());
     }
 
+    /// A link the TV closed is seen as closed, so the next command dials a
+    /// fresh one before it is sent. A link gone stale with no close, which
+    /// only a failed command finds out, is the `stall()` tests' case.
     #[tokio::test]
-    async fn with_retry_reconnects_after_drop() {
+    async fn a_command_after_a_closed_link_runs_on_a_fresh_one() {
         let server = crate::test_server::FakeSsapServer::start().await;
         let client = WebOsClient::connect_url(&server.ws_url(), None)
             .await
@@ -1174,15 +1177,17 @@ mod tests {
         let state = conn.get_state().await.unwrap();
         assert!(state.is_on);
 
-        // Server drops connection.
+        // The server closes the connection, and the client's reader sees
+        // the close.
         server.drop_connection();
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!conn.is_connected(), "the close was noticed");
 
-        // with_retry detects the stale connection, reconnects — aimed at
-        // the fake server, which accepts a fresh connection — and the
-        // retried command succeeds.
-        let state = conn.get_state().await.expect("reconnected and retried");
+        // The command finds no live link and dials one, aimed at the fake
+        // server, which accepts a fresh connection.
+        let state = conn.get_state().await.expect("read on a fresh link");
         assert!(state.is_on);
+        assert!(conn.is_connected());
     }
 
     /// An `LgConnection` on the fake server whose first link answers within
