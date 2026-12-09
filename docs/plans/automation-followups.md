@@ -113,3 +113,60 @@ Choices made without the maintainer, each with its alternative.
 9. **It overlaps two other categories.** An outage also toasts "disconnected" (TV connection) at the drop, and an unanswered wake also toasts "Waking … failed" (Wake outcome). Each has its switch. Alternative: suppress one when the other is on.
 10. **No new time constant** is introduced. The first-redial rule reads the link's `reconnecting` flag.
 11. **CEC's `Nack` is sorted as no answer** from the specification's meaning, not from a capture.
+
+## After the review
+
+Three reviews of the baseline (design soundness, whether the claims about the code hold, maintainability). What they changed, which replaces the text above where the two differ:
+
+### Corrections to "What the code does today"
+
+- LG's `wake_and_connect` also fails up front when the wake itself can't be sent (a config or MAC that doesn't parse is `Refused`), and at its deadline returns the last dial's error, so a rejected key is `Refused` after the whole window. The conclusion stands: silence is `NoAnswer`.
+- A screen-on riding a network TV's unanswered wake doesn't reach `verify_dispatch`'s no-link branch and publishes no `dispatch-failed`: entering the outage and the persistent branch both drop the intent. Only a TV whose dial gives up reaches that branch, and the same branch serves a dial the TV turned down and a screen-off latched behind a plain dial that gave up.
+- `outage_change` ends an outage on any cause but `NoAnswer`, `Device` included, so it can't be the test for "the TV answered".
+- A carrier loss parks a live network TV and marks it `Outage` with no dial pending, and `Link.waiting_for` stays empty while the route still resolves.
+
+### The world
+
+- **`Unanswered` is the end of any dial budget with nothing answering, not only a wake's,** for a TV that isn't in an `Outage`, which already says it. It is the local-device TV's counterpart of the outage: a CEC TV that isn't on the bus at the daemon's start, after a `reconnect`, or when its adapter returns reads Unreachable as an unanswered network TV does, instead of Automated until a wake is tried. A wake's part is then only this: an unanswered wake no longer calls `action_failed`.
+- **An unanswered wake removes `Unresponsive`.** The last thing known of the TV is then that it didn't answer, and "answered and didn't comply" is stale. Unresponsive still outranks an outage it was there before.
+- **It is cleared by a dial that connects, and by a failed dial whose cause is `Refused`,** tested on the cause itself, on any attempt.
+- **One helper carries a wake's three ends** (`wake_ended` with `WakeEnd::{Landed, StayedOff, Unanswered}`, beside `action_failed` in `systems/mod.rs`), so the call sites can't disagree. The local `unanswered` in `facts.rs` is renamed `no_answer`, which is what it tests.
+- **`verify_dispatch`'s no-link branch skips `action_failed` when the TV carries `Unanswered`** and still publishes `dispatch-failed`. `apply_backend_events` runs before it in the chain, so the marker is there.
+- **A parked TV reads as waiting.** `derive_link_state` reports `waiting_for` for a `Parked` TV too: the network for a network TV, the device for a local-device one. A carrier loss is then the PC's side on the wire as a lost route is, which is what `architecture.md` already says of a parked TV. Same field, same values, one more case: part of the `feat`.
+- **The clients' words for Unreachable with nothing missing** (the window's `state.rs`, the tray's menu, the guide's table) say today that the TV dropped its connection and is tried again, which isn't so for a TV whose dial gave up. They become "isn't answering", with no promise of a retry.
+
+### The tray
+
+- **The rule is a remembered stay.** `AutomationNews` (its own module, `news.rs`, owned by `follow_services`) records how a stay in a state was entered and looks at the link again on every later view of the same stay, so the notification can wait behind `reconnecting` and the two keys may arrive in either order. It returns decisions (`Tell`, `Withdraw`) and holds no notifier.
+- **A TV not yet seen connected doesn't notify.** After a daemon restart a network TV in standby spends its start dial's budget unanswered and enters an outage: the daemon finding out, not news. The tray tells of a TV only once it has seen it connected in the daemon's current lifetime.
+- **`!connected` goes from the link condition's reasons but stays in it:** it keeps a stale link sample (still `connected`) from reading as idle.
+- **A withdraw passes the switch,** so a notification shown before the switch was turned off still goes when the TV recovers. Turning the switch off doesn't close one already shown.
+- **After the daemon was away,** a notification that was withdrawn with it isn't shown again if the TV is still in the state: that is a first look.
+- **The notifier's queue carries `Emit::{Show(Toast), Withdraw(Uuid)}`,** a `Toast` has an optional `slot` (the TV) that a later toast in the same slot replaces, and the worker owns the desktop's handles, closing them with `close_async`. Tests read the same queue.
+- **The tray's `Category` goes:** it uses the SDK's `NotificationCategory` and folds its gate bits from `ALL`, so a new switch can't be left out of the gate. The window's update test iterates `ALL`, and a test reads `docs/configs/tray.toml` against the defaults.
+- **The partial file is a read form of its own** in `notify.rs` (`version` and the flattened patch, resolved over the defaults); the write form stays the full settings. A hand edit's unknown or misspelled key is then ignored where it was refused as a missing field.
+- **Words.** The row: **TV automation**, "Notify when a TV becomes unreachable or unresponsive." The notifications: "{0} is unreachable" with "It isn't answering, so its profiles can't act on it.", and "{0} is unresponsive" with "The last action a profile took on it didn't take effect." They use the placeholder form so the tray's move to gettext, under way elsewhere, takes them as they are.
+
+### Steps, as they now stand
+
+1. `fix(cec)`: no acknowledgement on the bus is no answer. First, because before the world change it moves no state (a local-device TV gives up after three dials for either cause).
+2. `feat(world)`: a dial nothing answered makes the TV unreachable. With the parked TV's `waiting_for`, the clients' words, `just i18n-extract`, and the rustdoc on `payload::Automation`, `PowerPhase`, `rpc`'s `from_profile`, `Outage` and `automation()`. Tests in `automation.rs` (fixtures hoisted into `tests/it/support` where another suite owns them); the riding screen-on case on a local-device mock.
+3. `fix(tray)`: a switch left out of `tray.toml` is on. Tests in `tests/settings.rs`: a partial file loads, a reload of one applies over the defaults, a toggle after one sets nothing aside.
+4. `feat`: the tray notifies when a TV becomes unreachable or unresponsive, with its switch. Protocol, SDK, tray, window (its navigation tests count the switches), `docs/configs/tray.toml`, the tray screenshots' config, `.pot`. The orchestration test shares a rig with the existing one and uses `reconnect` for the return, so it waits on no backoff; what must not notify is asserted in `news.rs`'s unit tests, not by a quiet window in real time.
+5. `docs`: as above, and `docs/ideas/link-recovery-followups.md` § A warning for a long outage, `docs/testing.md`'s inventory, `configuration.md` (a switch left out is on; no list of keys), the Slint comments that list the keys by hand. The plan is retired when the maintainer says the PR is ready to merge, as the contributing guide has it.
+
+### Not taken
+
+- **Redial a local-device TV without a budget after no answer,** so Unreachable always means "being tried". It would open and claim the adapter once a minute for as long as a TV is unplugged, against the CEC claim quirks, and needs hardware. The words stop promising a retry instead.
+- **Stop counting an in-place wake with no read-back as taken.** It is today's behavior and outside the two changes.
+- **Notify on a state reached from `paused`.** The maintainer's words were "leaves `automated`"; For review 6 has the alternative.
+- **Notify only at the dial budget's end,** to ride out a longer blip. The tray can't see the budget without a new published level.
+
+### Added to For review
+
+12. **`Unanswered` covers any dial budget, not only a wake's** (above). Alternative: wake only, as the idea was worded, leaving a local-device TV that never answered at start reading Automated until a wake is tried.
+13. **A local-device TV that gave up stays Unreachable with nothing dialing** until a wake, a `reconnect` or its device returning, as it stayed Unresponsive before. See Not taken.
+14. **A parked TV's `waiting_for`** changes what the link key says during a carrier loss.
+15. **The wait for the first redial is as long as that dial takes:** for an LG, its connect timeout at most (5 s), less when the network refuses at once. A drop longer than that shows a notification that the next redial withdraws. No constant of this change's own is involved.
+16. **Known false alarms, inherited from the outage:** a TV that put itself in standby while the PC slept with the link up drops unannounced on wake and reads Unreachable, and now notifies.
+17. **A TV not yet seen connected doesn't notify,** so a TV unplugged before the daemon started is never told of.
