@@ -42,7 +42,9 @@ use crate::VENDOR_ID;
 pub(crate) trait CecLinkOpener: Send + Sync + std::fmt::Debug {
     /// Open a tx handle for `device`, with the adapter holding a Playback
     /// logical address. `claim` says whether this open takes the claim over
-    /// (and with which OSD name) or reuses one the adapter already holds.
+    /// (and with which OSD name) or reuses one the adapter already holds. A
+    /// claim it makes passes none of the remote's keys on, whatever the one
+    /// before it did, until [`CecLink::set_rc_passthrough`] allows it.
     async fn open(
         &self,
         device: &str,
@@ -320,6 +322,13 @@ impl LinuxCecLink {
         if clear {
             dev.clear_logical_addresses().await.map_err(map_cec_err)?;
         }
+        // The claim below starts without flags, RC passthrough among them.
+        // The kernel keeps the last claim's flags through a clear and hands
+        // them back with its config, so they are reset here, after the
+        // clear, or the claim would inherit them.
+        dev.set_logical_address_flags(LogicalAddressFlags::empty())
+            .await
+            .map_err(map_cec_err)?;
         // Advertise our OSD name before claiming the logical address, so the
         // name rides the same log-address configuration the kernel then
         // auto-answers <Give OSD Name> from. Set while unregistered, so this
@@ -483,7 +492,9 @@ impl CecLink for LinuxCecLink {
             .unwrap_or_default();
         let name = crate::identity::clamp_osd_name(&String::from_utf8_lossy(name));
         // The order `ClaimPlan` documents: clearing blanks the stored name
-        // and flags, so both go back on after it, then the claim.
+        // and copies the kernel's config, the held flags with it, back over
+        // linux-cec's, so the name and the new flags go on after it, then
+        // the claim.
         self.device
             .clear_logical_addresses()
             .await
