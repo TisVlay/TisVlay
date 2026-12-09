@@ -11,13 +11,13 @@ With two TVs of one make whose EDID matches neither their model nor their serial
 
 Nothing lets the user correct a match: `--dpms-connector` adds an unscoped watcher for every TV, which is no help with two.
 
-This plan makes a match sticky and its ties stable, and adds a per-TV display connector setting that wins over the EDID when set.
+This plan makes a match sticky and its ties the same on every boot, and adds a per-TV display connector setting, stored in a spelling that survives a renumbered card, that wins over the EDID when set.
 
 ## Decisions
 
 ### What a match is, and what ends it
 
-The probe keeps one match per TV: the connector, how it was made (the setting, or the EDID), and for an EDID match the display's EDID identity and the score it was made with. A pass leaves a standing match alone and assigns only unmatched TVs to unclaimed connectors. A match persists while its display reads `disconnected`, as before: a powered-off TV drops its EDID link.
+The probe keeps one match per TV: the connector, how it was made (the setting, or the EDID), and for an EDID match the display's EDID identity and the score it was made with. A pass leaves a standing match alone and assigns only unmatched TVs to unclaimed connectors, except where § A consistent guess deals tie-broken matches again. A match persists while its display reads `disconnected`, as before: a powered-off TV drops its EDID link.
 
 Each pass reads every connector directory, not only the connected ones: its name, whether it reads `connected`, and its EDID identity when it has a parseable one. A sysfs root that can't be listed is unknown, and the pass ends nothing.
 
@@ -34,26 +34,54 @@ A match made by the setting ends when the setting is cleared or changed, the TV 
 
 A TV whose match ended is unmatched, and the same pass offers it the unclaimed connectors again.
 
-### Stable ties
+### A consistent guess
 
-A pass takes candidate pairs (unmatched TV, unclaimed connected display) best score first, then lowest TV id, then connector name, so the same TVs and displays give the same matches in every process, never in map order.
+The maintainer, on the baseline's boot-order tie: "Make the guess consistent." With no setting, which of two TVs the EDID can't tell apart gets which connector must come out the same on every boot, not follow whichever TV's identity arrived first.
 
-Identities arrive one at a time, as each TV connects, so at boot the first of two same-make TVs to report is alone when it is matched and takes the first connector. That order is the network's, and stickiness then keeps it. The plan accepts this: with EDIDs that can't tell two TVs apart any automatic order is a guess that is wrong for half of all cablings, and the setting is the answer for those setups. The probe logs at info when it makes a match on a tie, naming the setting.
+**What is known before a TV connects.** The store holds each TV's id, name, backend and settings, and not what the TV reports about itself: make, model and serial exist only on `meta/identity`, filled on each connect. So at start the probe knows every paired TV (both keys are published for each before any backend dials) but not the make of one that hasn't connected. A setting-less TV that hasn't reported is therefore an **unreported** TV, which could be the twin of any TV that has. No wait is added to find out.
+
+**Two kinds of EDID match.** A match is made **by evidence** when the TV had exactly one best-scoring display to take and no other TV could claim that display as well: no other reported setting-less TV of the make scores as high on it, and either no TV is unreported or the score includes an equal serial, which no other unit can share. Every other EDID match is **tie-broken**. Evidence matches are never dealt again: they stand until one of the endings above. Tie-broken matches are the ones the deal below may move.
+
+**The deal.** For each manufacturer, the TVs of that make that have reported, have no setting and hold no evidence match are dealt the make's displays as one hand: the connectors their tie-broken matches hold (also while those read `disconnected`, scored by the EDID they were matched on) and the connected displays nothing else claims. Pairs are taken best score first, then lowest TV id, then connector name, as the baseline's single pass did. Unreported TVs take part as stand-ins: each is dealt as if it could be any TV in the hand, so a lower-id unreported TV holds the earlier connector and the reported TV takes the next. A stand-in never costs a reported TV anything: if any reported TV would get no display, or a lower-scoring one, because of the stand-ins, the highest-id stand-in is dropped and the hand dealt again. The deal is a function of the TVs, their makes and the hand's displays alone, never of arrival or map order.
+
+**When the deal is applied.** A tie-broken match is otherwise as sticky as any other: a display turning up, going `disconnected` or coming back moves nothing. The dealt result replaces the make's tie-broken matches when:
+
+- **the roster changed**: a setting-less TV appeared, went, reported its make for the first time or reported another, or a TV's setting was set or cleared; or
+- **a reported TV with no match would get one** from the deal.
+
+So with two same-make TVs and two displays, the lower id is on the first connector by name whichever reports first: the higher id reporting first takes the second connector, because the other holds its place unreported. When a later arrival changes the result (an unreported TV turns out to be another make, a third same-make TV is paired, a TV is removed), the tie-broken matches of that make move to what the deal now gives, which is what a restart would compute from the same TVs and displays; evidence matches stay.
+
+**What this still guesses.** The id order is right for half of all cablings, and the setting is the answer for the rest. A paired TV that never reports keeps holding a place while there is a display to spare, so a single reported TV with two same-make displays takes the second while a lower-id TV stays unreported. The probe logs at info when it makes or moves a tie-broken match, naming the setting.
 
 ### The setting
 
 - **A fact, on the TV's own record.** Which connector a TV is cabled to is a fact about the device, not a choice, so it sits beside `primary_input` on the TV's record (`TvRecord`, the `[[tv]]` entry of the daemon's store), not in a profile. It is vendor-agnostic: a property of the PC's output the TV hangs off, which no backend's config schema knows, so it is not a vendor field in `[tv.config]`.
-- **Name: `display_connector`.** "Connector" alone already names the vendor backends (`TvConnector`) and the match in effect (`meta/identity`'s `connector`, `TvInfo::desktop.connector`); "display" is the vocabulary's word for the PC's display (`docs/architecture.md` § Vocabulary). The value is the connector's sysfs directory name (`card1-HDMI-A-1`), the spelling the published match uses. `meta/config` (`payload::Meta`) gains `display_connector` beside `primary_input`; the identity's `connector` stays the match in effect, and its docs say so.
+- **Name: `display_connector`.** "Connector" alone already names the vendor backends (`TvConnector`) and the match in effect (`meta/identity`'s `connector`, `TvInfo::desktop.connector`); "display" is the vocabulary's word for the PC's display (`docs/architecture.md` § Vocabulary). The value is the connector's stable spelling (below), which the published match uses too. `meta/config` (`payload::Meta`) gains `display_connector` beside `primary_input`; the identity's `connector` stays the match in effect, and its docs say so.
 - **When set,** the TV is matched to that connector whatever any EDID says, with or without a reported identity (a TV that is off after a daemon restart has none), and the connector isn't offered to other TVs' EDID matching. Each pass applies settings before EDID assignment. Two TVs may name the same connector (a splitter): both mirror it.
 - **A connector that doesn't exist** is not a set-time error, since a dock's connectors come and go. The TV gets no match, the probe logs a warning when it first sees the setting unmet, and the published match is absent while the setting is set, which the window shows as "not found".
-- **A value that can't be a connector directory name is refused** (the shape the probe's scan accepts: starts with `card`, contains `-`, no path separator), because the name is joined onto the sysfs root. One predicate in `tisvlay-world` serves the rpc, `update-config`, reload's validation and the probe's scan; the probe also ignores, with a warning, a setting that fails it, which covers a hand-edited store at boot.
+- **A value that can't be a connector's spelling is refused** (below). One predicate in `tisvlay-world` serves the rpc, `update-config` and reload's validation; the probe also ignores, with a warning, a setting that fails it, which covers a hand-edited store at boot.
 - **Set through** a new rpc, `tv/<id>/rpc/set-display-connector` (`rpc::SetDisplayConnector { connector: Option<String> }`), the shape of `set-primary-input`, and through `update-config`'s known top-level keys, as `primary_input` is. A hand edit of the store applies through reload, as `primary_input` does.
 - **The probe learns it from the wire,** as it learns identities: it subscribes to `meta/config` beside `meta/identity`. A TV is known to the probe from either key, and a delete on either removes it. Publishers guarantee no cross-key ordering, so an identity can land before its config: the TV may be EDID-matched for a moment before the setting replaces the match. Every sample triggers a pass over the latest of both, so the result converges in either order. `meta/config` also republishes for derived fields; the probe compares only `display_connector`.
 - **The world learns a match ended.** `InEvent::ConnectorMatched` carries `connector: Option<String>`; `None` removes `MirrorsConnector` and clears the identity's `connector`. A TV with no match ignores connector-scoped DPMS events, which is what `dispatch_system_events` already does. No payload changes shape for this.
 
+### The stored spelling
+
+The maintainer, on the baseline storing the sysfs directory name: "Store a stable spelling." `card1-HDMI-A-1` leads with the card's number, which follows driver probe order and can differ between boots with two GPUs or a dock.
+
+**The spelling is `<device>/<connector>`:** the device the card hangs off, as `<bus>-<address>`, then the connector's own name. On the development machine `card1-HDMI-A-1` is `pci-0000:01:00.0/HDMI-A-1`.
+
+- **The device part** comes from sysfs alone. `/sys/class/drm/cardN/device` links to the card's parent device; its directory name is the address (`0000:01:00.0`) and its `subsystem` link names the bus (`pci`). A SoC's display controller gives `platform-<address>` and a USB adapter `usb-<port path>`. A virtio device is named by probe order (`virtio0`), so for one the spelling takes the device beneath it (`pci-0000:00:01.0`), as udev does. For a PCI card this is the name udev gives the card under `/dev/dri/by-path` (`pci-0000:01:00.0-card`), so it can be checked by eye. It is not udev's `ID_PATH`, which walks every ancestor (`pci-0000:01:00.0-platform-simple-framebuffer.0`): the nearest parent with its bus is enough to tell cards apart, since an address is unique on its bus, and it needs no udev database, which a container or a test tree doesn't have.
+- **A card with no parent device** (a virtual one under `/sys/devices/virtual`) has nothing more stable than its own name, so its device part is the card's name: `card0/Virtual-1`. That spelling is as stable as the directory name was.
+- **The connector part** is the directory name after its `cardN-` prefix (`HDMI-A-1`), which the kernel numbers per card and connector type.
+- **The slash** separates the parts because neither a device address nor a connector name can hold one, while both hold hyphens. The value is never joined onto a path: the probe finds a connector by computing each listed directory's spelling and comparing, so the shape check exists to refuse typos and the old spelling, not to guard a path. The predicate: exactly one `/`, both parts non-empty and of visible ASCII.
+- **Resolved each pass.** The scan lists every `cardN-<connector>` directory with its spelling and its directory name; settings, matches and the display list all go by the spelling, and only the scan and the DPMS watcher touch the directory. A watcher is given the spelling and finds the directory itself, again whenever it can no longer read it, so a card renumbered under a running daemon is followed without the probe restarting anything.
+- **Everything published is the spelling:** the setting on the record, `meta/config`, the rpc and `get-config`; the match in effect on `meta/identity`; the connector that scopes a DPMS event inside the daemon. The branch is unreleased, so the directory-name form is simply gone: a hand-edited `card1-HDMI-A-1` fails the shape check like any other malformed value.
+- **`--dpms-connector`** takes the same spelling, checked when the flag is parsed and resolved by its watcher like the rest: one spelling for a connector everywhere the daemon takes one.
+- **What it doesn't survive:** a card moved to another slot, or a bus the firmware renumbers (a hot-plugged enclosure can). The setting then reads "not found", as a missing connector does.
+
 ### Listing displays
 
-A new read rpc, `manager/rpc/displays`, replies the connectors the daemon sees: name, whether the display reads connected, and the display's EDID name when it has one. The bridge answers it from the probe's stateless scan of the sysfs root it was given; a stack served without one (the tests' `serve`) replies an empty list. Which TV mirrors which connector is already on each TV's `meta/identity`, so the reply carries no match table and the bridge needs no channel to the probe.
+A new read rpc, `manager/rpc/displays`, replies the connectors the daemon sees. Each entry carries `connector` (the stable spelling, which is the value to set), `label` (a short name for people: the connector's own name, `HDMI-A-1`, or the kernel's directory name, `card2-HDMI-A-1`, when two cards each have a connector of that name), whether the display reads connected, and the display's EDID name when it has one. The label is this boot's and identifies nothing. The bridge answers it from the probe's stateless scan of the sysfs root it was given; a stack served without one (the tests' `serve`) replies an empty list. Which TV mirrors which connector is already on each TV's `meta/identity`, so the reply carries no match table and the bridge needs no channel to the probe.
 
 ### The test seam
 
@@ -62,8 +90,8 @@ A new read rpc, `manager/rpc/displays`, replies the connectors the daemon sees: 
 ### Clients
 
 - **SDK:** `DaemonClient::set_tv_display_connector`, `DaemonClient::displays`, and `TvInfo::display_connector` (the setting; `TvInfo::desktop.connector` stays the match). `desktop.rs`'s module docs follow.
-- **CLI:** a getter/setter verb like `primary-input`: `tisvlay display-connector <TV> [<CONNECTOR>] [--clear]`, and `tisvlay displays` to list what the daemon sees.
-- **Window:** a DISPLAY group on the TV page with one Connector select, and the read-only Connector row leaves INFO. The select offers Automatic, then each connector the daemon lists, labeled with its display's name or "disconnected"; picks map to names by index. Its value shows the match in effect when automatic, and "not found" for a setting the daemon has no connector for. The list is fetched by rpc on its own task when the row is created and after a change; the row renders from the mirrored setting meanwhile.
+- **CLI:** a getter/setter verb like `primary-input`: `tisvlay display-connector <TV> [<CONNECTOR>] [--clear]`, taking and printing the stable spelling, and `tisvlay displays` to list what the daemon sees, each line led by the value to pass.
+- **Window:** a DISPLAY group on the TV page with one Connector select, and the read-only Connector row leaves INFO. The select offers Automatic, then each connector the daemon lists, labeled with the entry's `label` and its display's name or "disconnected"; the stable spellings are the options' keys, and picks map to them by index. Its button shows the connector's own name (the spelling after its slash, cut in Rust where the row is built): of the match in effect when automatic, and with "not found" for a setting the daemon has no connector for. The list is fetched by rpc on its own task when the row is created and after a change; the row renders from the mirrored setting meanwhile.
 
 ### Stored configs
 
@@ -71,7 +99,7 @@ A new read rpc, `manager/rpc/displays`, replies the connectors the daemon sees: 
 
 ### Wire
 
-Wire-visible, so a `feat`, for clients and services of this release only: `meta/config` gains an optional `display_connector`; `tv/<id>/rpc/set-display-connector` and `manager/rpc/displays` are new; `get-config`'s reply gains `display_connector`; `update-config` knows the key. `payload::Meta` and `rpc::TvConfigView` gain a public field, a source change for the published protocol crate that the `feat`'s minor bump covers. `manager/rpc/displays` is bridge-answered: an endpoint row and no `Command`.
+Wire-visible, so a `feat`, for clients and services of this release only: `meta/config` gains an optional `display_connector`; `tv/<id>/rpc/set-display-connector` and `manager/rpc/displays` are new; `get-config`'s reply gains `display_connector`; `update-config` knows the key. `payload::Meta` and `rpc::TvConfigView` gain a public field, a source change for the published protocol crate that the `feat`'s minor bump covers. `manager/rpc/displays` is bridge-answered: an endpoint row and no `Command`. Every connector on the wire is in the stable spelling, and `rpc::Display` carries `connector`, `label`, `connected` and `name`.
 
 ## Steps
 
@@ -90,17 +118,20 @@ On hardware, which the tests can't reach: with two same-make TVs, power one off,
 
 Each is a choice made without the maintainer, with its alternative.
 
-1. **Boot order decides a first-time tie.** Ties resolve in a fixed order within a pass, but the first TV to report at boot is matched alone, so two same-make TVs without the setting are still matched by connect order. *Alternative:* a rule that re-ranks tie-made matches in TV-id order when a twin turns up. It must leave alone a match made with a single candidate (a TV that was alone on the only connected display), needs each match to remember whether it was a tie, and still guesses wrong for half of all cablings.
-2. **A moved cable isn't followed.** A match persists across `disconnected`, so a TV re-cabled to another connector keeps its old match until the daemon restarts or the setting is used; today the next pass re-matches it. Following it would mean letting a TV whose display reads `disconnected` take another unclaimed display, which is the reported bug again whenever a third display of the same make is attached. *Alternative:* allow that move.
-3. **More same-make displays than TVs is a guess.** A score-0 match with an unpaired same-make monitor attached can land on the monitor; only the setting corrects it.
-4. **Matches aren't stored.** After a daemon restart with one of two same-make TVs off, the TV that is on takes the only connected display. *Alternative:* persist matches in the store, which makes a guess durable.
-5. **The stored name isn't stable across every reboot.** `cardN-…` follows driver probe order, and a dock's connectors can be renumbered on replug, so on a multi-GPU machine a setting can go "not found", or name another card's output. *Alternative:* store a card-stable spelling (the card's device path plus the connector name) and resolve it each pass.
-6. **Two TVs may name one connector.** Both then mirror it (a splitter). *Alternative:* refuse the second at set time.
-7. **A missing connector is a warning and no match,** shown in the window as not found, rather than a refusal or a match that waits silently.
-8. **The display list is an rpc, fetched when the row appears,** not a published key the window mirrors, so a display plugged in while the TV page is open shows after the page is reopened. *Alternative:* a cached key and an SDK mirror.
-9. **`tisvlay displays`** is a new top-level verb, and the connector argument has no completer yet. *Alternative:* no CLI listing (`ls /sys/class/drm`).
-10. **The seed file gains no `display_connector` key,** as it has no `primary_input`: a seeded TV's connector is set once at runtime and persists in the store.
-11. **`--dpms-connector` stays,** for a single TV with no usable EDID. Its events are unscoped, so they still reach every eligible TV, set or matched: with two TVs it undoes the setting, and its help says to use the setting instead. *Alternative:* remove it, or have unscoped events skip matched TVs.
+1. **A moved cable isn't followed.** A match persists across `disconnected`, so a TV re-cabled to another connector keeps its old match until the daemon restarts or the setting is used; today the next pass re-matches it. Following it would mean letting a TV whose display reads `disconnected` take another unclaimed display, which is the reported bug again whenever a third display of the same make is attached. *Alternative:* allow that move.
+2. **More same-make displays than TVs is a guess.** A score-0 match with an unpaired same-make monitor attached can land on the monitor; only the setting corrects it.
+3. **Matches aren't stored.** After a daemon restart with one of two same-make TVs off, the TV that is on takes the only connected display. *Alternative:* persist matches in the store, which makes a guess durable.
+4. **Two TVs may name one connector.** Both then mirror it (a splitter). *Alternative:* refuse the second at set time.
+5. **A missing connector is a warning and no match,** shown in the window as not found, rather than a refusal or a match that waits silently.
+6. **The display list is an rpc, fetched when the row appears,** not a published key the window mirrors, so a display plugged in while the TV page is open shows after the page is reopened. *Alternative:* a cached key and an SDK mirror.
+7. **`tisvlay displays`** is a new top-level verb, and the connector argument has no completer yet. *Alternative:* no CLI listing (`ls /sys/class/drm`).
+8. **The seed file gains no `display_connector` key,** as it has no `primary_input`: a seeded TV's connector is set once at runtime and persists in the store.
+9. **`--dpms-connector` stays,** for a single TV with no usable EDID. Its events are unscoped, so they still reach every eligible TV, set or matched: with two TVs it undoes the setting, and its help says to use the setting instead. *Alternative:* remove it, or have unscoped events skip matched TVs.
+10. **An unreported TV counts as a possible twin.** The store doesn't hold what a TV reports about itself, so the deal can't know that a TV which hasn't connected is another make, and lets it hold a place. A lone reported TV with two same-make displays then takes the second while a lower-id TV is unreported, and moves to the first if that TV reports another make. *Alternative:* persist the reported identity on the TV's record, so the deal counts only real twins from the first pass.
+11. **A changed roster deals every tie-broken match of the make again,** over the displays as they stand then, so pairing or removing a TV can move a twin that was not involved, and onto a same-make display that turned up since. That is what the next restart would do. *Alternative:* move only when two TVs are out of id order, which leaves the result depending on what was attached when.
+12. **A match by elimination isn't re-dealt,** as the constraint asks: a TV matched as the only one of its make on the only such display keeps it when a twin is paired later, and the twin takes the other. A restart then deals both, since nothing records that the first match was evidence (see 3).
+13. **The spelling names the card's nearest parent device,** not udev's full `ID_PATH`. Two cards can't share it, but it isn't the string under `/dev/dri/by-path` for a card behind a nested device. *Alternative:* read `ID_PATH` from udev's database, which adds a dependency on udev's runtime files.
+14. **A parentless card keeps its `cardN` name** as the device part, which is no more stable than before. Nothing better exists in sysfs for it.
 
 ## After the review
 
@@ -127,3 +158,11 @@ Not taken: a provenance enum with room for a backend-reported connector (nothing
 ## After the build
 
 - **The open Connector list marks its choice by key.** An off-screen render of the built row showed the open list with no mark and the cursor on "Automatic" whatever was set: `ThemedSelect` found the current row by comparing its shown text with the option labels, and this select's text ("Automatic (card1-HDMI-A-1)", a bare connector name, "… (not found)") is never a label, so Return twice cleared a set connector. `ThemedSelect` now takes optional `keys` (parallel to its `model`) and a `current-key`, and the list marks and starts its cursor on the option with that key; the Connector select passes the connector names and the setting. A set connector that isn't listed gets no mark and no cursor, so Return closes the list without a pick and the first arrow takes the first row; an extra row for the missing name was the alternative, and would have needed a list per TV instead of the one the display fetch fills. Selects without keys behave as before.
+
+## After the maintainer's read
+
+The maintainer read For review and decided three things; each is built on this branch after the steps above.
+
+- **"Make the guess consistent."** Decisions § A consistent guess replaces the baseline's first-come tie (then For review 1). *Verify:* `Matcher` tests over the fake sysfs tree: two same-make TVs with their identities arriving in either order, with both displays up and with one up first, each ending in the same assignment; a third same-make TV added later, at an id below, between and above the two; one TV with a setting and one without; an unreported TV that turns out to be another make; an evidence match left alone by a later twin; a display turning up moving nothing.
+- **"Store a stable spelling."** Decisions § The stored spelling replaces the directory name (then For review 5), through the record, both keys, the rpcs, the display list, the CLI, the window and `--dpms-connector`. *Verify:* probe tests over a fake tree with card and device directories: the card number changing between two passes with the setting and the match unmoved; two cards each with an `HDMI-A-1`; a platform device; a card with no parent. The wire tests go by the spelling; `just docs-gen`, `just i18n-extract`, and the Connector select rendered off screen again at the default window width.
+- **The input selects get the Connector select's fix.** The TV page's Current and Primary input selects show "—" while no input is set, which is no option's label, so the open list started its cursor on the first input and Return picked it. Both pass the input ids as the select's keys and the input in effect as its current key: unset opens with nothing marked and Return changes nothing, and a set input opens on its row. *Verify:* tests beside the Connector ones in the gui-app suite.
