@@ -339,7 +339,7 @@ Hand-rolled stubs for the system services tisvlay consumes over D-Bus:
 
 | Fake | Real service | Consumed by | Key capability |
 |------|-------------|-------------|----------------|
-| `FakeLogind` | `org.freedesktop.login1` (Manager and one graphical Session) | daemon's logind watcher (`watch_logind`), session service's lock watcher | `Inhibit` + `PrepareForSleep`, `PrepareForShutdown` with a `ScheduledShutdown` it can set, and a `LockedHint` it can toggle |
+| `FakeLogind` | `org.freedesktop.login1` (Manager and one graphical Session) | daemon's logind watcher (`watch_logind`), session service's lock watcher | `Inhibit` + `PrepareForSleep`, `PrepareForShutdown` with a `ScheduledShutdown` it can set, a `LockedHint` it can toggle, and a session that can start logged out and log in (`SessionNew`) while others end (`SessionRemoved`) |
 
 Register on any bus connection:
 

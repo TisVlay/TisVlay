@@ -660,6 +660,61 @@ async fn lock_watcher_seed_reads_a_preexisting_lock() {
     }
 }
 
+/// A watcher that starts before its user has a seat session (a seatless
+/// login, a run over SSH) waits for one, however many other sessions end
+/// meanwhile. Their removals are read as they come: left unread they fill
+/// the stream's queue, the bus connection stops reading, and the
+/// `SessionNew` behind them never arrives.
+#[tokio::test(flavor = "multi_thread")]
+async fn lock_watcher_waiting_for_a_session_outlasts_other_sessions_ending() {
+    let bus = tisvlay_test::PrivateBus::isolated();
+    let service_conn = bus.connect().await.expect("private bus service conn");
+    let fake = tisvlay_test::fake_logind::FakeLogind::register(&service_conn)
+        .await
+        .expect("fake logind");
+    fake.start_logged_out().await;
+    // Locked by the time it logs in, so the watcher's seed shows it attached.
+    fake.set_locked(true).await.unwrap();
+
+    let rig = rig().await;
+    let watcher_conn = bus.connect().await.expect("watcher conn");
+    let client = rig.stack.client.clone();
+    let is_locked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let locked = is_locked.clone();
+    let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    tokio::spawn(async move {
+        let _ = tisvlay_session::watch_lock(watcher_conn, client, locked, active).await;
+    });
+
+    // The watcher lists the sessions once both its subscriptions are in
+    // place, so every signal from here on reaches it.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while fake.list_sessions_calls().await == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the watcher never listed the sessions"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Several times what a signal stream queues.
+    for n in 0..300 {
+        fake.emit_other_session_removed(&format!("c{n}"))
+            .await
+            .unwrap();
+    }
+    fake.log_in().await.unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !is_locked.load(std::sync::atomic::Ordering::SeqCst) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the session's login never reached the watcher"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// The startup seed observes a pre-existing lock *synchronously*: `is_locked`
 /// is set by the time the await returns, before `main` spawns the idle
 /// adapter. This is what closes the boot-already-locked race — the once-only
