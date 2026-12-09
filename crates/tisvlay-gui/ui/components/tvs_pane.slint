@@ -1294,7 +1294,10 @@ component TvDetail inherits Rectangle {
                         ThemedSelect {
                             accessible-label: display-connector-row.label;
                             nav-row: display-connector-row.row-id;
+                            accessible-id: root.id-prefix + "display-connector";
                             model: Daemon.display-labels;
+                            keys: Daemon.display-names;
+                            current-key: root.tv.display-connector;
                             current-value: root.tv.display-connector == ""
                                 ? (root.tv.desktop-connector == ""
                                     ? @tr("display connector" => "Automatic")
