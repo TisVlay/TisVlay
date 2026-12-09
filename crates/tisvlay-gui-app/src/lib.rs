@@ -35,7 +35,6 @@ use about::{
 use accent::watch_accent_color;
 use edit_pane::{
     compute_edit_valid, extract_invalid_vendor_config, is_not_pairing, mark_edit_field_invalid,
-    publish_edit_error,
 };
 use icon_theme::{load_color_icon, load_mark, load_symbolic_icon};
 use power_cycle::run_power_on_with_progress;
@@ -2477,12 +2476,12 @@ fn register_callbacks(
     // `start(uuid)` fetches the TV's pairing schema + current config in
     // parallel, builds an [`AutofilledRow`] list with the existing
     // values prefilled, and pushes the result onto the global so the
-    // matching `TvDetail` flips into edit mode. `save()` collects the
-    // draft into a JSON patch and routes through the `update-config`
-    // rpc;
-    // server-side per-field validation errors are routed back to the
-    // originating row so the user sees them inline. `cancel()` discards
-    // the draft.
+    // matching `TvDetail` flips into edit mode. A load that fails opens
+    // no form, so it reports in the TVs pane's error slot. `save()`
+    // collects the draft into a JSON patch and routes through the
+    // `update-config` rpc; server-side per-field validation errors are
+    // routed back to the originating row so the user sees them inline.
+    // `cancel()` discards the draft.
     let app_weak = app.as_weak();
     let d = daemon.clone();
     // Counts starts, so only the latest load lands: starting TV B's edit
@@ -2527,7 +2526,11 @@ fn register_callbacks(
                 Err(e) => {
                     warn!(vendor = %vendor, error = %e, "EditPane.start: pairing schema fetch failed");
                     if current() {
-                        publish_edit_error(&app_weak, error_text(&e));
+                        push_tvs_error(
+                            &app_weak,
+                            gettext("Couldn't open the TV's config"),
+                            error_text(&e),
+                        );
                     }
                     return;
                 }
@@ -2538,7 +2541,11 @@ fn register_callbacks(
                 Err(e) => {
                     warn!(tv_uuid = %uuid_owned, error = %e, "EditPane.start: get-config failed");
                     if current() {
-                        publish_edit_error(&app_weak, error_text(&*e));
+                        push_tvs_error(
+                            &app_weak,
+                            gettext("Couldn't open the TV's config"),
+                            error_text(&*e),
+                        );
                     }
                     return;
                 }
@@ -4836,6 +4843,35 @@ mod tests {
         });
         assert!(app.get_nav_enabled());
         assert!(!edit.get_dirty());
+    }
+
+    /// An edit whose load fails says so in the TVs pane's error slot. No
+    /// form opens to hold the reason, so the pencil would otherwise seem
+    /// to do nothing. Once for each half of the load: a vendor the daemon
+    /// has no form for, then a TV it has no config for.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_edit_that_cannot_load_says_so() {
+        let bench = window_bench().await;
+        let app = &bench.app;
+        let edit = app.global::<EditPane>();
+        // A row only the window has: no watch loop runs to drop it.
+        let tv = uuid::Uuid::new_v4().to_string();
+        for (vendor, refused) in [("no-such-vendor", "no-such-vendor"), ("mock", tv.as_str())] {
+            app.set_tvs(ModelRc::new(VecModel::from(vec![TvViewModel {
+                uuid: tv.as_str().into(),
+                vendor: vendor.into(),
+                ..Default::default()
+            }])));
+            expect_tv_error(
+                app,
+                || edit.invoke_start(tv.as_str().into()),
+                "Couldn't open the TV's config",
+            );
+            let reason = app.global::<Errors>().get_tvs().message;
+            assert!(reason.contains(refused), "the daemon's reason: {reason}");
+            assert!(edit.get_tv_uuid().is_empty(), "no form opened");
+            assert!(edit.get_error().is_empty());
+        }
     }
 
     /// Next on a discovered TV while a manual entry's lookup is still out

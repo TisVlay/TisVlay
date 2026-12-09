@@ -60,7 +60,8 @@ export global EditPane {
     /// Begin an edit session for the given TV. Rust prefetches
     /// the get-config rpc, populates `name` + `fields` from the
     /// vendor's `config_schema`, and sets `tv-uuid` last so the
-    /// view doesn't flash a half-populated form.
+    /// view doesn't flash a half-populated form. A load that fails
+    /// opens no form and reports in the TVs pane's error slot.
     callback start(string);
 
     /// Discard the draft and exit edit mode. No daemon call.
