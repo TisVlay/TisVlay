@@ -63,6 +63,12 @@ pub(super) fn apply_backend_events(
     // TVs this run rolled back: the index keeps them until `Commands`
     // flush, but later events of the batch must not touch them.
     let mut rolled_back = HashSet::new();
+    // What earlier events of this run did to a TV's dial, for a
+    // `Disconnected` later in it: the components still read as they were
+    // before the batch. `rearmed` holds the TVs whose lost power-on became
+    // a wake dial, `connected_now` those whose dial just connected.
+    let mut rearmed = HashSet::new();
+    let mut connected_now = HashSet::new();
     for msg in reader.read() {
         // The PC woke: restart every power-off expectation's window, since
         // the world's clock stood still while it slept and a report the TV
@@ -123,6 +129,7 @@ pub(super) fn apply_backend_events(
                 link_mac,
             } => {
                 tracing::debug!(%tv, "connected event applying");
+                connected_now.insert(*tv);
                 let wake_dial = writes.pending.get(entity).is_ok_and(|p| p.wake);
                 let attempts = writes.pending.get(entity).map_or(0, |p| p.attempts);
                 if writes.in_outage.get(entity).is_ok() {
@@ -267,11 +274,16 @@ pub(super) fn apply_backend_events(
                 }));
             }
             BackendEvent::Disconnected { after_power_off } => {
-                let pending = writes.pending.get(entity).is_ok();
+                // A dial that connected earlier in this run is spent, and
+                // its link is the one that dropped.
+                let fresh = connected_now.remove(tv);
+                let pending =
+                    rearmed.contains(tv) || (!fresh && writes.pending.get(entity).is_ok());
                 let local = writes.traits.get(entity).is_ok_and(|t| t.0.local_device);
                 // A parked connection was taken down here, not lost, and one
                 // with no handle left was already replaced.
-                let lost = writes.live.get(entity).is_ok() && writes.parked.get(entity).is_err();
+                let lost = fresh
+                    || (writes.live.get(entity).is_ok() && writes.parked.get(entity).is_err());
                 let last = writes.power.get(entity).ok().map(|p| p.0.state);
                 let mut e = commands.entity(entity);
                 e.remove::<ConnectionHandle>();
@@ -319,13 +331,15 @@ pub(super) fn apply_backend_events(
                 // dial, held while the device or route is missing,
                 // cancelled by a later off, and reported on
                 // `progress/power`. The task's `Disconnected` follows and
-                // finds the dial pending, so it leaves the intent alone.
+                // finds the dial pending, so it leaves the intent alone:
+                // through `rearmed` when it lands in this same run.
                 let mut e = commands.entity(entity);
                 e.remove::<WakingInPlace>();
                 if writes.link.get(entity).is_ok_and(|l| l.supports_wake) {
                     tracing::info!(%tv, "power-on lost to a closing link, re-armed as a wake");
                     e.remove::<(ConnectionHandle, RetryAt)>();
                     redial(&mut e, true);
+                    rearmed.insert(*tv);
                 }
             }
             BackendEvent::PowerOnDone { abandoned, power } => {

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use support::*;
 use tisvlay_core::PowerState;
 use tisvlay_protocol::error::ErrorCode;
-use tisvlay_world::{Command, InEvent, Reply};
+use tisvlay_world::{BackendEvent, Command, InEvent, Reply};
 
 /// Past the redial backoff's 60 s cap, so each tick lets exactly one more
 /// dial through whatever the attempt count.
@@ -246,6 +246,52 @@ async fn a_reconnect_during_the_redial_dials_at_once() {
         reply: Some(Reply::new(71)),
     });
     collect_until(&mut effects, |e| link_connected(e, true)).await;
+}
+
+/// A link that closes before the world has taken its dial's `Connected` is
+/// a drop like any other: the two land in one batch, and the TV is
+/// redialed rather than left down with no dial.
+#[tokio::test]
+async fn a_link_closing_as_it_connects_is_redialed() {
+    let (mut effects, client, handle) = spawn_reactor();
+    // The TV's own first dial stays in flight for the whole test, so the
+    // outcome sent below is the only one the world hears for it.
+    handle.set_connect_delay(Duration::from_secs(600));
+    let id = uuid::Uuid::new_v4();
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(id, "Den", mock_config("mock://brief"))),
+        reply: None,
+    });
+    wait_for_dials(&handle, "mock://brief", 1).await;
+    handle.clear_connect_delay();
+
+    // A lone TV's first dial is the world's first.
+    let dial = 1;
+    let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = tisvlay_core::TvState::new();
+    state.update_power(PowerState::Active);
+    client.send(InEvent::Backend {
+        tv: id,
+        dial,
+        event: BackendEvent::Connected {
+            cmd_tx,
+            state: Box::new(state),
+            brand: None,
+            hardware: None,
+            capabilities: Vec::new(),
+            retry: tisvlay_core::RetryConfig::default(),
+            link_mac: None,
+        },
+    });
+    client.send(InEvent::Backend {
+        tv: id,
+        dial,
+        event: BackendEvent::Disconnected {
+            after_power_off: false,
+        },
+    });
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+    assert_eq!(handle.connect_call_count("mock://brief"), 2);
 }
 
 /// The same outage seen from the PC's side: its own link drops, the TV is

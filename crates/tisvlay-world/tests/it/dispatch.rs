@@ -1006,6 +1006,41 @@ async fn a_power_on_lost_to_a_closing_link_rearms_as_a_wake() {
     assert_eq!(handle.connect_call_count("mock://closing"), 2);
 }
 
+/// The same on a local-device link (CEC's own shape), whose drop redials
+/// by itself after a backoff: the task's `Disconnected` lands in the batch
+/// that re-armed the wake, and must not replace it with that plain redial.
+#[tokio::test]
+async fn a_power_on_lost_on_a_local_device_link_rearms_as_a_wake() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    let mut config = mock_config("mock://closing-local");
+    config.insert("reachable_in_standby", true);
+    config.insert("local_device", "/dev/cec-test");
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(id, "Closing", config)),
+        reply: Some(Reply::new(1)),
+    });
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+    handle.inject_power_state("mock://closing-local", PowerState::Standby);
+    collect_until(&mut effects, |e| {
+        is_publish_on(e, "/state/power").is_some_and(|p| p["state"] == "standby")
+    })
+    .await;
+
+    handle.set_power_on_closes("mock://closing-local", true);
+    client.command(Command::PowerOn {
+        id,
+        restore_input: false,
+        from_profile: false,
+        reply: Some(Reply::new(73)),
+    });
+    collect_until(&mut effects, |e| link_connected(e, false)).await;
+    handle.set_power_on_closes("mock://closing-local", false);
+    // No tick: the wake dial waits out no backoff.
+    collect_until(&mut effects, |e| phase_published(e, "connected")).await;
+    assert_eq!(handle.connect_call_count("mock://closing-local"), 2);
+}
+
 /// A `screen_off` arriving while a dial is in flight latches instead of
 /// no-opping: the reconnect re-asserts it over the fresh link — the
 /// locked-idle timer racing a boot wake must land, not be swallowed.
