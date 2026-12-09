@@ -122,6 +122,10 @@ fn identity_matches(tv: &HardwareId, edid: &HardwareId) -> bool {
     }
 }
 
+/// What an equal serial adds to a score. No two units share one, so a
+/// score that includes it is one no other TV can reach on that display.
+const SERIAL_SCORE: u32 = 2;
+
 fn match_score(tv: &HardwareId, edid: &HardwareId) -> u32 {
     let mut score: u32 = 0;
     if let (Some(a), Some(b)) = (&tv.model, &edid.model)
@@ -132,7 +136,7 @@ fn match_score(tv: &HardwareId, edid: &HardwareId) -> u32 {
     if let (Some(a), Some(b)) = (&tv.serial, &edid.serial)
         && a == b
     {
-        score = score.saturating_add(2);
+        score = score.saturating_add(SERIAL_SCORE);
     }
     score
 }
@@ -142,6 +146,10 @@ fn match_score(tv: &HardwareId, edid: &HardwareId) -> u32 {
 struct Tv {
     /// Its reported identity, once one named a manufacturer.
     identity: Option<HardwareId>,
+    /// Whether it has connected since the daemon started. Until then
+    /// nothing says what make it is: the store keeps no reported
+    /// identity.
+    reported: bool,
     /// Its display connector setting.
     setting: Option<String>,
 }
@@ -158,9 +166,15 @@ struct Match {
 enum Basis {
     /// The TV's display connector setting.
     Setting,
-    /// The EDID comparison: the display identity it matched and how well
-    /// that scored.
-    Edid { display: HardwareId, score: u32 },
+    /// The EDID comparison: the display identity it matched, how well
+    /// that scored, and whether the comparison alone decided it. A match
+    /// it didn't decide is tie-broken: another display or another TV
+    /// would have scored as well, and id and name order chose.
+    Edid {
+        display: HardwareId,
+        score: u32,
+        tied: bool,
+    },
 }
 
 impl Match {
@@ -170,10 +184,139 @@ impl Match {
             Basis::Edid { score, .. } => Some(score),
         }
     }
+
+    fn is_tied(&self) -> bool {
+        matches!(self.basis, Basis::Edid { tied: true, .. })
+    }
 }
 
 /// A TV gaining, changing or (`None`) losing its connector.
 type Change = (Uuid, Option<String>);
+
+/// What is known of a setting-less TV's make.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Make {
+    /// It hasn't connected since the daemon started, so it could be any.
+    Unreported,
+    /// What it reported: `None` for a TV that names no manufacturer,
+    /// which no EDID can be compared with.
+    Reported(Option<String>),
+}
+
+/// The setting-less TVs in play.
+type Roster = BTreeMap<Uuid, Make>;
+
+/// A display a hand can be dealt: its connector and its EDID identity.
+type Card<'a> = (&'a str, &'a HardwareId);
+
+/// What a deal gives one TV.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Seat {
+    /// The dealt display, by its place in the hand.
+    card: usize,
+    score: u32,
+    tied: bool,
+}
+
+/// Deal `cards` (sorted by connector) to `members`, the TVs of one make
+/// the EDID comparison hasn't settled: best score first, then lowest TV
+/// id, then connector name. `stand_ins` are TVs that haven't reported and
+/// so could be any member's twin: each is dealt as if it scored what the
+/// best member does, which holds its place in id order. `unreported` says
+/// whether any TV is unreported, dealt in or not: while one is, only a
+/// score no other unit can reach is evidence.
+fn deal_once(
+    members: &BTreeMap<Uuid, &HardwareId>,
+    stand_ins: &[Uuid],
+    unreported: bool,
+    cards: &[Card<'_>],
+) -> BTreeMap<Uuid, Seat> {
+    let score = |tv: &Uuid, card: usize| -> Option<u32> {
+        let (_, display) = cards.get(card)?;
+        members
+            .get(tv)
+            .map(|identity| match_score(identity, display))
+    };
+    let mut pairs: Vec<(Reverse<u32>, Uuid, usize)> = Vec::new();
+    for (card, _) in cards.iter().enumerate() {
+        let scores = members
+            .keys()
+            .filter_map(|tv| Some((score(tv, card)?, *tv)));
+        let mut best = 0;
+        for (score, tv) in scores {
+            best = best.max(score);
+            pairs.push((Reverse(score), tv, card));
+        }
+        pairs.extend(stand_ins.iter().map(|tv| (Reverse(best), *tv, card)));
+    }
+    pairs.sort();
+
+    // Who took each card, and whether the comparison alone decided it.
+    let mut taken: Vec<Option<bool>> = vec![None; cards.len()];
+    let mut seated: BTreeSet<Uuid> = BTreeSet::new();
+    let mut seats = BTreeMap::new();
+    for (Reverse(pair_score), tv, card) in pairs {
+        if seated.contains(&tv) || taken.get(card).is_none_or(Option::is_some) {
+            continue;
+        }
+        seated.insert(tv);
+        let tied = if members.contains_key(&tv) {
+            // Evidence: no other display still in play scores as well for
+            // this TV, no other TV still unseated scores as well on this
+            // one, and no unreported TV could.
+            let another_display = (0..cards.len()).any(|other| {
+                other != card
+                    && taken.get(other) != Some(&Some(false))
+                    && score(&tv, other).is_some_and(|s| s >= pair_score)
+            });
+            let another_tv = members.keys().any(|other| {
+                *other != tv
+                    && !seated.contains(other)
+                    && score(other, card).is_some_and(|s| s >= pair_score)
+            });
+            let unreported_could = unreported && pair_score < SERIAL_SCORE;
+            let tied = another_display || another_tv || unreported_could;
+            seats.insert(
+                tv,
+                Seat {
+                    card,
+                    score: pair_score,
+                    tied,
+                },
+            );
+            tied
+        } else {
+            true
+        };
+        if let Some(slot) = taken.get_mut(card) {
+            *slot = Some(tied);
+        }
+    }
+    seats
+}
+
+/// [`deal_once`], with the stand-ins that cost no member anything: while
+/// some member gets no display, or a lower-scoring one, than it would
+/// without them, the highest-id stand-in is dropped.
+fn deal(
+    members: &BTreeMap<Uuid, &HardwareId>,
+    stand_ins: &[Uuid],
+    cards: &[Card<'_>],
+) -> BTreeMap<Uuid, Seat> {
+    let unreported = !stand_ins.is_empty();
+    let alone = deal_once(members, &[], unreported, cards);
+    let mut kept = stand_ins;
+    loop {
+        let dealt = deal_once(members, kept, unreported, cards);
+        let costs = members
+            .keys()
+            .any(|tv| dealt.get(tv).map(|seat| seat.score) < alone.get(tv).map(|seat| seat.score));
+        match kept.split_last() {
+            Some((_, fewer)) if costs => kept = fewer,
+            _ => return dealt,
+        }
+    }
+}
 
 /// Which TV mirrors which connector.
 ///
@@ -183,12 +326,17 @@ type Change = (Uuid, Option<String>);
 ///
 /// The rest are matched by EDID, and such a match is sticky: a pass leaves
 /// it alone, through its display reading `disconnected` (a powered-off TV
-/// drops its EDID link), and assigns only unmatched TVs to unclaimed
-/// connected displays. It ends when its TV is removed, the TV's
+/// drops its EDID link). It ends when its TV is removed, the TV's
 /// manufacturer no longer equals the display's, the connector's display
 /// now contradicts it, the connector's directory is gone, a display that
 /// scores strictly higher for the TV turns up, or a setting takes the TV
 /// or the connector.
+///
+/// Where the EDID comparison can't tell TVs or displays apart, id and name
+/// order decide, over every paired TV that could be in the tie, so the
+/// result doesn't follow the order identities arrive in. Such a tie-broken
+/// match is dealt again when the TVs in play change ([`Self::assign`]); a
+/// match the comparison decided is not, while it still decides it.
 #[derive(Debug, Default)]
 pub(crate) struct Matcher {
     tvs: BTreeMap<Uuid, Tv>,
@@ -196,22 +344,25 @@ pub(crate) struct Matcher {
     /// TVs whose setting names no connector, as of the last pass: the
     /// warning is logged when one joins.
     unmet: BTreeSet<Uuid>,
+    /// The setting-less TVs and their makes as of the last pass.
+    roster: Roster,
 }
 
 impl Matcher {
-    /// A TV's reported identity. One without a manufacturer can't anchor a
-    /// match and is ignored, so a connect that reports less than the last
-    /// one doesn't unseat the TV.
-    pub(crate) fn set_identity(&mut self, tv: Uuid, identity: HardwareId) {
+    /// A TV's identity sample. `connected` says the TV has connected
+    /// since the daemon started, whatever it reported. An identity
+    /// without a manufacturer can't anchor a match and is not kept, so a
+    /// connect that reports less than the last one doesn't unseat the TV.
+    pub(crate) fn set_identity(&mut self, tv: Uuid, identity: HardwareId, connected: bool) {
         let known = self.tvs.entry(tv).or_default();
+        known.reported |= connected;
         if identity.manufacturer.is_some() {
             known.identity = Some(identity);
         }
     }
 
-    /// A TV's display connector setting. One that can't name a connector
-    /// (a hand edit of the store; the rpcs refuse it) is left out, since
-    /// the name is joined onto the sysfs root.
+    /// A TV's display connector setting. One that can't spell a connector
+    /// (a hand edit of the store; the rpcs refuse it) is left out.
     pub(crate) fn set_setting(&mut self, tv: Uuid, setting: Option<String>) {
         let setting = setting.filter(|name| {
             let usable = is_display_connector_name(name);
@@ -299,7 +450,7 @@ impl Matcher {
     fn end_stale(&mut self, displays: &[Display]) {
         let tvs = &self.tvs;
         self.matches.retain(|tv, held| {
-            let Basis::Edid { display: matched, score: held_score } = &mut held.basis else {
+            let Basis::Edid { display: matched, score: held_score, .. } = &mut held.basis else {
                 return true;
             };
             let Some(identity) = tvs.get(tv).and_then(|known| known.identity.as_ref()) else {
@@ -373,58 +524,155 @@ impl Matcher {
         }
     }
 
-    /// Give unmatched TVs the unclaimed connected displays: best score
-    /// first, then lowest TV id, then connector name, so the same TVs and
-    /// displays always match the same way.
-    fn assign(&mut self, displays: &[Display], reserved: &HashSet<String>) {
-        let mut claimed: HashSet<String> = self.connectors().into_iter().cloned().collect();
-        let mut pairs: Vec<(u32, Uuid, &Display, &HardwareId)> = Vec::new();
-        for (tv, known) in &self.tvs {
-            let Some(identity) = &known.identity else {
-                continue;
-            };
-            if known.setting.is_some() || self.matches.contains_key(tv) {
-                continue;
+    /// Evidence is what holds now: make tie-broken each match the
+    /// comparison decided that a TV now in play could claim as well. That
+    /// is an unreported TV, unless the score includes a serial, or a
+    /// reported one that scores as high on the display and holds no such
+    /// match of its own.
+    fn rejudge(&mut self, unreported: bool) {
+        let rivaled: Vec<Uuid> = self
+            .matches
+            .iter()
+            .filter(|(tv, held)| {
+                let Basis::Edid {
+                    display,
+                    score,
+                    tied: false,
+                } = &held.basis
+                else {
+                    return false;
+                };
+                (unreported && *score < SERIAL_SCORE)
+                    || self.tvs.iter().any(|(other, known)| {
+                        other != *tv
+                            && known.setting.is_none()
+                            && self.matches.get(other).is_none_or(Match::is_tied)
+                            && known.identity.as_ref().is_some_and(|identity| {
+                                identity_matches(identity, display)
+                                    && match_score(identity, display) >= *score
+                            })
+                    })
+            })
+            .map(|(tv, _)| *tv)
+            .collect();
+        for tv in rivaled {
+            if let Some(Match {
+                basis: Basis::Edid { tied, .. },
+                ..
+            }) = self.matches.get_mut(&tv)
+            {
+                *tied = true;
             }
-            for display in displays {
-                if let Some(seen) = &display.hardware_id
-                    && !claimed.contains(&display.connector)
-                    && !reserved.contains(&display.connector)
-                    && identity_matches(identity, seen)
+        }
+    }
+
+    /// Match by EDID what the passes before left open. For each make, the
+    /// TVs without a setting or a match the comparison decided are dealt
+    /// that make's displays ([`deal`]): the connectors their tie-broken
+    /// matches hold, and the connected displays nothing else claims.
+    ///
+    /// The deal replaces those TVs' matches when the TVs in play changed
+    /// since the last pass, or when it seats more of them than have a
+    /// match. Otherwise the matches stand, so a display going dark, or
+    /// turning up when no TV is waiting for one, moves no TV off its
+    /// connector.
+    fn assign(&mut self, displays: &[Display], reserved: &HashSet<String>) {
+        let roster: Roster = self
+            .tvs
+            .iter()
+            .filter(|(_, known)| known.setting.is_none())
+            .map(|(tv, known)| {
+                let make = match &known.identity {
+                    Some(identity) => Make::Reported(identity.manufacturer.clone()),
+                    None if known.reported => Make::Reported(None),
+                    None => Make::Unreported,
+                };
+                (*tv, make)
+            })
+            .collect();
+        let changed = roster != self.roster;
+        let stand_ins: Vec<Uuid> = roster
+            .iter()
+            .filter_map(|(tv, make)| (*make == Make::Unreported).then_some(*tv))
+            .collect();
+        if changed {
+            self.rejudge(!stand_ins.is_empty());
+        }
+        let makes: BTreeSet<&String> = roster
+            .values()
+            .filter_map(|make| match make {
+                Make::Reported(Some(make)) => Some(make),
+                _ => None,
+            })
+            .collect();
+        let mut adopted: Vec<(Uuid, Option<Match>)> = Vec::new();
+        for make in makes {
+            let members: BTreeMap<Uuid, &HardwareId> = self
+                .tvs
+                .iter()
+                .filter(|(tv, known)| {
+                    known.setting.is_none() && self.matches.get(tv).is_none_or(Match::is_tied)
+                })
+                .filter_map(|(tv, known)| Some((*tv, known.identity.as_ref()?)))
+                .filter(|(_, identity)| identity.manufacturer.as_ref() == Some(make))
+                .collect();
+            let mut cards: Vec<Card<'_>> = Vec::new();
+            for (tv, held) in &self.matches {
+                if let Basis::Edid { display, .. } = &held.basis
+                    && members.contains_key(tv)
                 {
-                    pairs.push((match_score(identity, seen), *tv, display, seen));
+                    cards.push((&held.connector, display));
                 }
             }
-        }
-        pairs.sort_by(|a, b| {
-            (Reverse(a.0), a.1, &a.2.connector).cmp(&(Reverse(b.0), b.1, &b.2.connector))
-        });
-        for (score, tv, display, seen) in &pairs {
-            if self.matches.contains_key(tv) || claimed.contains(&display.connector) {
+            let claimed = self.connectors();
+            for display in displays {
+                if let Some(seen) = &display.hardware_id
+                    && seen.manufacturer.as_ref() == Some(make)
+                    && !claimed.contains(&display.connector)
+                    && !reserved.contains(&display.connector)
+                {
+                    cards.push((&display.connector, seen));
+                }
+            }
+            cards.sort_by_key(|(connector, _)| *connector);
+            let dealt = deal(&members, &stand_ins, &cards);
+            let matched = members
+                .keys()
+                .filter(|tv| self.matches.contains_key(tv))
+                .count();
+            if !(changed || dealt.len() > matched) {
                 continue;
             }
-            let tied = pairs.iter().any(|(other_score, other_tv, other, _)| {
-                other_tv == tv
-                    && other_score == score
-                    && other.connector != display.connector
-                    && !claimed.contains(&other.connector)
-            });
-            if tied {
-                let connector = &display.connector;
+            for tv in members.keys() {
+                let seat = dealt.get(tv).and_then(|seat| {
+                    let (connector, display) = cards.get(seat.card)?;
+                    Some(Match {
+                        connector: (*connector).to_string(),
+                        basis: Basis::Edid {
+                            display: (*display).clone(),
+                            score: seat.score,
+                            tied: seat.tied,
+                        },
+                    })
+                });
+                adopted.push((*tv, seat));
+            }
+        }
+        for (tv, seat) in adopted {
+            let held = self.matches.get(&tv).map(|held| &held.connector);
+            if let Some(new) = &seat
+                && new.is_tied()
+                && held != Some(&new.connector)
+            {
+                let connector = &new.connector;
                 info!(%tv, %connector, "matched on a tie: the EDIDs can't tell this TV's display from another, so set its display connector if this one is wrong");
             }
-            claimed.insert(display.connector.clone());
-            self.matches.insert(
-                *tv,
-                Match {
-                    connector: display.connector.clone(),
-                    basis: Basis::Edid {
-                        display: (*seen).clone(),
-                        score: *score,
-                    },
-                },
-            );
+            match seat {
+                Some(seat) => self.matches.insert(tv, seat),
+                None => self.matches.remove(&tv),
+            };
         }
+        self.roster = roster;
     }
 }
 
@@ -490,11 +738,14 @@ pub(crate) async fn probe_task(
                                 continue;
                             }
                         };
+                        // The capability list is empty until the first
+                        // connect.
+                        let connected = !identity.capabilities.is_empty();
                         matcher.set_identity(tv, HardwareId {
                             manufacturer: identity.make,
                             model: identity.model,
                             serial: identity.serial,
-                        });
+                        }, connected);
                     }
                 }
             }
@@ -618,9 +869,13 @@ mod tests {
             Self(tempfile::tempdir().unwrap())
         }
 
+        fn root(&self) -> PathBuf {
+            self.0.path().to_path_buf()
+        }
+
         /// A connected connector showing `edid`.
         fn connect(&self, connector: &str, edid: &[u8]) {
-            let dir = self.0.path().join(connector);
+            let dir = self.root().join(connector);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("status"), "connected\n").unwrap();
             std::fs::write(dir.join("edid"), edid).unwrap();
@@ -628,39 +883,64 @@ mod tests {
 
         /// What a powered-off TV leaves: the directory, no EDID.
         fn disconnect(&self, connector: &str) {
-            let dir = self.0.path().join(connector);
+            let dir = self.root().join(connector);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("status"), "disconnected\n").unwrap();
             std::fs::write(dir.join("edid"), b"").unwrap();
         }
 
         fn remove(&self, connector: &str) {
-            std::fs::remove_dir_all(self.0.path().join(connector)).unwrap();
+            std::fs::remove_dir_all(self.root().join(connector)).unwrap();
         }
 
         fn scan(&self) -> Vec<Display> {
-            scan(self.0.path()).expect("the root is readable")
+            scan(&self.root()).expect("the root is readable")
         }
     }
 
     const HDMI_1: &str = "card1-HDMI-A-1";
     const HDMI_2: &str = "card1-HDMI-A-2";
+    const HDMI_3: &str = "card1-HDMI-A-3";
+    const TWIN: &str = "LG TV SSCR2";
+
+    fn ids() -> (Uuid, Uuid) {
+        (Uuid::from_u128(1), Uuid::from_u128(2))
+    }
+
+    /// One of the twins reporting: a make, and a model no EDID carries.
+    fn report(matcher: &mut Matcher, tv: Uuid) {
+        matcher.set_identity(tv, hw("GSM", "OLED42C3PUA", None), true);
+    }
+
+    /// A paired TV as the daemon's start publishes it, before it
+    /// connects: known, with nothing reported.
+    fn pair(matcher: &mut Matcher, tv: Uuid) {
+        matcher.set_identity(tv, HardwareId::default(), false);
+    }
+
+    fn held(matcher: &Matcher) -> Vec<(Uuid, &str)> {
+        matcher
+            .matches
+            .iter()
+            .map(|(tv, held)| (*tv, held.connector.as_str()))
+            .collect()
+    }
 
     /// Two TVs of one make whose EDIDs match neither model nor serial,
     /// both on: the lower id on the first connector.
     fn twins() -> (Tree, Matcher, Uuid, Uuid) {
         let tree = Tree::new();
-        tree.connect(HDMI_1, &edid("GSM", "LG TV SSCR2", 0));
-        tree.connect(HDMI_2, &edid("GSM", "LG TV SSCR2", 0));
-        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        tree.connect(HDMI_1, &edid("GSM", TWIN, 0));
+        tree.connect(HDMI_2, &edid("GSM", TWIN, 0));
+        let (a, b) = ids();
         let mut matcher = Matcher::default();
-        matcher.set_identity(b, hw("GSM", "OLED65G4SUB", None));
-        matcher.set_identity(a, hw("GSM", "OLED42C3PUA", None));
+        report(&mut matcher, b);
+        report(&mut matcher, a);
         let changes = matcher.pass(&tree.scan());
         assert_eq!(
             changes,
             [(a, Some(HDMI_1.into())), (b, Some(HDMI_2.into()))],
-            "a first-time tie resolves in id order"
+            "a tie resolves in id order"
         );
         (tree, matcher, a, b)
     }
@@ -668,8 +948,8 @@ mod tests {
     #[test]
     fn the_synthesized_edid_parses() {
         assert_eq!(
-            parse_hardware_id(&edid("GSM", "LG TV SSCR2", 123)).unwrap(),
-            hw("GSM", "LG TV SSCR2", Some("123"))
+            parse_hardware_id(&edid("GSM", TWIN, 123)).unwrap(),
+            hw("GSM", TWIN, Some("123"))
         );
     }
 
@@ -677,7 +957,7 @@ mod tests {
     fn manufacturer_anchors_the_match() {
         assert!(identity_matches(
             &hw("GSM", "OLED42C3PUA", None),
-            &hw("GSM", "LG TV SSCR2", None)
+            &hw("GSM", TWIN, None)
         ));
         assert!(!identity_matches(
             &hw("GSM", "OLED42C3PUA", None),
@@ -694,31 +974,243 @@ mod tests {
             let (tree, mut matcher, a, b) = twins();
             tree.disconnect(off);
             assert_eq!(matcher.pass(&tree.scan()), []);
-            matcher.set_identity(b, hw("GSM", "OLED65G4SUB", None));
-            matcher.set_identity(a, hw("GSM", "OLED42C3PUA", None));
+            report(&mut matcher, b);
+            report(&mut matcher, a);
             assert_eq!(matcher.pass(&tree.scan()), []);
-            assert_eq!(matcher.matches[&a].connector, HDMI_1);
-            assert_eq!(matcher.matches[&b].connector, HDMI_2);
+            assert_eq!(held(&matcher), [(a, HDMI_1), (b, HDMI_2)]);
             assert_eq!(matcher.connectors().len(), 2, "both watchers stay");
         }
     }
 
-    /// A TV matched while its twin's display was off keeps its connector
-    /// when the twin's appears; the twin takes the other.
+    /// Identities arrive one at a time, as each TV connects, and the
+    /// result must not follow their order: every paired TV is known from
+    /// the start, so the higher id reporting first leaves the first
+    /// connector to the lower.
     #[test]
-    fn a_standing_match_is_left_alone() {
-        let tree = Tree::new();
-        tree.disconnect(HDMI_1);
-        tree.connect(HDMI_2, &edid("GSM", "LG TV SSCR2", 0));
-        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
-        let mut matcher = Matcher::default();
-        matcher.set_identity(a, hw("GSM", "OLED42C3PUA", None));
-        assert_eq!(matcher.pass(&tree.scan()), [(a, Some(HDMI_2.into()))]);
-        tree.connect(HDMI_1, &edid("GSM", "LG TV SSCR2", 0));
-        matcher.set_identity(b, hw("GSM", "OLED65G4SUB", None));
-        assert_eq!(matcher.pass(&tree.scan()), [(b, Some(HDMI_1.into()))]);
+    fn twins_match_the_same_whichever_reports_first() {
+        let (a, b) = ids();
+        for order in [[a, b], [b, a]] {
+            let tree = Tree::new();
+            tree.connect(HDMI_1, &edid("GSM", TWIN, 0));
+            tree.connect(HDMI_2, &edid("GSM", TWIN, 0));
+            let mut matcher = Matcher::default();
+            pair(&mut matcher, a);
+            pair(&mut matcher, b);
+            assert_eq!(matcher.pass(&tree.scan()), []);
+            let [first, second] = order;
+            let its = |tv: Uuid| if tv == a { HDMI_1 } else { HDMI_2 };
+            report(&mut matcher, first);
+            assert_eq!(
+                matcher.pass(&tree.scan()),
+                [(first, Some(its(first).into()))],
+                "the first to report takes its own place"
+            );
+            report(&mut matcher, second);
+            assert_eq!(
+                matcher.pass(&tree.scan()),
+                [(second, Some(its(second).into()))],
+                "and is not moved by the second"
+            );
+        }
     }
 
+    /// The same with one display up before the other: whichever TV
+    /// reports first has the only display, and once both are up the
+    /// twins are in id order either way.
+    #[test]
+    fn twins_match_the_same_with_one_display_up_first() {
+        let (a, b) = ids();
+        for order in [[a, b], [b, a]] {
+            let tree = Tree::new();
+            tree.disconnect(HDMI_1);
+            tree.connect(HDMI_2, &edid("GSM", TWIN, 0));
+            let mut matcher = Matcher::default();
+            pair(&mut matcher, a);
+            pair(&mut matcher, b);
+            let [first, second] = order;
+            report(&mut matcher, first);
+            assert_eq!(
+                matcher.pass(&tree.scan()),
+                [(first, Some(HDMI_2.into()))],
+                "an unreported TV costs a reported one no display"
+            );
+            report(&mut matcher, second);
+            matcher.pass(&tree.scan());
+            assert_eq!(
+                held(&matcher),
+                [(a, HDMI_2)],
+                "the lower id has the one display"
+            );
+            tree.connect(HDMI_1, &edid("GSM", TWIN, 0));
+            matcher.pass(&tree.scan());
+            assert_eq!(held(&matcher), [(a, HDMI_1), (b, HDMI_2)]);
+        }
+    }
+
+    /// A third TV of the make paired later, with an id below, between or
+    /// above the twins': the three end in id order, as a restart would
+    /// put them.
+    #[test]
+    fn a_third_twin_added_later_joins_in_id_order() {
+        let (low, mid, high) = (Uuid::from_u128(1), Uuid::from_u128(5), Uuid::from_u128(9));
+        for third in [low, mid, high] {
+            let tree = Tree::new();
+            for connector in [HDMI_1, HDMI_2, HDMI_3] {
+                tree.connect(connector, &edid("GSM", TWIN, 0));
+            }
+            let mut matcher = Matcher::default();
+            let first_two: Vec<Uuid> = [low, mid, high]
+                .into_iter()
+                .filter(|tv| *tv != third)
+                .collect();
+            for tv in &first_two {
+                report(&mut matcher, *tv);
+            }
+            matcher.pass(&tree.scan());
+            assert_eq!(
+                held(&matcher),
+                [(first_two[0], HDMI_1), (first_two[1], HDMI_2)]
+            );
+            report(&mut matcher, third);
+            matcher.pass(&tree.scan());
+            assert_eq!(
+                held(&matcher),
+                [(low, HDMI_1), (mid, HDMI_2), (high, HDMI_3)]
+            );
+        }
+    }
+
+    /// One twin has a setting: it takes that connector, and the other is
+    /// dealt what is left, in either order of their keys.
+    #[test]
+    fn a_twin_with_a_setting_leaves_the_other_the_rest() {
+        let (a, b) = ids();
+        for set_first in [true, false] {
+            let tree = Tree::new();
+            tree.connect(HDMI_1, &edid("GSM", TWIN, 0));
+            tree.connect(HDMI_2, &edid("GSM", TWIN, 0));
+            let mut matcher = Matcher::default();
+            pair(&mut matcher, a);
+            pair(&mut matcher, b);
+            if set_first {
+                matcher.set_setting(a, Some(HDMI_1.into()));
+                matcher.pass(&tree.scan());
+            }
+            report(&mut matcher, b);
+            matcher.pass(&tree.scan());
+            matcher.set_setting(a, Some(HDMI_1.into()));
+            report(&mut matcher, a);
+            matcher.pass(&tree.scan());
+            assert_eq!(held(&matcher), [(a, HDMI_1), (b, HDMI_2)]);
+
+            // The setting on the other connector takes it from the twin.
+            matcher.set_setting(a, Some(HDMI_2.into()));
+            matcher.pass(&tree.scan());
+            assert_eq!(held(&matcher), [(a, HDMI_2), (b, HDMI_1)]);
+        }
+    }
+
+    /// An unreported TV holds its place only while it could be a twin.
+    /// Reporting another make, or none, it leaves the hand, and the
+    /// tie-broken match moves to what the deal gives without it: the same
+    /// as had it reported first.
+    #[test]
+    fn an_unreported_tv_that_is_no_twin_gives_its_place_back() {
+        let (a, b) = ids();
+        for other in [hw("SAM", "QN90", None), HardwareId::default()] {
+            let tree = Tree::new();
+            tree.connect(HDMI_1, &edid("GSM", TWIN, 0));
+            tree.connect(HDMI_2, &edid("GSM", TWIN, 0));
+            let mut matcher = Matcher::default();
+            pair(&mut matcher, a);
+            report(&mut matcher, b);
+            assert_eq!(matcher.pass(&tree.scan()), [(b, Some(HDMI_2.into()))]);
+            matcher.set_identity(a, other, true);
+            assert_eq!(matcher.pass(&tree.scan()), [(b, Some(HDMI_1.into()))]);
+        }
+    }
+
+    /// A match the comparison decided is not dealt while it still
+    /// decides it. A TV alone of its make on the only such display keeps
+    /// it through another display turning up and another make's TV
+    /// reporting, and is dealt in id order once a twin is paired, so the
+    /// result never depends on which TV was seen first.
+    #[test]
+    fn a_lone_tvs_match_stands_until_a_twin_is_paired() {
+        let (a, b) = ids();
+        let tree = Tree::new();
+        tree.connect(HDMI_2, &edid("GSM", TWIN, 0));
+        let mut matcher = Matcher::default();
+        report(&mut matcher, b);
+        assert_eq!(matcher.pass(&tree.scan()), [(b, Some(HDMI_2.into()))]);
+        assert!(!matcher.matches[&b].is_tied());
+        tree.connect(HDMI_1, &edid("GSM", TWIN, 0));
+        matcher.set_identity(Uuid::from_u128(7), hw("SAM", "QN90", None), true);
+        assert_eq!(matcher.pass(&tree.scan()), []);
+        assert_eq!(held(&matcher), [(b, HDMI_2)]);
+
+        tree.remove(HDMI_1);
+        report(&mut matcher, a);
+        assert_eq!(
+            matcher.pass(&tree.scan()),
+            [(a, Some(HDMI_2.into())), (b, None)],
+            "the twin's lower id has the one display, as if it had reported first"
+        );
+    }
+
+    /// A serial the EDID carries decides a match whatever else is in
+    /// play: no unreported TV can share it, and a twin paired later is
+    /// dealt the rest.
+    #[test]
+    fn a_serial_match_is_never_dealt_again() {
+        let (a, b) = ids();
+        let tree = Tree::new();
+        tree.connect(HDMI_1, &edid("GSM", TWIN, 123));
+        tree.connect(HDMI_2, &edid("GSM", TWIN, 0));
+        let mut matcher = Matcher::default();
+        pair(&mut matcher, a);
+        matcher.set_identity(b, hw("GSM", "OLED42C3PUA", Some("123")), true);
+        assert_eq!(matcher.pass(&tree.scan()), [(b, Some(HDMI_1.into()))]);
+        assert!(!matcher.matches[&b].is_tied());
+        report(&mut matcher, a);
+        assert_eq!(matcher.pass(&tree.scan()), [(a, Some(HDMI_2.into()))]);
+    }
+
+    /// A deal of an unchanged roster is a fixed point: passes without
+    /// news change nothing, stand-ins in the hand or not.
+    #[test]
+    fn a_second_deal_changes_nothing() {
+        let (a, b) = ids();
+        let tree = Tree::new();
+        for connector in [HDMI_1, HDMI_2, HDMI_3] {
+            tree.connect(connector, &edid("GSM", TWIN, 0));
+        }
+        let mut matcher = Matcher::default();
+        pair(&mut matcher, a);
+        pair(&mut matcher, Uuid::from_u128(3));
+        report(&mut matcher, b);
+        assert_eq!(matcher.pass(&tree.scan()), [(b, Some(HDMI_2.into()))]);
+        for _ in 0..3 {
+            assert_eq!(matcher.pass(&tree.scan()), []);
+        }
+        tree.disconnect(HDMI_1);
+        tree.disconnect(HDMI_3);
+        assert_eq!(matcher.pass(&tree.scan()), []);
+    }
+
+    /// A display turning up while every TV has a match moves none of
+    /// them, tie-broken or not.
+    #[test]
+    fn a_display_turning_up_moves_nothing() {
+        let (tree, mut matcher, _, _) = twins();
+        tree.connect("card1-DP-1", &edid("GSM", "LG ULTRAFINE", 0));
+        assert_eq!(matcher.pass(&tree.scan()), []);
+        tree.disconnect(HDMI_1);
+        assert_eq!(matcher.pass(&tree.scan()), []);
+    }
+
+    /// The TV that lost its match takes no twin's connector: a deal that
+    /// seats no more TVs than have a match is not applied.
     #[test]
     fn another_makes_display_on_the_connector_ends_the_match() {
         let (tree, mut matcher, a, _) = twins();
@@ -740,9 +1232,9 @@ mod tests {
     fn only_a_changed_manufacturer_ends_the_match() {
         let (tree, mut matcher, a, _) = twins();
         tree.disconnect(HDMI_1);
-        matcher.set_identity(a, hw("GSM", "LG TV", Some("S1")));
+        matcher.set_identity(a, hw("GSM", "LG TV", Some("S1")), true);
         assert_eq!(matcher.pass(&tree.scan()), []);
-        matcher.set_identity(a, hw("SNY", "LG TV", Some("S1")));
+        matcher.set_identity(a, hw("SNY", "LG TV", Some("S1")), true);
         assert_eq!(matcher.pass(&tree.scan()), [(a, None)]);
     }
 
@@ -755,12 +1247,12 @@ mod tests {
         tree.disconnect(HDMI_1);
         let tv = Uuid::from_u128(1);
         let mut matcher = Matcher::default();
-        matcher.set_identity(tv, hw("GSM", "OLED42C3PUA", Some("123")));
+        matcher.set_identity(tv, hw("GSM", "OLED42C3PUA", Some("123")), true);
         assert_eq!(
             matcher.pass(&tree.scan()),
             [(tv, Some("card1-DP-1".into()))]
         );
-        tree.connect(HDMI_1, &edid("GSM", "LG TV SSCR2", 123));
+        tree.connect(HDMI_1, &edid("GSM", TWIN, 123));
         assert_eq!(matcher.pass(&tree.scan()), [(tv, Some(HDMI_1.into()))]);
     }
 
@@ -771,18 +1263,20 @@ mod tests {
         tree.connect("card1-DP-2", &edid("GSM", "other", 123));
         let tv = Uuid::from_u128(1);
         let mut matcher = Matcher::default();
-        matcher.set_identity(tv, hw("GSM", "OLED42C3PUA", Some("123")));
+        matcher.set_identity(tv, hw("GSM", "OLED42C3PUA", Some("123")), true);
         assert_eq!(
             matcher.pass(&tree.scan()),
             [(tv, Some("card1-DP-2".into()))]
         );
     }
 
+    /// A removed twin leaves the hand, and the other is dealt alone: onto
+    /// the first connector, where a restart would put it.
     #[test]
     fn a_removed_tv_frees_its_connector() {
-        let (tree, mut matcher, a, _) = twins();
+        let (tree, mut matcher, a, b) = twins();
         matcher.remove(&a);
-        assert_eq!(matcher.pass(&tree.scan()), []);
+        assert_eq!(matcher.pass(&tree.scan()), [(b, Some(HDMI_1.into()))]);
         assert_eq!(matcher.connectors().len(), 1);
     }
 
@@ -797,10 +1291,12 @@ mod tests {
             matcher.pass(&tree.scan()),
             [(a, Some(HDMI_2.into())), (b, Some(HDMI_1.into()))]
         );
-        // Clearing it puts the TV back to EDID matching, on what is free:
-        // the connector it had.
+        // Cleared, the TV is dealt with its twin again, in id order.
         matcher.set_setting(a, None);
-        assert_eq!(matcher.pass(&tree.scan()), []);
+        assert_eq!(
+            matcher.pass(&tree.scan()),
+            [(a, Some(HDMI_1.into())), (b, Some(HDMI_2.into()))]
+        );
         assert!(matches!(matcher.matches[&a].basis, Basis::Edid { .. }));
     }
 
@@ -812,7 +1308,7 @@ mod tests {
         let tree = Tree::new();
         tree.disconnect(HDMI_1);
         tree.connect(HDMI_2, &edid("SAM", "Odyssey", 0));
-        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let (a, b) = ids();
         let mut matcher = Matcher::default();
         matcher.set_setting(a, Some(HDMI_1.into()));
         matcher.set_setting(b, Some(HDMI_2.into()));
@@ -827,9 +1323,13 @@ mod tests {
     /// with the connector.
     #[test]
     fn a_setting_for_a_missing_connector_matches_nothing() {
-        let (tree, mut matcher, a, _) = twins();
+        let (tree, mut matcher, a, b) = twins();
         matcher.set_setting(a, Some("card2-DP-5".into()));
-        assert_eq!(matcher.pass(&tree.scan()), [(a, None)]);
+        assert_eq!(
+            matcher.pass(&tree.scan()),
+            [(a, None), (b, Some(HDMI_1.into()))],
+            "the twin is dealt alone meanwhile"
+        );
         tree.disconnect("card2-DP-5");
         assert_eq!(matcher.pass(&tree.scan()), [(a, Some("card2-DP-5".into()))]);
         tree.remove("card2-DP-5");
@@ -842,13 +1342,12 @@ mod tests {
     #[test]
     fn identity_and_setting_converge_in_either_order() {
         let tree = Tree::new();
-        tree.connect(HDMI_1, &edid("GSM", "LG TV SSCR2", 0));
-        tree.connect(HDMI_2, &edid("GSM", "LG TV SSCR2", 0));
+        tree.connect(HDMI_1, &edid("GSM", TWIN, 0));
+        tree.connect(HDMI_2, &edid("GSM", TWIN, 0));
         let tv = Uuid::from_u128(1);
-        let identity = hw("GSM", "OLED42C3PUA", None);
 
         let mut identity_first = Matcher::default();
-        identity_first.set_identity(tv, identity.clone());
+        report(&mut identity_first, tv);
         assert_eq!(
             identity_first.pass(&tree.scan()),
             [(tv, Some(HDMI_1.into()))]
@@ -865,7 +1364,7 @@ mod tests {
             setting_first.pass(&tree.scan()),
             [(tv, Some(HDMI_2.into()))]
         );
-        setting_first.set_identity(tv, identity);
+        report(&mut setting_first, tv);
         assert_eq!(setting_first.pass(&tree.scan()), []);
         assert_eq!(setting_first.matches, identity_first.matches);
     }
@@ -875,7 +1374,7 @@ mod tests {
     fn two_tvs_may_name_one_connector() {
         let tree = Tree::new();
         tree.disconnect(HDMI_1);
-        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let (a, b) = ids();
         let mut matcher = Matcher::default();
         matcher.set_setting(a, Some(HDMI_1.into()));
         matcher.set_setting(b, Some(HDMI_1.into()));
@@ -900,7 +1399,7 @@ mod tests {
     #[test]
     fn an_unreadable_root_is_not_an_empty_one() {
         let tree = Tree::new();
-        assert_eq!(scan(&tree.0.path().join("missing")), None);
+        assert_eq!(scan(&tree.root().join("missing")), None);
         assert_eq!(tree.scan(), []);
     }
 
