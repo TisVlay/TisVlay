@@ -4604,6 +4604,30 @@ mod tests {
         });
     }
 
+    /// Removing the TV whose config is being edited ends the edit with
+    /// it. The edit's Cancel and Save went with the TV's detail, and an
+    /// edit left open keeps the history's steps and Escape to itself.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn removing_the_tv_being_edited_ends_its_edit() {
+        let bench = tv_bench("mock://edited").await;
+        let app = &bench.app;
+        let edit = app.global::<EditPane>();
+        edit.invoke_start(bench.tv.to_string().into());
+        wait_for_ui(app, |app| {
+            !app.global::<EditPane>().get_tv_uuid().is_empty()
+        });
+        edit.invoke_name_edited("Half typed".into());
+        assert!(!app.get_nav_enabled());
+
+        app.global::<Daemon>()
+            .invoke_remove_tv(bench.tv.to_string().into());
+        wait_for_ui(app, |app| {
+            app.get_tvs().row_count() == 0 && app.global::<EditPane>().get_tv_uuid().is_empty()
+        });
+        assert!(app.get_nav_enabled());
+        assert!(!edit.get_dirty());
+    }
+
     fn outcome(
         file: &str,
         result: Option<tisvlay::Result<tisvlay::ReloadReport>>,

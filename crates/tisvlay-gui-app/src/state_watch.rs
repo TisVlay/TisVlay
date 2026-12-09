@@ -28,9 +28,9 @@ use crate::about::{
 use crate::profiles::{self, ProfileEditor};
 use crate::state::{ProfileRowRaw, StateSnapshot, fetch_state};
 use crate::{
-    AppWindow, ErrorState, Errors, PairingWizard, ProfileKind, ProfileRow, ProfileTvRef, Profiles,
-    Reconcilers, ServiceHealth, Tray, TrayNotificationSettings, TvViewModel, VendorInfoRow,
-    VendorOption, on_ui,
+    AppWindow, EditPane, ErrorState, Errors, PairingWizard, ProfileKind, ProfileRow, ProfileTvRef,
+    Profiles, Reconcilers, ServiceHealth, Tray, TrayNotificationSettings, TvViewModel,
+    VendorInfoRow, VendorOption, on_ui,
 };
 
 /// A service as the render sees it: whether its liveliness token is up,
@@ -267,7 +267,8 @@ impl View {
     /// props, the Tray/Profiles globals, the About rows), the version
     /// banner and the tray's switches. Writing them all from one read
     /// keeps the footer, the panes, the About rows and the banner from
-    /// ever disagreeing. Mirror reads only; see the module docs.
+    /// ever disagreeing. A config edit whose TV left the list ends here
+    /// too. Mirror reads only; see the module docs.
     async fn render(&mut self) {
         let session = self.session.read().await;
         let tray = self.tray.read().await;
@@ -324,6 +325,12 @@ impl View {
             (daemon.health(), session_peer.health(), tray_peer.health());
         on_ui(&self.app_weak, move |app| {
             push_snapshot(&app, snapshot);
+            // Up and hydrated, the daemon's list is whole: a TV missing
+            // from it is gone, where one missing from a list still
+            // arriving is only not yet known.
+            if daemon_up && !daemon_loading {
+                end_edit_of_a_removed_tv(&app);
+            }
             app.set_daemon_available(daemon_up);
             app.set_daemon_loading(daemon_loading);
             app.global::<Profiles>().set_system_loading(daemon_loading);
@@ -341,6 +348,19 @@ impl View {
                 app.global::<Tray>().set_notifications(settings);
             }
         });
+    }
+}
+
+/// End a config edit whose TV has left the list, removed from this
+/// window or by another client. The edit's Cancel and Save sit in that
+/// TV's detail, which went with its row: left open, the edit would keep
+/// Escape and the history's steps to itself with nothing on screen to
+/// end it.
+fn end_edit_of_a_removed_tv(app: &AppWindow) {
+    let edit = app.global::<EditPane>();
+    let editing = edit.get_tv_uuid();
+    if !editing.is_empty() && !app.get_tvs().iter().any(|row| row.uuid == editing) {
+        edit.invoke_cancel();
     }
 }
 
