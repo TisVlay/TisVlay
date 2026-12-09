@@ -155,7 +155,7 @@ pub enum InEvent {
     /// A desktop/power event from an adapter (logind, DPMS, the greeter's
     /// idle), dispatched through the system profile to per-TV actions. A
     /// `connector` scopes the event to the TV mirroring that DRM
-    /// connector; TVs without a mapping treat every event as global.
+    /// connector; a TV matched to none ignores it.
     System {
         event: SystemEvent,
         connector: Option<String>,
@@ -191,9 +191,9 @@ pub enum InEvent {
     /// by the daemon's device watcher at monitor-request time and
     /// whenever udev reports a device coming or going.
     DeviceAvailability { tv: Uuid, available: bool },
-    /// The desktop probe matched a TV's hardware identity to a DRM
-    /// connector.
-    ConnectorMatched { tv: Uuid, connector: String },
+    /// The desktop probe's match for a TV: the DRM connector it mirrors,
+    /// or `None` when its match ended.
+    ConnectorMatched { tv: Uuid, connector: Option<String> },
     /// Config-derived connector statics for a TV, evaluated by the
     /// reactor (which owns the connectors) at enrollment and on every
     /// dial spawn — present before any dial outcome exists.

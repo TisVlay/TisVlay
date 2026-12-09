@@ -943,8 +943,8 @@ pub(super) fn apply_device_availability(
     }
 }
 
-/// Attach desktop-probe matches: the TV's identity gains its DRM
-/// connector, and DPMS events scope to it.
+/// Apply desktop-probe matches: the TV's identity gains its DRM connector
+/// and DPMS events scope to it, or loses both when the match ended.
 pub(super) fn apply_connector_matches(
     mut reader: MessageReader<InEvent>,
     mut commands: Commands,
@@ -959,14 +959,21 @@ pub(super) fn apply_connector_matches(
             continue;
         };
         if let Ok(mut identity) = identities.get_mut(entity)
-            && identity.connector.as_deref() != Some(connector)
+            && identity.connector != *connector
         {
-            tracing::info!(%tv, connector, "TV matched to DRM connector");
-            identity.connector = Some(connector.clone());
+            tracing::info!(%tv, ?connector, "TV's DRM connector match changed");
+            identity.connector.clone_from(connector);
         }
-        commands
-            .entity(entity)
-            .insert(MirrorsConnector(connector.clone()));
+        match connector {
+            Some(connector) => {
+                commands
+                    .entity(entity)
+                    .insert(MirrorsConnector(connector.clone()));
+            }
+            None => {
+                commands.entity(entity).remove::<MirrorsConnector>();
+            }
+        }
     }
 }
 

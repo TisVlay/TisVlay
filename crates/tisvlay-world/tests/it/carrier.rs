@@ -126,7 +126,8 @@ async fn route_transitions_park_redial_and_follow_nic_moves() {
 
 /// A connector-scoped DPMS event reaches only the TV mapped to exactly
 /// that connector: TVs mapped elsewhere skip it, and so do unmapped
-/// TVs (only global events — no connector — reach those).
+/// TVs (only global events — no connector — reach those). A TV whose
+/// match ended is unmapped again.
 #[tokio::test]
 async fn connector_scoping_targets_the_mapped_tv() {
     let (mut effects, client, _handle) = spawn_reactor();
@@ -158,11 +159,11 @@ async fn connector_scoping_targets_the_mapped_tv() {
 
     client.send(InEvent::ConnectorMatched {
         tv: tv_a,
-        connector: "card1-HDMI-A-1".into(),
+        connector: Some("card1-HDMI-A-1".into()),
     });
     client.send(InEvent::ConnectorMatched {
         tv: tv_b,
-        connector: "card1-HDMI-A-2".into(),
+        connector: Some("card1-HDMI-A-2".into()),
     });
     // Identity publishes carry the connectors now.
     collect_until(&mut effects, |e| {
@@ -191,6 +192,29 @@ async fn connector_scoping_targets_the_mapped_tv() {
         tisvlay_world::WireEffect::Publish { key, .. } => {
             key.contains(b_prefix.trim_start_matches('/'))
                 || key.contains(c_prefix.trim_start_matches('/'))
+        }
+        _ => false,
+    })
+    .await;
+
+    // A match that ended leaves the identity without a connector, and
+    // its TV outside that connector's events.
+    client.send(InEvent::ConnectorMatched {
+        tv: tv_b,
+        connector: None,
+    });
+    let b_identity = format!("/tv/{tv_b}/meta/identity");
+    collect_until(&mut effects, |e| {
+        is_publish_on(e, &b_identity).is_some_and(|p| p.get("connector").is_none())
+    })
+    .await;
+    client.send(InEvent::System {
+        event: SystemEvent::DpmsOff,
+        connector: Some("card1-HDMI-A-2".into()),
+    });
+    assert_quiet(&mut effects, Duration::from_millis(300), |e| match e {
+        tisvlay_world::WireEffect::Publish { key, .. } => {
+            key.contains(b_prefix.trim_start_matches('/'))
         }
         _ => false,
     })

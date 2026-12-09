@@ -41,6 +41,7 @@ use zenoh_ext::{AdvancedSubscriberBuilderExt, HistoryConfig, RecoveryConfig};
 pub use discovery::DynDiscovery;
 pub use dpms::watch_dpms;
 pub use logind::{run_sleeper, supervise_logind, watch_logind};
+pub use probe::Displays;
 pub use store::load_store;
 
 /// An open daemon session: zenoh peer listening on a Unix socket, with the
@@ -416,7 +417,29 @@ pub async fn serve(
     vendors: Vec<VendorReg>,
     store_path: Option<&Path>,
 ) -> Result<Stack> {
-    serve_stack(socket, site, vendors, store_path, false, None).await
+    serve_stack(socket, site, vendors, store_path, false, None, None).await
+}
+
+/// [`serve`], also running the desktop probe over `displays`: the stack
+/// matches TVs to the connectors under that sysfs root and watches their
+/// DPMS state, as [`run`] does for the real one.
+pub async fn serve_with_displays(
+    socket: &Path,
+    site: &str,
+    vendors: Vec<VendorReg>,
+    store_path: Option<&Path>,
+    displays: Displays,
+) -> Result<Stack> {
+    serve_stack(
+        socket,
+        site,
+        vendors,
+        store_path,
+        false,
+        None,
+        Some(displays),
+    )
+    .await
 }
 
 /// [`serve`], optionally attaching the device watcher's outlet before the
@@ -431,6 +454,7 @@ async fn serve_stack(
     store_path: Option<&Path>,
     watch_devices: bool,
     sleep: Option<tisvlay_protocol::rpc::SleepSupport>,
+    displays: Option<Displays>,
 ) -> Result<Stack> {
     let session = open_socket(socket).await?;
     let connectors: Vec<(&str, Arc<dyn TvConnector>)> = vendors
@@ -674,6 +698,14 @@ async fn serve_stack(
         .map_err(|_| anyhow!("bridge exited before declaring its queryables"))?;
     let alive = declare_alive(&session, site).await?;
     info!(site, socket = %socket.display(), "bridge serving, liveliness declared");
+    if let Some(displays) = displays {
+        tokio::spawn(probe::probe_task(
+            session.clone(),
+            site.to_string(),
+            world.clone(),
+            displays,
+        ));
+    }
     let daemon = Daemon { session, alive };
     Ok(Stack {
         daemon,
@@ -784,6 +816,11 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
         options.store.as_deref(),
         true,
         sleep,
+        Some(Displays {
+            sysfs: PathBuf::from("/sys/class/drm"),
+            probe_period: Duration::from_secs(60),
+            dpms_period: DPMS_PERIOD,
+        }),
     )
     .await?;
     // The socket is bound and chmod'd 0660 by now; ground the socket ACL
@@ -823,14 +860,6 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
             .take()
             .expect("run serves with device watching and only it takes the channel, once"),
     );
-    tokio::spawn(probe::probe_task(
-        stack.daemon.session().clone(),
-        options.site.clone(),
-        stack.world.clone(),
-        PathBuf::from("/sys/class/drm"),
-        Duration::from_secs(60),
-        DPMS_PERIOD,
-    ));
     logind::spawn(stack.world.clone());
     if let Some(requests) = stack.take_sleep_requests() {
         logind::spawn_sleeper(requests, stack.world.clone());
