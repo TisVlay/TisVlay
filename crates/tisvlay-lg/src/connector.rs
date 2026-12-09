@@ -15,6 +15,7 @@ use tisvlay_core::{
     Credentials, Error, MacAddress, PairingCommand, PairingSession, PairingState, Result,
     TvConnection, TvConnector, VendorConfig,
 };
+use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
 /// The real steps of the wake loop: dial and poll the raw client, before
@@ -86,6 +87,79 @@ async fn into_connection(mut client: WebOsClient, config: LgVendorConfig) -> Box
         }
     };
     Box::new(LgConnection::new(client, config, hardware_id))
+}
+
+/// Run one pairing to its terminal state: `connect` is the dial that
+/// registers with the TV at `ip`, which shows its prompt and answers once
+/// someone accepts it.
+async fn pair(
+    ip: &str,
+    connect: impl Future<Output = Result<WebOsClient>>,
+    mut command_rx: mpsc::Receiver<PairingCommand>,
+    state_tx: watch::Sender<PairingState>,
+) {
+    // Update state to awaiting TV prompt
+    let _ = state_tx.send(PairingState::awaiting_tv_prompt(
+        "Please accept the pairing prompt on your LG TV",
+    ));
+
+    // Race the pairing operation against cancel commands so that
+    // PairingCommand::Cancel actually interrupts the WebSocket
+    // connect/handshake phase.
+    tokio::pin!(connect);
+    let result = loop {
+        tokio::select! {
+            result = &mut connect => break result,
+            cmd = command_rx.recv() => match cmd {
+                Some(PairingCommand::Cancel) | None => {
+                    info!(ip = %ip, "LG TV pairing cancelled");
+                    let _ = state_tx.send(PairingState::failed(
+                        tisvlay_core::PairingError::cancelled(),
+                    ));
+                    return;
+                }
+                // LG doesn't use PIN/password input; continue waiting
+                Some(PairingCommand::SubmitInput(_)) => {}
+            },
+        }
+    };
+    match result {
+        Ok(client) => {
+            if let Some(key) = client.client_key() {
+                let scheme = client.scheme().unwrap_or_default();
+                info!(ip = %ip, %scheme, "LG TV pairing successful");
+                // Capture which scheme connected so
+                // subsequent reconnects skip the
+                // wss→ws fallback (see
+                // `LgVendorConfig.scheme`).
+                let creds = Credentials::with_type(key.clone(), "client_key")
+                    .with_extra("scheme", scheme.as_str());
+                let _ = state_tx.send(PairingState::complete(creds));
+            } else {
+                warn!(ip = %ip, "LG TV connected but no client key received");
+                let _ = state_tx.send(PairingState::failed(
+                    tisvlay_core::PairingError::connection_failed(
+                        "Connected but no client key received",
+                    ),
+                ));
+            }
+        }
+        Err(e) => {
+            warn!(ip = %ip, error = %e, "LG TV pairing failed");
+            let state = match &e {
+                Error::PairingRejected => {
+                    PairingState::failed(tisvlay_core::PairingError::rejected())
+                }
+                Error::PairingTimeout => {
+                    PairingState::failed(tisvlay_core::PairingError::timeout())
+                }
+                _ => PairingState::failed(tisvlay_core::PairingError::connection_failed(
+                    e.to_string(),
+                )),
+            };
+            let _ = state_tx.send(state);
+        }
+    }
 }
 
 /// Factory for creating LG WebOS connections.
@@ -171,72 +245,11 @@ impl TvConnector for LgConnector {
         let config = vendor_config.parse::<LgVendorConfig>(crate::VENDOR_ID)?;
         let ip = config.ip;
 
-        let (session, mut command_rx, state_tx) = PairingSession::create();
+        let (session, command_rx, state_tx) = PairingSession::create();
 
         // Spawn the pairing task
         tokio::spawn(async move {
-            // Update state to awaiting TV prompt
-            let _ = state_tx.send(PairingState::awaiting_tv_prompt(
-                "Please accept the pairing prompt on your LG TV",
-            ));
-
-            // Race the pairing operation against cancel commands so that
-            // PairingCommand::Cancel actually interrupts the WebSocket
-            // connect/handshake phase.
-            tokio::select! {
-                result = WebOsClient::connect(&ip, None) => {
-                    match result {
-                        Ok(client) => {
-                            if let Some(key) = client.client_key() {
-                                let scheme = client.scheme().unwrap_or_default();
-                                info!(ip = %ip, %scheme, "LG TV pairing successful");
-                                // Capture which scheme connected so
-                                // subsequent reconnects skip the
-                                // wss→ws fallback (see
-                                // `LgVendorConfig.scheme`).
-                                let creds = Credentials::with_type(key.clone(), "client_key")
-                                    .with_extra("scheme", scheme.as_str());
-                                let _ = state_tx.send(PairingState::complete(creds));
-                            } else {
-                                warn!(ip = %ip, "LG TV connected but no client key received");
-                                let _ = state_tx.send(PairingState::failed(
-                                    tisvlay_core::PairingError::connection_failed(
-                                        "Connected but no client key received",
-                                    ),
-                                ));
-                            }
-                        }
-                        Err(e) => {
-                            warn!(ip = %ip, error = %e, "LG TV pairing failed");
-                            let state = match &e {
-                                Error::PairingRejected => {
-                                    PairingState::failed(tisvlay_core::PairingError::rejected())
-                                }
-                                Error::PairingTimeout => {
-                                    PairingState::failed(tisvlay_core::PairingError::timeout())
-                                }
-                                _ => PairingState::failed(
-                                    tisvlay_core::PairingError::connection_failed(e.to_string()),
-                                ),
-                            };
-                            let _ = state_tx.send(state);
-                        }
-                    }
-                }
-                cmd = command_rx.recv() => {
-                    match cmd {
-                        Some(PairingCommand::Cancel) | None => {
-                            info!(ip = %ip, "LG TV pairing cancelled");
-                            let _ = state_tx.send(PairingState::failed(
-                                tisvlay_core::PairingError::cancelled(),
-                            ));
-                        }
-                        Some(PairingCommand::SubmitInput(_)) => {
-                            // LG doesn't use PIN/password input; continue waiting
-                        }
-                    }
-                }
-            }
+            pair(&ip, WebOsClient::connect(&ip, None), command_rx, state_tx).await;
         });
 
         Ok(session)
@@ -403,6 +416,42 @@ mod tests {
             Some("key")
         );
         assert_eq!(config.scheme, crate::config::WebOsScheme::Ws);
+    }
+
+    /// LG pairing takes no input, so a submitted one changes nothing: the
+    /// pairing goes on waiting for the prompt, and a cancel still ends it
+    /// as cancelled.
+    #[tokio::test]
+    async fn pairing_keeps_waiting_after_a_submitted_input() {
+        use crate::test_server::{FakeSsapServer, RegistrationOutcome};
+        let server = FakeSsapServer::start().await;
+        server.set_registration_outcome(RegistrationOutcome::PromptUnaccepted);
+        let url = server.ws_url();
+        let (session, command_rx, state_tx) = PairingSession::create();
+        let mut states = session.subscribe();
+        let commands = session.command_sender();
+        let task = tokio::spawn(async move {
+            pair(
+                "127.0.0.1",
+                WebOsClient::connect_url(&url, None),
+                command_rx,
+                state_tx,
+            )
+            .await;
+        });
+
+        commands
+            .send(PairingCommand::SubmitInput("1234".into()))
+            .await
+            .unwrap();
+        commands.send(PairingCommand::Cancel).await.unwrap();
+        task.await.expect("the pairing task ends");
+        let state = states.borrow_and_update().clone();
+        assert_eq!(
+            state.error().map(|e| e.code),
+            Some(tisvlay_core::PairingErrorCode::Cancelled),
+            "got {state:?}"
+        );
     }
 
     // -----------------------------------------------------------------------
