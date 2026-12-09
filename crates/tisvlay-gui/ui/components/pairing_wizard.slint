@@ -1094,8 +1094,11 @@ export component PairingWizardPane inherits Rectangle {
     init => {
         root.footer-row = Nav.next-row-id();
         // Opened by key (the "+" is gone with the list): focus the
-        // discovery step a tick later, once it exists.
-        if (Nav.focus-visible) {
+        // discovery step a tick later, once it exists. Not when the
+        // keys are on the sidebar: the pane is made again each time
+        // TVs shows, with the wizard still open in it, and arriving on
+        // the TVs item along the rail must leave focus on the item.
+        if (Nav.focus-visible && Nav.column != 0) {
             open-focus.running = true;
         }
     }

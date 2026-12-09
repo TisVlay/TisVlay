@@ -2339,6 +2339,71 @@ fn the_wizards_later_steps_land_a_column_request_on_the_footer() {
     );
 }
 
+/// The wizard stays open while another pane shows, and is made again
+/// with the TVs pane. Opened by key it takes focus; arriving back on
+/// the TVs item, along the rail or by couch mode's Tab, leaves focus on
+/// the item.
+#[test]
+fn the_open_wizard_takes_focus_from_its_opener_but_not_from_the_sidebar() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-1"]);
+    bind_key_router(&app);
+    let _navigated = record_navigation(&app);
+    let wizard = app.global::<PairingWizard>();
+    wizard.set_discovered(ModelRc::new(VecModel::from(vec![WizardDiscoveredTv {
+        id: SharedString::from("d-1"),
+        name: SharedString::from("Living room"),
+        address: SharedString::from("192.168.1.5"),
+        ..Default::default()
+    }])));
+    // Rust opens the wizard when the "+" asks to pair; mirror that.
+    let weak = app.as_weak();
+    app.global::<Daemon>().on_request_pair(move || {
+        if let Some(app) = weak.upgrade() {
+            let wizard = app.global::<PairingWizard>();
+            wizard.set_step(1);
+            wizard.set_active(true);
+        }
+    });
+    let lands_on = |id: &str| {
+        settle();
+        settle();
+        ring_on(&app, id) && visible_rings(&app) == 1
+    };
+
+    assert!(tab_to(&app, "tvs-pair-button"));
+    press(&app, Key::Return);
+    assert!(
+        lands_on("wizard-row-d-1"),
+        "opened by key, the wizard took focus"
+    );
+
+    // Along the rail to Profiles and back.
+    press(&app, Key::LeftArrow);
+    assert!(ring_on(&app, "sidebar-tvs"));
+    press(&app, Key::DownArrow);
+    assert!(app.get_active_pane() == Pane::Profiles);
+    press(&app, Key::UpArrow);
+    assert!(app.get_active_pane() == Pane::Tvs);
+    assert!(
+        lands_on("sidebar-tvs"),
+        "back on the TVs item, focus stayed on it"
+    );
+
+    // And by couch mode's Tab, from inside another pane.
+    app.global::<Couch>().set_active(true);
+    press_shift_tab(&app);
+    assert!(app.get_active_pane() == Pane::About);
+    press(&app, Key::RightArrow);
+    assert_eq!(app.global::<Nav>().get_column(), 2, "inside About");
+    press(&app, Key::Tab);
+    assert!(app.get_active_pane() == Pane::Tvs);
+    assert!(
+        lands_on("sidebar-tvs"),
+        "cycled back to TVs, focus stayed on its item"
+    );
+}
+
 #[test]
 fn a_column_request_served_elsewhere_doesnt_pull_the_tv_list_later() {
     i_slint_backend_testing::init_no_event_loop();
