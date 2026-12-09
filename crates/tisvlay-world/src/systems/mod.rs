@@ -437,7 +437,8 @@ mod tests {
 
     /// `session_action` threads the resolved action's `while_streaming`
     /// gate (and `restore_input`) alongside the mapped `ProfileAction`.
-    /// The bare form fires while armed; a gated table suppresses.
+    /// The bare form is suppressed while armed; a table with
+    /// `while_streaming = true` fires.
     #[test]
     fn session_action_carries_the_while_streaming_gate() {
         // A bare action: gated (gate implicitly false, suppress-by-
