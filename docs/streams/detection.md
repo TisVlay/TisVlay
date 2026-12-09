@@ -4,6 +4,8 @@ How tisvlay learns that a stream (Sunshine/Moonlight, RustDesk, krdp/RDP, and an
 
 There is no first-class "a stream is active" API on the Linux desktop, so detection is side-effect observation plus application hooks. The session service runs a set of independent detectors; each reports a tagged source into an aggregator, which crosses the live sources with each TV's resolved user profile to compute the per-TV `armed` set. The fact and its arming policy follow the project's fact/policy split: detection publishes raw truth, profiles own all behavior. See [architecture.md](../architecture.md) for the world/reactor model and the key space.
 
+The stream events are per TV. `on_stream_start` runs on the TVs a stream arms, when the armed set goes from empty to not; `on_stream_end` runs on the TVs still armed when it empties, and `on_local_return` on those same TVs. A TV the stream never armed (a capture, for a TV whose profile leaves capture arming off) gets none of the three. The armed set can also move while a stream is live, when a profile edit, a newly learned TV or a second source changes which TVs are armed. That move is no event: a TV armed late gets the end and the return without a start, and one disarmed early gets neither: from then on its wake events are no longer held back.
+
 ## Detector matrix
 
 Each detector reports a source tagged by kind. Attributed kinds always arm; the unattributed screencast signal arms only when the resolved user profile opts in.

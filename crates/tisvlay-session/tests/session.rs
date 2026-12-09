@@ -235,6 +235,20 @@ async fn wait_all_tv_state<const N: usize>(
 /// absorbs the session core's fleet-mirror hydration lag (dispatch is
 /// idempotent).
 async fn drive_until(rig: &Rig, sub: &Sub, event: SessionEvent, id: Uuid, want: &str) {
+    drive_all_until(rig, sub, event, [id], want).await;
+}
+
+/// [`drive_until`] for several TVs: every one has reached `want` once, in
+/// a single drain, so one TV's sample can't be consumed while waiting on
+/// another.
+async fn drive_all_until<const N: usize>(
+    rig: &Rig,
+    sub: &Sub,
+    event: SessionEvent,
+    ids: [Uuid; N],
+    want: &str,
+) {
+    let mut pending: Vec<Uuid> = ids.into();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         assert!(rig.stack.client.send(event), "session core gone");
@@ -243,10 +257,13 @@ async fn drive_until(rig: &Rig, sub: &Sub, event: SessionEvent, id: Uuid, want: 
             let recv = tokio::time::timeout_at(step, sub.recv_async()).await;
             match recv {
                 Ok(Ok(sample)) => {
-                    if keys::parse_tv_path(&rig.site, sample.key_expr().as_str())
-                        .is_some_and(|(tv, p)| tv == id && p == "state/power")
+                    if let Some((tv, "state/power")) =
+                        keys::parse_tv_path(&rig.site, sample.key_expr().as_str())
                         && payload_json(&sample)["state"] == want
                     {
+                        pending.retain(|id| *id != tv);
+                    }
+                    if pending.is_empty() {
                         return;
                     }
                 }
@@ -1616,6 +1633,101 @@ async fn unarmed_screencast_publishes_but_fires_no_connect_action() {
             "capture-armed screencast never fired the connect action"
         );
     }
+}
+
+/// A stream's edges belong to the TVs it arms. A capture arms the TV whose
+/// profile opts in and not the one beside it, so the start and end
+/// actions, and the local return after the end, go to the first alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn stream_edges_reach_only_the_tvs_the_stream_arms() {
+    use tisvlay_protocol::payload::StreamSourceKind;
+
+    let screencast = |active: bool| StreamReport {
+        kind: StreamSourceKind::Screencast,
+        detail: "1 node (running)".into(),
+        active,
+        provisional: false,
+    };
+
+    let rig = rig().await;
+    let den = add_tv(&rig, "Den", "mock://edges-den").await;
+    let desk = add_tv(&rig, "Desk", "mock://edges-desk").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_all_tv_state(&sub, &rig.site, [den, desk], "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+
+    // Capture arms the den only. Its three actions alternate, so each
+    // lands as a change; the desk's are all blanks, so any that reached
+    // it would show.
+    create_and_assign(
+        &rig,
+        den,
+        json!({
+            "name": "Capture arms",
+            "screencast_arms": true,
+            "on_stream_start": "screen_off",
+            "on_stream_end": "screen_on",
+            "on_local_return": "screen_off",
+        }),
+    )
+    .await;
+    create_and_assign(
+        &rig,
+        desk,
+        json!({
+            "name": "Capture ignored",
+            "on_stream_start": "screen_off",
+            "on_stream_end": "screen_off",
+            "on_local_return": "screen_off",
+        }),
+    )
+    .await;
+    // One lock and unlock, which go to every TV, so the session is known to
+    // hold both before the stream starts.
+    drive_all_until(&rig, &sub, SessionEvent::Lock, [den, desk], "screenoff").await;
+    drive_all_until(&rig, &sub, SessionEvent::Unlock, [den, desk], "active").await;
+
+    let power = |sample: &Sample, id: Uuid, state: &str| {
+        keys::parse_tv_path(&rig.site, sample.key_expr().as_str())
+            .is_some_and(|(tv, path)| tv == id && path == "state/power")
+            && payload_json(sample)["state"] == state
+    };
+    let desk_stayed_lit = |seen: &[Sample], edge: &str| {
+        assert!(
+            !seen.iter().any(|s| power(s, desk, "screenoff")),
+            "{edge} reached a TV the stream never armed"
+        );
+    };
+
+    assert!(rig.stack.stream.report(screencast(true)), "core gone");
+    let seen = recv_until(&sub, |s| power(s, den, "screenoff")).await;
+    desk_stayed_lit(&seen, "the stream start");
+
+    assert!(rig.stack.stream.report(screencast(false)), "core gone");
+    let seen = recv_until(&sub, |s| power(s, den, "active")).await;
+    desk_stayed_lit(&seen, "the stream end");
+
+    // The end armed the return watch before its actions went out.
+    assert!(
+        rig.stack
+            .local_return_armed
+            .load(std::sync::atomic::Ordering::SeqCst),
+        "the stream end arms the return watch"
+    );
+    assert!(
+        rig.stack.client.send(SessionEvent::LocalReturn),
+        "core gone"
+    );
+    let seen = recv_until(&sub, |s| power(s, den, "screenoff")).await;
+    desk_stayed_lit(&seen, "the local return");
+    // Each edge's actions go out together, so one quiet stretch after the
+    // last covers a late blank from any of them.
+    assert_no_sample(&sub, Duration::from_millis(800), |s| {
+        power(s, desk, "screenoff")
+    })
+    .await;
 }
 
 /// A `Portal`-kind report (the shape the portal monitor produces for an

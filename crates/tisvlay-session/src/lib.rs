@@ -90,12 +90,15 @@ pub enum SessionEvent {
     LockWake,
     IdleTimeout,
     IdleResume,
-    /// A stream started (the first source armed).
+    /// A stream started (the first source armed). Its actions go to the
+    /// TVs it arms.
     StreamStart,
-    /// The last stream ended (all sources cleared).
+    /// The last stream ended (all sources cleared). Its actions go to the
+    /// TVs that were armed until then.
     StreamEnd,
     /// First genuine local input after a stream ended — the panel
-    /// the disconnect blank left dark comes back for the returning person.
+    /// the disconnect blank left dark comes back for the returning person,
+    /// on the TVs the end went to.
     /// Deliberately not an arming edge: it flows through the while-streaming
     /// gate, which stays load-bearing because a TV can re-arm via a
     /// profile/meta recompute (no `StreamStart` edge) while the return
@@ -433,6 +436,7 @@ pub async fn serve(options: SessionOptions) -> Result<SessionStack> {
         drift_at: HashMap::new(),
         stream_sources: stream::StreamSources::default(),
         stream_armed: HashSet::new(),
+        stream_ended: HashSet::new(),
         stream_mirror,
         daemon,
         lock_tx,
@@ -522,8 +526,13 @@ struct Core {
     /// Live stream sources (the detector aggregate).
     stream_sources: stream::StreamSources,
     /// TVs the current sources arm, per their resolved profile — the
-    /// while-streaming gate in `action_for` keys on membership.
+    /// while-streaming gate in `action_for` keys on membership, and a
+    /// stream start's actions go to its members.
     stream_armed: HashSet<Uuid>,
+    /// TVs the last stream end disarmed: its actions and the local return
+    /// after it are theirs. Any other event empties it, as it clears the
+    /// return watch.
+    stream_ended: HashSet<Uuid>,
     /// Cache-1 mirror of the remote fact on the system link. The daemon
     /// hydrates its last sample on restart, so the fact survives a daemon
     /// bounce without any re-put from the session.
@@ -783,16 +792,20 @@ impl Core {
         debug!(?report, "stream source report applied");
         // Edge on the ARMED-SET transition, not raw source presence: an
         // unarmed source (a screencast with capture-arming off, OBS or a
-        // browser tab-share) must not fire the connect action and blank
-        // every TV. Any live-set change republishes the fact, but only a
-        // move of the armed set drives the connect/disconnect events.
-        let was_armed = !self.stream_armed.is_empty();
+        // browser tab-share) must not fire the connect action. Any live-set
+        // change republishes the fact, but only a move of the armed set
+        // drives the connect/disconnect events, and each goes to the TVs
+        // on its side of the move: a start to those now armed, an end to
+        // those armed until it.
+        let before = self.stream_armed.clone();
         self.recompute_stream_armed();
         self.publish_stream().await;
-        let now_armed = !self.stream_armed.is_empty();
-        match (was_armed, now_armed) {
-            (false, true) => self.dispatch(SessionEvent::StreamStart).await,
-            (true, false) => self.dispatch(SessionEvent::StreamEnd).await,
+        match (before.is_empty(), self.stream_armed.is_empty()) {
+            (true, false) => self.dispatch(SessionEvent::StreamStart).await,
+            (false, true) => {
+                self.stream_ended = before;
+                self.dispatch(SessionEvent::StreamEnd).await;
+            }
             _ => {}
         }
     }
@@ -1006,8 +1019,9 @@ impl Core {
     }
 
     /// Session event → per-TV user-profile action, called through the
-    /// system daemon's rpcs. The tap publish comes first so observers see
-    /// the cause before the effects.
+    /// system daemon's rpcs: for every TV, except that a stream's edges and
+    /// the local return go to the TVs the stream armed. The tap publish
+    /// comes first so observers see the cause before the effects.
     async fn dispatch(&mut self, event: SessionEvent) {
         // One observability point for every session event (lock, idle,
         // stream) as it enters the core — the audit seam across transports.
@@ -1049,6 +1063,22 @@ impl Core {
         // other event supersedes and disarms it. The idle adapter reads it.
         self.local_return_armed
             .store(event == SessionEvent::StreamEnd, Ordering::SeqCst);
+        // A stream's edges and the return after it belong to the TVs the
+        // stream armed, and never to one it left alone: a capture that
+        // arms one TV must not blank the TV beside it. Every other event
+        // is the whole fleet's, and supersedes the return.
+        let only = match event {
+            SessionEvent::StreamStart => {
+                self.stream_ended.clear();
+                Some(self.stream_armed.clone())
+            }
+            SessionEvent::StreamEnd => Some(self.stream_ended.clone()),
+            SessionEvent::LocalReturn => Some(std::mem::take(&mut self.stream_ended)),
+            _ => {
+                self.stream_ended.clear();
+                None
+            }
+        };
         let tap = keys::session_event(&self.site, event.tap_name());
         if let Err(e) = self
             .system
@@ -1070,6 +1100,9 @@ impl Core {
             return;
         }
         for (tv, meta) in &self.tvs {
+            if only.as_ref().is_some_and(|only| !only.contains(tv)) {
+                continue;
+            }
             if !meta.eligible {
                 debug!(%tv, ?event, "automation gated off");
                 continue;

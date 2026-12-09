@@ -26,7 +26,7 @@ You can override the hold-back per event. In the **Profiles** editor, each event
 
 Software KVMs such as lan-mouse never arm, because they run while you're physically present. A plain SSH login doesn't arm either; only a graphical remote desktop does.
 
-**Screen capture arms** is a switch on the **STREAMING** card of a *user* profile, in the **Profiles** page. Turn it on if you want any screen recording to hold back TV wakes. Leave it off (the default) and only the recognized streaming apps arm.
+**Screen capture arms** is a switch on the **STREAMING** card of a *user* profile, in the **Profiles** page. Turn it on if you want any screen recording to hold back TV wakes. Leave it off (the default) and only the recognized streaming apps arm. It is set per profile, so a recording arms the TVs whose profile has it on and leaves the others alone: they keep waking as usual, and the stream actions above don't run for them.
 
 ## Seeing it work
 
