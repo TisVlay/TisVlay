@@ -230,14 +230,15 @@ impl CecMonitor for LinuxCecMonitor {
     }
 }
 
-/// The CEC ceiling for a single message round-trip is one second; use it
-/// for the power-status query.
+/// The reply window for the power-status query: `Timeout::MAX`, the one
+/// second CEC gives a reply.
 const POWER_QUERY_TIMEOUT: Timeout = Timeout::MAX;
 
-/// Bound for the best-effort identity queries (OSD name, vendor). Unlike
-/// power, identity is optional — a TV that never answers `Give OSD Name`
-/// must not stall connect or discovery, so this is a short, finite wait
-/// (the CEC spec's own response window is ~1 s) rather than `Timeout::MAX`.
+/// The reply window asked for each best-effort identity query (OSD name,
+/// vendor): twice the power query's. Unlike power, identity is optional, so
+/// a TV that never answers `Give OSD Name` doesn't fail connect or
+/// discovery: a query that times out only leaves its field out, and delays
+/// them by this window.
 fn identity_query_timeout() -> Timeout {
     Timeout::from_ms(2000)
 }
@@ -246,8 +247,8 @@ fn identity_query_timeout() -> Timeout {
 ///
 /// `AsyncDevice` runs a dedicated worker thread that it joins on drop.
 /// The connection's task drops this link with the connection, so that
-/// join is bounded by the in-flight ioctl — CEC message timeouts cap at
-/// one second.
+/// join is bounded by the in-flight ioctl: a query's reply window, of which
+/// [`identity_query_timeout`] is the longest.
 #[derive(Debug)]
 struct LinuxCecLink {
     device: AsyncDevice,
