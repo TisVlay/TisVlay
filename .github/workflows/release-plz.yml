@@ -1,22 +1,22 @@
-# Version-bump + CHANGELOG automation via release-plz (config: .config/release-plz.toml).
+# Release PR via release-plz (config: .config/release-plz.toml): one PR that
+# bumps the shared workspace version from the conventional-commit history
+# and regenerates the per-crate CHANGELOGs.
 #
-# On every push to `main`, release-plz opens/updates a single "release" PR
-# that bumps the shared workspace version (from the conventional-commit
-# history) and regenerates the per-crate CHANGELOGs. Merging that PR lands
-# the bump on `main` — that's how you cut a release. Then tag `vX.Y.Z` to
-# build + verify the distro packages, and promote the GitHub release to
-# publish the crates to crates.io (both in release.yml).
+# This is not how a release is cut. The bump runs locally (`just
+# release-bump`) and merges as a `chore(release): X.Y.Z` PR, per
+# packaging/README.md "Release checklist"; the packages and the crates.io
+# publish are release.yml's. A PR this workflow opens with the workflow's
+# own token doesn't trigger CI, so it can't pass the checks `main`
+# requires. The workflow is kept for when a GitHub App token is added,
+# which is what a trigger on pushes to `main` needs. Until then it runs
+# only when started by hand, and that run's PR gets no CI either.
 #
 # Prerequisite: the repo setting "Allow GitHub Actions to create and
 # approve pull requests" must be enabled so this job can open its PR.
-# (The crates.io publish itself lives in release.yml, gated on you
-# finalizing the release.)
 name: Release PR
 
 on:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
