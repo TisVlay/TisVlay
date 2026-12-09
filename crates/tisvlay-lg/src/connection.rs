@@ -98,6 +98,7 @@ impl LgConnection {
             &self.config.ip,
             self.config.scheme,
             self.config.client_key.clone(),
+            None,
         )
         .await
     }

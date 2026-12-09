@@ -75,17 +75,23 @@ impl WebOsClient {
     pub(crate) async fn connect(host: &str, client_key: Option<Secret>) -> Result<Self> {
         let connect_timeout = Duration::from_millis(timeouts::CONNECT_MS);
         let conn = Connection::connect(host, connect_timeout).await?;
-        Self::register_on(conn, client_key).await
+        Self::register_on(conn, client_key, None).await
     }
 
     /// Connect via a known `WebOsScheme` and register. Used on
     /// reconnects when the pairing flow has already recorded which
     /// scheme the TV speaks into `LgVendorConfig.scheme` — single
     /// dispatch, no fallback round-trip.
+    ///
+    /// `until` is the caller's own deadline for the dial, when it has one
+    /// (a wake): a pairing prompt still unaccepted then fails the dial as
+    /// the pairing timeout it is, where a caller that only dropped the
+    /// dial couldn't tell it from a TV that never answered.
     pub(crate) async fn connect_with_scheme(
         host: &str,
         scheme: crate::config::WebOsScheme,
         client_key: Option<Secret>,
+        until: Option<tokio::time::Instant>,
     ) -> Result<Self> {
         use crate::config::WebOsScheme;
         let connect_timeout = Duration::from_millis(timeouts::CONNECT_MS);
@@ -93,10 +99,14 @@ impl WebOsClient {
             WebOsScheme::Wss => Connection::connect_wss(host, connect_timeout).await?,
             WebOsScheme::Ws => Connection::connect_ws(host, connect_timeout).await?,
         };
-        Self::register_on(conn, client_key).await
+        Self::register_on(conn, client_key, until).await
     }
 
-    async fn register_on(conn: Connection, client_key: Option<Secret>) -> Result<Self> {
+    async fn register_on(
+        conn: Connection,
+        client_key: Option<Secret>,
+        until: Option<tokio::time::Instant>,
+    ) -> Result<Self> {
         let mut client = Self {
             conn: Some(conn),
             client_key: client_key.clone(),
@@ -105,7 +115,7 @@ impl WebOsClient {
         };
 
         // Register with the TV
-        let new_key = client.register(client_key).await?;
+        let new_key = client.register(client_key, until).await?;
         client.client_key = Some(new_key);
 
         Ok(client)
@@ -117,20 +127,21 @@ impl WebOsClient {
     /// on localhost. Bypasses the wss→ws fallback and connects directly.
     #[cfg(test)]
     pub(crate) async fn connect_url(url: &str, client_key: Option<Secret>) -> Result<Self> {
+        Self::connect_url_until(url, client_key, None).await
+    }
+
+    /// [`connect_url`](Self::connect_url) with the caller's deadline for
+    /// the dial, as [`connect_with_scheme`](Self::connect_with_scheme)
+    /// takes it.
+    #[cfg(test)]
+    pub(crate) async fn connect_url_until(
+        url: &str,
+        client_key: Option<Secret>,
+        until: Option<tokio::time::Instant>,
+    ) -> Result<Self> {
         let connect_timeout = Duration::from_millis(timeouts::CONNECT_MS);
         let conn = Connection::connect_url_plain(url, connect_timeout).await?;
-
-        let mut client = Self {
-            conn: Some(conn),
-            client_key: client_key.clone(),
-            request_id: 1,
-            timeout: Duration::from_millis(timeouts::REQUEST_MS),
-        };
-
-        let new_key = client.register(client_key).await?;
-        client.client_key = Some(new_key);
-
-        Ok(client)
+        Self::register_on(conn, client_key, until).await
     }
 
     /// Check if the connection is still active.
@@ -154,7 +165,14 @@ impl WebOsClient {
     /// prompt's acknowledgment and the key that follows it can't race.
     /// Other messages (e.g., subscription updates) are routed by the
     /// background reader and don't interfere with registration.
-    async fn register(&mut self, existing_key: Option<Secret>) -> Result<Secret> {
+    ///
+    /// `until` ends the wait for someone to accept the prompt early, at
+    /// the caller's own deadline.
+    async fn register(
+        &mut self,
+        existing_key: Option<Secret>,
+        until: Option<tokio::time::Instant>,
+    ) -> Result<Secret> {
         let keyed = existing_key.is_some();
         let payload = RegisterPayload::new(existing_key);
         let request = Request::register(self.next_id(), payload);
@@ -180,12 +198,14 @@ impl WebOsClient {
         let response = replies
             .next(tokio::time::Instant::now() + first_answer)
             .await?;
-        // The person at the TV gets the pairing timeout from the prompt.
+        // The person at the TV gets the pairing timeout from the prompt,
+        // or what the caller's own deadline leaves of it.
         #[expect(
             clippy::arithmetic_side_effects,
             reason = "Instant plus the PAIRING_MS constant cannot overflow"
         )]
         let deadline = tokio::time::Instant::now() + pairing_timeout;
+        let deadline = until.map_or(deadline, |until| deadline.min(until));
         tracing::debug!(
             msg_type = ?response.msg_type,
             payload_keys = ?payload_keys(&response.payload),

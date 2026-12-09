@@ -26,13 +26,28 @@ struct LiveWake<'a> {
     mac: Option<MacAddress>,
     /// Whether a dial has registered yet, so only the first logs it.
     registered: bool,
+    /// Test override for where a dial goes: the fake SSAP server's URL,
+    /// which isn't on the standard SSAP ports.
+    #[cfg(test)]
+    url: Option<String>,
+}
+
+impl LiveWake<'_> {
+    async fn dial(&self, until: tokio::time::Instant) -> Result<WebOsClient> {
+        #[cfg(test)]
+        if let Some(url) = &self.url {
+            let key = self.config.client_key.clone();
+            return WebOsClient::connect_url_until(url, key, Some(until)).await;
+        }
+        dial(self.config, Some(until)).await
+    }
 }
 
 impl WakeSteps for LiveWake<'_> {
     type Link = WebOsClient;
 
-    async fn connect(&mut self) -> Result<WebOsClient> {
-        let client = dial(self.config).await?;
+    async fn connect(&mut self, until: tokio::time::Instant) -> Result<WebOsClient> {
+        let client = self.dial(until).await?;
         if !std::mem::replace(&mut self.registered, true) {
             info!(ip = %self.config.ip, "LG TV online after wake");
         }
@@ -61,15 +76,17 @@ impl WakeSteps for LiveWake<'_> {
     }
 }
 
-/// One fail-fast dial and registration.
-async fn dial(config: &LgVendorConfig) -> Result<WebOsClient> {
+/// One fail-fast dial and registration, cut off at `until` when the
+/// caller has a deadline of its own.
+async fn dial(config: &LgVendorConfig, until: Option<tokio::time::Instant>) -> Result<WebOsClient> {
     debug!(
         ip = %config.ip,
         has_key = config.client_key.is_some(),
         scheme = %config.scheme,
         "Connecting to LG TV"
     );
-    WebOsClient::connect_with_scheme(&config.ip, config.scheme, config.client_key.clone()).await
+    let key = config.client_key.clone();
+    WebOsClient::connect_with_scheme(&config.ip, config.scheme, key, until).await
 }
 
 /// Wrap a registered client, after a best-effort identity fetch that lets
@@ -190,7 +207,7 @@ impl TvConnector for LgConnector {
         let config = vendor_config.parse::<LgVendorConfig>(crate::VENDOR_ID)?;
         // Single attempt — fail-fast contract. A TV that isn't ready yet is
         // `wake_and_connect`'s to wait for.
-        let client = dial(&config).await?;
+        let client = dial(&config, None).await?;
         Ok(into_connection(client, config).await)
     }
 
@@ -229,6 +246,8 @@ impl TvConnector for LgConnector {
                 config: &config,
                 mac,
                 registered: false,
+                #[cfg(test)]
+                url: None,
             },
             deadline,
         )
@@ -416,6 +435,42 @@ mod tests {
             Some("key")
         );
         assert_eq!(config.scheme, crate::config::WebOsScheme::Ws);
+    }
+
+    /// A TV that has forgotten its key answers a wake dial with its pairing
+    /// prompt. The wake's deadline comes before the prompt's own, and the
+    /// dial it cuts off still fails as a pairing nobody accepted: an
+    /// answer, not a TV that didn't respond.
+    #[tokio::test]
+    async fn a_wake_dial_left_at_the_pairing_prompt_is_a_pairing_timeout() {
+        use crate::test_server::{FakeSsapServer, RegistrationOutcome};
+        use crate::wake::WAKE_DEADLINE;
+        let server = FakeSsapServer::start().await;
+        server.set_registration_outcome(RegistrationOutcome::PromptUnaccepted);
+        let url = server.ws_url();
+        let mut config = LgVendorConfig::new("127.0.0.1");
+        config.client_key = Some("forgotten".into());
+        let deadline = tokio::time::Instant::now() + WAKE_DEADLINE;
+        let wake = tokio::spawn(async move {
+            let mut steps = LiveWake {
+                config: &config,
+                mac: None,
+                registered: false,
+                url: Some(url),
+            };
+            crate::wake::wake_and_confirm(&mut steps, deadline)
+                .await
+                .map(|_| ())
+        });
+        // Let the prompt arrive in real time, then run out the deadline.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        tokio::time::pause();
+        tokio::time::advance(WAKE_DEADLINE).await;
+        let result = wake.await.expect("the wake task ends");
+        assert!(
+            matches!(result, Err(Error::PairingTimeout)),
+            "got {result:?}"
+        );
     }
 
     /// LG pairing takes no input, so a submitted one changes nothing: the
