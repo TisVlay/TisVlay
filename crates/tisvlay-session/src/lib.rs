@@ -1673,10 +1673,11 @@ const WATCH_RETRY: Duration = Duration::from_secs(5);
 /// The watch re-registers when the timeouts change and when the desk locks
 /// or unlocks, so the rule a lock state brings into force counts from that
 /// edge instead of having idled, unheard, under the other state.
-/// Registration failures retry (the compositor may be restarting). A fresh
-/// watch starts out not idle, so a
-/// re-registration while the user is away would lose the unlocked rule's
-/// `Resumed`; the always-on probe sends that `IdleResume` instead.
+/// Registration failures retry (the compositor may be restarting), with
+/// a warning for the first since a watch attached. A fresh watch starts
+/// out not idle, so a re-registration while the user is away would lose
+/// the unlocked rule's `Resumed`; the always-on probe sends that
+/// `IdleResume` instead.
 /// Runs until the client closes.
 pub async fn idle_adapter(
     timeouts: watch::Receiver<(u64, u64)>,
@@ -1710,6 +1711,10 @@ pub async fn idle_adapter_on<W, F>(
     F: Future<Output = Option<W>>,
 {
     let mut owed = OwedResume::default();
+    // Whether the missing transport was warned about since a watch last
+    // attached. A desktop that has none is retried for as long as the
+    // service runs, and says so once.
+    let mut warned = false;
     loop {
         let (locked_secs, unlocked_secs) = *timeouts.borrow_and_update();
         let mut notifications = vec![tisvlay_runtime::wayland::IdleNotification {
@@ -1728,7 +1733,12 @@ pub async fn idle_adapter_on<W, F>(
         push_idle(UNLOCKED_IDLE_TAG, unlocked_secs);
         let (wl_tx, mut transitions) = mpsc::unbounded_channel();
         let Some(_guard) = start(notifications, wl_tx).await else {
-            warn!("no idle transport available; retrying");
+            if warned {
+                debug!("no idle transport available; retrying");
+            } else {
+                warn!("no idle transport available; retrying quietly");
+                warned = true;
+            }
             tokio::select! {
                 changed = timeouts.changed() => {
                     if changed.is_err() {
@@ -1739,6 +1749,7 @@ pub async fn idle_adapter_on<W, F>(
             }
             continue;
         };
+        warned = false;
         let mut lock_wake_sent = false;
         owed.reregistered(is_locked.load(Ordering::SeqCst));
         loop {
@@ -2366,5 +2377,53 @@ mod tests {
             lock_wake_policy(IdleTransition::Idled, false, true),
             (false, false)
         );
+    }
+
+    /// A desktop with no idle transport is retried for as long as the
+    /// service runs, and warned about once. A watch that attached and was
+    /// lost starts that over: the next failure warns again, once.
+    #[tokio::test(start_paused = true)]
+    #[tracing_test::traced_test]
+    async fn a_missing_idle_transport_warns_once() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+        let (tx, _events) = tokio::sync::mpsc::unbounded_channel();
+        let (_timeouts_tx, timeouts) = tokio::sync::watch::channel((0, 0));
+        let attempts = Arc::new(AtomicU32::new(0));
+        let seen = attempts.clone();
+        // The fourth attempt attaches a watch that ends at once (its
+        // sender is dropped); every other one finds no transport.
+        let start = move |_notifications, _tx| {
+            let attempt = seen.fetch_add(1, Ordering::SeqCst) + 1;
+            async move { (attempt == 4).then_some(()) }
+        };
+        let adapter = super::idle_adapter_on(
+            start,
+            timeouts,
+            crate::SessionClient { tx },
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        // The adapter runs until its client closes, so the retries are
+        // cut off after eight periods of virtual time.
+        let _ = tokio::time::timeout(super::WATCH_RETRY * 8, adapter).await;
+
+        assert!(
+            attempts.load(Ordering::SeqCst) >= 8,
+            "retries on both sides of the attached watch"
+        );
+        logs_assert(|lines: &[&str]| {
+            let warnings = lines
+                .iter()
+                .filter(|line| line.contains("WARN") && line.contains("no idle transport"))
+                .count();
+            match warnings {
+                2 => Ok(()),
+                n => Err(format!(
+                    "{n} warnings, not one before and one after the watch"
+                )),
+            }
+        });
     }
 }
