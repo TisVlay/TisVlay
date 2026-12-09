@@ -269,13 +269,13 @@ impl WebOsClient {
         self.conn.as_ref().map(Connection::scheme)
     }
 
-    /// Generate the next request ID.
     /// Shorten the request timeout, for tests that wait one out.
     #[cfg(test)]
     pub(crate) fn set_request_timeout(&mut self, timeout: Duration) {
         self.timeout = timeout;
     }
 
+    /// Generate the next request ID.
     fn next_id(&mut self) -> String {
         let id = self.request_id;
         self.request_id = self.request_id.wrapping_add(1);
