@@ -59,8 +59,7 @@ async fn rig(file: Option<&str>) -> Rig {
     )
     .await
     .expect("the tray's link opens");
-    let (notifier, toasts) =
-        Notifier::capturing(load_settings(&config_path).expect("the rig's tray.toml loads"));
+    let (notifier, toasts) = Notifier::capturing(load_settings(&config_path).unwrap_or_default());
     let service = tokio::spawn(serve_settings(
         tray_link,
         "t".into(),
@@ -94,28 +93,43 @@ async fn rig(file: Option<&str>) -> Rig {
     }
 }
 
-/// A switch the file leaves out is on: a hand edit holding one line loads
-/// and reloads over the defaults, and the next change writes the file
-/// whole without taking the edit for one nobody reloaded.
+/// The file holds every switch. One that leaves a switch out is refused:
+/// the tray starts on the defaults, a reload says which switch is
+/// missing, and the next change keeps the file aside before writing a
+/// whole one.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_switch_left_out_of_the_file_is_on() {
+async fn a_file_missing_a_switch_is_refused() {
+    let partial =
+        "tv_connection = true\ntv_pairing = true\ntv_wake = false\ndaemon_offline = true\n";
     let Rig {
         dir,
         config_path,
         client,
         ..
-    } = &rig(Some("tv_wake = false\n")).await;
-    let settings = client.notification_settings_status().await.unwrap();
-    assert!(!settings.tv_wake);
-    assert!(settings.tv_connection && settings.tv_pairing && settings.daemon_offline);
-    assert!(settings.tv_automation);
+    } = &rig(Some(partial)).await;
+    let err = load_settings(config_path).expect_err("a file missing a switch doesn't load");
+    assert!(format!("{err:#}").contains("tv_automation"), "{err:#}");
+    assert_eq!(
+        client.notification_settings_status().await.unwrap(),
+        NotificationSettings::default()
+    );
 
-    // A reload reads the file over the defaults, not over what is live:
-    // the line that went is on again.
-    std::fs::write(config_path, "tv_pairing = false\n").unwrap();
-    assert!(client.reload_config().await.unwrap().changed);
-    let settings = client.notification_settings_status().await.unwrap();
-    assert!(settings.tv_wake && !settings.tv_pairing);
+    let err = client
+        .reload_config()
+        .await
+        .expect_err("a file missing a switch is refused, not read over the defaults");
+    assert!(
+        matches!(
+            &err,
+            tisvlay::Error::Rpc {
+                code: tisvlay_protocol::error::ErrorCode::StoreUnreadable,
+                ..
+            }
+        ),
+        "{err}"
+    );
+    assert!(err.to_string().contains("tv_automation"), "{err}");
+    assert_eq!(std::fs::read_to_string(config_path).unwrap(), partial);
 
     client
         .update_notification_settings(NotificationSettingsPatch {
@@ -124,11 +138,33 @@ async fn a_switch_left_out_of_the_file_is_on() {
         })
         .await
         .unwrap();
-    assert!(!dir.path().join("tray.toml.edited").exists());
-    let written = std::fs::read_to_string(config_path).unwrap();
-    assert!(written.contains("tv_wake = true"), "{written}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("tray.toml.edited")).unwrap(),
+        partial
+    );
     let on_disk = load_settings(config_path).unwrap();
-    assert!(!on_disk.tv_pairing && !on_disk.daemon_offline && on_disk.tv_wake);
+    assert_eq!(
+        on_disk,
+        NotificationSettings {
+            daemon_offline: false,
+            ..NotificationSettings::default()
+        }
+    );
+}
+
+/// A key that isn't a switch, in a switch's place, is refused as the
+/// switch it leaves missing.
+#[test]
+fn a_misspelled_switch_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tray.toml");
+    let sample = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/configs/tray.toml");
+    let text = std::fs::read_to_string(sample).unwrap();
+    std::fs::write(&path, &text).unwrap();
+    load_settings(&path).expect("the sample file loads");
+    std::fs::write(&path, text.replace("tv_wake =", "tv_wakes =")).unwrap();
+    let err = load_settings(&path).expect_err("a misspelled switch doesn't load");
+    assert!(format!("{err:#}").contains("tv_wake"), "{err:#}");
 }
 
 /// The sample file in the docs is the defaults, switch for switch.

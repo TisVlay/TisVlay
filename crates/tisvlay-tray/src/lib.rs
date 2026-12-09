@@ -121,8 +121,15 @@ pub async fn run(options: TrayOptions) -> Result<()> {
     let open_gui_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
     // Notifications: category-gated toasts behind one emit worker; the
     // switches persist to tray.toml and are served on the user socket.
-    let notifier =
-        notify::Notifier::new(notify::load_settings(&options.config).unwrap_or_default());
+    let settings = notify::load_settings(&options.config).unwrap_or_else(|e| {
+        warn!(
+            error = %format_args!("{e:#}"),
+            file = %options.config.display(),
+            "the tray's settings file was refused; starting from the defaults"
+        );
+        notify::NotificationSettings::default()
+    });
+    let notifier = notify::Notifier::new(settings);
     // The settings service SERVES (queryable + token + cached pub), and
     // leaf peers are consume-only in this topology — so it runs on a
     // supervised client-mode link to the user hub: fail-fast opens in a

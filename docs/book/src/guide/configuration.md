@@ -8,7 +8,7 @@ TisVlay is configured with TOML, spread across a few files:
 |------|-------|---------|
 | `/var/lib/tisvlay/daemon.toml` | the daemon (`tisvlay` user) | TV definitions, discovery, and **system** profiles, the daemon's own persisted store |
 | `~/.config/tisvlay/session.toml` | each desktop user | **user** profiles and per-user TV profile assignments |
-| `~/.config/tisvlay/tray.toml` | each desktop user | tray notification preferences, one switch per [kind of notification](./gui-tray.md#notifications); a switch the file leaves out is on |
+| `~/.config/tisvlay/tray.toml` | each desktop user | tray notification preferences, one switch per [kind of notification](./gui-tray.md#notifications). The file holds every switch: if one is missing the tray refuses the file, starts with every notification on, and says why in its log |
 | `~/.config/tisvlay/gui.toml` | each desktop user | the window's own preferences: [couch mode](./gui-tray.md#from-a-remote-or-gamepad) and its scale |
 
 Each service rewrites its own file as state changes, so changes you make in the app, the tray, or the command line are persisted without any file editing. You can also [edit a file by hand and reload it](#hand-editing-and-reloading). The window's `gui.toml` is the exception: it's read when the window opens and written by the **Settings** page, and a reload leaves it alone. If it can't be read when the window opens, it's moved aside to `gui.toml.edited` and the window starts with its defaults; a scale outside the **Scale** control's range is brought back into it.
