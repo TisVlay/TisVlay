@@ -26,4 +26,6 @@ When a plan is in flight, list it here with a one-line summary of the work it co
 
 > - [`example-feature.md`](example-feature.md) — short description of what's landing and why a multi-commit PR benefits from an upfront design doc.
 
+- [`connector-setting.md`](connector-setting.md) — sticky, stable connector matches and a per-TV connector setting, for two TVs of the same make.
+
 Remove the entry when the plan retires and its file deletes (per Convention above). Git history is the archive — no need to maintain a retired-plans list here.
