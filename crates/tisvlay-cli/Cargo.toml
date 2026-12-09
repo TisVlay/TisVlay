@@ -73,6 +73,12 @@ contents = [
 postinstall = "packaging/scripts/postinstall.sh"
 preremove = "packaging/scripts/preremove.sh"
 
+# pacman runs `post_upgrade`, not `post_install`, when a package replaces
+# an installed one, and nfpm fills that only from this Arch-specific key.
+# The one script serves both: it tells the calls apart by `$2`.
+[package.metadata.nfpm.archlinux.scripts]
+postupgrade = "packaging/scripts/postinstall.sh"
+
 # Runtime deps. Daemons / CLI / session / tray only need glibc; the GUI
 # additionally links fontconfig at load time and dlopens libGL/libEGL
 # and libwayland-{client,egl} at startup (Slint femtovg + winit's

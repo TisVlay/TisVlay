@@ -260,7 +260,7 @@ Auto-enrolling "the user" at install time is an industry-wide refusal, not an ov
 
 ### Maintainer-script lifecycle
 
-One shared script pair (nfpm embeds [`scripts/postinstall.sh`](scripts/postinstall.sh) / [`scripts/preremove.sh`](scripts/preremove.sh) into all three formats), but the managers pass **three different `$1` conventions**:
+One shared script pair (nfpm embeds [`scripts/postinstall.sh`](scripts/postinstall.sh) / [`scripts/preremove.sh`](scripts/preremove.sh) into all three formats, and the postinstall a second time into the Arch package as its `post_upgrade`, through `archlinux.scripts.postupgrade`: pacman runs that on an upgrade, not `post_install`), but the managers pass **three different `$1` conventions**:
 
 | Manager | remove-time script | upgrade indicator |
 |---|---|---|
@@ -304,7 +304,7 @@ The build host produces the package, but only the target distro proves it instal
 
 ### Installing each package in a clean container
 
-`just package-test` builds the three packages and installs each with its distribution's own package manager in a container that has never seen the build: the `.deb` in Debian 13 and Ubuntu 24.04 (the oldest glibc the baseline covers), the `.rpm` in Fedora, the Arch package in Arch. Each is then asked that the command and the window run and say their release, that the command completes its own words, and that every file the package ships is in place. It needs docker. The containers have no systemd, so the units are checked for being there, not for starting.
+`just package-test` builds the three packages and installs each with its distribution's own package manager in a container that has never seen the build: the `.deb` in Debian 13 and Ubuntu 24.04 (the oldest glibc the baseline covers), the `.rpm` in Fedora, the Arch package in Arch. Each is then asked that the command and the window run and say their release, that the command completes its own words, and that every file the package ships is in place. The Arch package is first installed a second time, an upgrade to pacman, which must run the postinstall script again. It needs docker. The containers have no systemd, so the units are checked for being there, not for starting.
 
 ### Quick local smoke test (Docker / Podman)
 

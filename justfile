@@ -732,8 +732,10 @@ package-test: package-all
     try fedora:latest "dnf install -y -q /dist/$rpm >/dev/null"
     # Arch's image does the same through pacman's NoExtract, and comes
     # with no package database, which the window's libraries are
-    # resolved from.
-    try archlinux:latest "sed -i '/^NoExtract/d' /etc/pacman.conf && pacman -Sy --noconfirm >/dev/null && pacman -U --noconfirm /dist/$arch >/dev/null"
+    # resolved from. Installing the package over itself is an upgrade to
+    # pacman, which runs a scriptlet of its own for one: the postinstall
+    # script has to run then too, and its closing words show that it did.
+    try archlinux:latest "sed -i '/^NoExtract/d' /etc/pacman.conf && pacman -Sy --noconfirm >/dev/null && pacman -U --noconfirm /dist/$arch >/dev/null && pacman -U --noconfirm /dist/$arch | grep 'tisvlay installed' >/dev/null"
 
 sbom_dir := "target/sbom"
 
