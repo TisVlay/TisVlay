@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
-use tisvlay_protocol::caller::Caller;
+use tisvlay_protocol::caller::{Caller, RpcError};
 use tisvlay_protocol::endpoint::{manager, vendors};
+use tisvlay_protocol::error::ErrorCode;
 use tisvlay_protocol::{keys, payload, rpc};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use uuid::Uuid;
@@ -236,9 +237,13 @@ fn is_current_pairing_attempt(progress: &payload::PairingProgress, attempt: Uuid
 }
 
 /// Stream a pairing attempt's progress phases to stderr until a terminal
-/// one, then print the TV's UUID to stdout; ctrl-c sends cancel-pair.
-/// Samples from other attempts (earlier sessions replayed from the cache)
-/// are skipped.
+/// one, then print the TV's UUID to stdout. Samples from other attempts
+/// (earlier sessions replayed from the cache) are skipped.
+///
+/// Ctrl-c sends cancel-pair and goes on waiting for the terminal sample
+/// the cancel causes. A cancel the daemon can't be asked ends the wait as
+/// an error, and so does a second ctrl-c: a daemon that restarted holds no
+/// session and will publish nothing for this attempt.
 pub(crate) async fn watch_pairing(
     session: &Session,
     caller: &Caller,
@@ -252,6 +257,7 @@ pub(crate) async fn watch_pairing(
         .await
         .map_err(|e| anyhow!("subscribe progress: {e}"))?;
     let mut interrupt = interrupt()?;
+    let mut cancelling = false;
     loop {
         tokio::select! {
             sample = subscriber.recv_async() => {
@@ -281,8 +287,20 @@ pub(crate) async fn watch_pairing(
                 }
             }
             _ = interrupt.recv() => {
+                if cancelling {
+                    bail!("interrupted before the daemon reported how the pairing ended");
+                }
+                cancelling = true;
                 let _ = writeln!(io::stderr(), "cancelling…");
-                let _ = call::<manager::CancelPair>(caller, &(), &rpc::TvRef { id }).await;
+                match caller.call::<manager::CancelPair>(&(), &rpc::TvRef { id }).await {
+                    Ok(rpc::Ack {}) => {}
+                    // No session to cancel: the attempt ended a moment ago
+                    // and its terminal sample is still to be read here, or
+                    // the daemon restarted and none is coming.
+                    Err(RpcError::Service(refusal))
+                        if refusal.code == ErrorCode::PairingNotFound => {}
+                    Err(error) => return Err(error).context("cancel the pairing"),
+                }
             }
         }
     }

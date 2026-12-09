@@ -596,6 +596,228 @@ async fn a_closed_stderr_doesnt_fail_the_command() {
     assert!(status.success(), "{status:?}");
 }
 
+type Stderr = tokio::io::Lines<BufReader<tokio::process::ChildStderr>>;
+
+/// Read a spawned CLI's stderr up to the pairing prompt's line. `pair`
+/// prints it from the loop that also takes ctrl-c, so from here on a
+/// SIGINT reaches its handler.
+async fn until_prompted(stderr: &mut Stderr) {
+    loop {
+        let line = tokio::time::timeout(SETTLE, stderr.next_line())
+            .await
+            .expect("no pairing prompt")
+            .unwrap()
+            .expect("pair exited before its prompt");
+        if line.starts_with("[awaiting_tv]") {
+            return;
+        }
+    }
+}
+
+/// Send `child` the SIGINT a ctrl-c would.
+fn interrupt(child: &tokio::process::Child) {
+    let pid = libc::pid_t::try_from(child.id().unwrap()).unwrap();
+    // SAFETY: `pid` is our own child and we hold its handle, so it can't
+    // have been reaped and the id can't name another process.
+    let sent = unsafe { libc::kill(pid, libc::SIGINT) };
+    assert_eq!(sent, 0);
+}
+
+/// The rest of a CLI's stderr, once it has exited.
+async fn rest(mut stderr: Stderr) -> String {
+    let mut rest = String::new();
+    while let Some(line) = stderr.next_line().await.unwrap() {
+        rest.push_str(&line);
+        rest.push('\n');
+    }
+    rest
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_c_ends_a_pairing_whose_daemon_is_gone() {
+    let rig = CliDaemon::start().await;
+    // No outcome seeded: the mock's pairing waits to be cancelled.
+    let params = json!({ "address": "10.0.0.9" }).to_string();
+    let mut child = rig
+        .cli(&["pair", "Den", "--vendor", "mock", "--params", &params])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap()).lines();
+    until_prompted(&mut stderr).await;
+    // The daemon stops with the session open: no terminal sample is
+    // published for it.
+    let CliDaemon {
+        _directory,
+        _stack: stack,
+        ..
+    } = rig;
+    stack.run_until(std::future::ready(())).await.unwrap();
+    interrupt(&child);
+    let status = tokio::time::timeout(SETTLE, child.wait())
+        .await
+        .expect("pair kept waiting for a daemon that's gone")
+        .unwrap();
+    assert_eq!(status.code(), Some(1), "{status:?}");
+    let rest = rest(stderr).await;
+    assert!(rest.contains("cancel the pairing"), "{rest:?}");
+}
+
+/// A stand-in daemon for the endings the real one can't be made to reach
+/// on cue. It starts a pairing, publishes its prompt, and refuses every
+/// cancel as naming no session, as a daemon restarted since would. With
+/// `completes`, the attempt's `complete` sample follows the refusal, as
+/// when the pairing ended just before the cancel arrived.
+struct LostPairing {
+    directory: tempfile::TempDir,
+    /// Held open: the publisher and the queryable go with the session.
+    _session: zenoh::Session,
+    id: uuid::Uuid,
+    /// One message per cancel refused.
+    refused: tokio::sync::mpsc::UnboundedReceiver<()>,
+}
+
+impl LostPairing {
+    async fn start(completes: bool) -> Self {
+        use tisvlay_protocol::payload::{PairingPhase, PairingProgress};
+        use zenoh_ext::{AdvancedPublisherBuilderExt, CacheConfig};
+
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let session = zenoh::open(tisvlay_protocol::bootstrap::peer_config(&socket).unwrap())
+            .await
+            .unwrap();
+        let (id, attempt) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        // Cached, as the daemon's is: `pair` subscribes after the rpc
+        // that starts the session, and reads the prompt from history.
+        let publisher = session
+            .declare_publisher(tisvlay_protocol::keys::pairing_progress("test", &id))
+            .cache(CacheConfig::default().max_samples(8))
+            .publisher_detection()
+            .await
+            .unwrap();
+        let queryable = session
+            .declare_queryable(manager::Incoming::wild("test"))
+            .await
+            .unwrap();
+        let (refusals, refused) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let progress = |phase| {
+                serde_json::to_vec(&PairingProgress {
+                    attempt,
+                    phase,
+                    message: String::new(),
+                    code: None,
+                    path: None,
+                    link_mac: None,
+                })
+                .unwrap()
+            };
+            while let Ok(query) = queryable.recv_async().await {
+                match manager::Incoming::receive("test", query).await {
+                    Some(((), manager::Incoming::Info((), responder))) => {
+                        let info = rpc::ServiceInfo {
+                            version: tisvlay_protocol::VERSION.into(),
+                            state_path: String::new(),
+                            sleep: None,
+                            keys: Vec::new(),
+                        };
+                        responder.ok(&info).await;
+                    }
+                    Some(((), manager::Incoming::Pair(_, responder))) => {
+                        publisher
+                            .put(progress(PairingPhase::AwaitingTv))
+                            .await
+                            .unwrap();
+                        responder.ok(&rpc::PairStarted { id, attempt }).await;
+                    }
+                    Some(((), manager::Incoming::CancelPair(tv, responder))) => {
+                        let refusal = tisvlay_protocol::error::WireError::pairing_not_found(tv.id);
+                        responder.err(&refusal).await;
+                        if completes {
+                            publisher
+                                .put(progress(PairingPhase::Complete))
+                                .await
+                                .unwrap();
+                        }
+                        let _ = refusals.send(());
+                    }
+                    _ => {}
+                }
+            }
+        });
+        Self {
+            directory,
+            _session: session,
+            id,
+            refused,
+        }
+    }
+
+    /// Spawn `pair` against this daemon and read it up to the prompt.
+    async fn pair(&self) -> (tokio::process::Child, Stderr) {
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"))
+            .env_remove("COMPLETE")
+            .env("TOKIO_WORKER_THREADS", "2")
+            .arg("--socket")
+            .arg(self.directory.path().join("daemon.sock"))
+            .arg("--user-socket")
+            .arg(self.directory.path().join("session.sock"))
+            .args(["--site", "test"])
+            .args(["pair", "Den", "--vendor", "mock", "--params", "{}"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stderr = BufReader::new(child.stderr.take().unwrap()).lines();
+        until_prompted(&mut stderr).await;
+        (child, stderr)
+    }
+
+    /// Wait until the daemon has refused a cancel.
+    async fn until_refused(&mut self) {
+        tokio::time::timeout(SETTLE, self.refused.recv())
+            .await
+            .expect("no cancel reached the daemon")
+            .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_ctrl_c_ends_a_pairing_the_daemon_no_longer_holds() {
+    let mut daemon = LostPairing::start(false).await;
+    let (mut child, stderr) = daemon.pair().await;
+    interrupt(&child);
+    daemon.until_refused().await;
+    interrupt(&child);
+    let status = tokio::time::timeout(SETTLE, child.wait())
+        .await
+        .expect("pair kept waiting for a sample that isn't coming")
+        .unwrap();
+    assert_eq!(status.code(), Some(1), "{status:?}");
+    let rest = rest(stderr).await;
+    assert!(rest.contains("interrupted"), "{rest:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_c_just_after_a_pairing_completed_still_prints_the_tv() {
+    let mut daemon = LostPairing::start(true).await;
+    let (child, _stderr) = daemon.pair().await;
+    interrupt(&child);
+    daemon.until_refused().await;
+    let output = tokio::time::timeout(SETTLE, child.wait_with_output())
+        .await
+        .expect("pair didn't read the pairing's ending")
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.status);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        daemon.id.to_string()
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn reload_reports_service_failures_and_absent_services() {
     let rig = CliDaemon::start().await;
