@@ -76,7 +76,7 @@ The maintainer, on the baseline storing the sysfs directory name: "Store a stabl
 - **A card with no parent device** (a virtual one under `/sys/devices/virtual`) has nothing more stable than its own name, so its device part is the card's name: `card0/Virtual-1`. That spelling is as stable as the directory name was.
 - **The connector part** is the directory name after its `cardN-` prefix (`HDMI-A-1`), which the kernel numbers per card and connector type.
 - **The slash** separates the parts because neither a device address nor a connector name can hold one, while both hold hyphens. The value is never joined onto a path: the probe finds a connector by computing each listed directory's spelling and comparing, so the shape check exists to refuse typos and the old spelling, not to guard a path. The directory-name check the baseline shared between the setting and the scan stays with the scan alone, as its own filter for `cardN-<connector>` entries. The predicate: exactly one `/`, both parts non-empty and of visible ASCII.
-- **Resolved each pass.** The scan lists every `cardN-<connector>` directory with its spelling and its directory name; settings, matches and the display list all go by the spelling, and only the scan and the DPMS watcher touch the directory. A watcher is given the spelling and finds the directory itself, again whenever it can no longer read it, so a card renumbered under a running daemon is followed without the probe restarting anything.
+- **Resolved each pass.** The scan lists every `cardN-<connector>` directory with its spelling and its directory name; settings, matches and the display list all go by the spelling, and only the scan and the DPMS watcher touch the directory. A watcher is given the spelling and looks the directory up itself on every poll, so a card renumbered under a running daemon is followed without the probe restarting anything.
 - **Everything published is the spelling:** the setting on the record, `meta/config`, the rpc and `get-config`; the match in effect on `meta/identity`; the connector that scopes a DPMS event inside the daemon. The branch is unreleased, so the directory-name form is simply gone: a hand-edited `card1-HDMI-A-1` fails the shape check like any other malformed value.
 - **`--dpms-connector`** takes the same spelling, checked when the flag is parsed and resolved by its watcher like the rest: one spelling for a connector everywhere the daemon takes one.
 - **Two directories with one spelling** (one device registering two cards that each have a connector of the same name) can't be told apart by it: the first by directory name has the spelling and the other isn't listed.
@@ -136,6 +136,8 @@ Each is a choice made without the maintainer, with its alternative.
 13. **Elimination lasts while the TV is alone.** A TV matched as the only one of its make on the only such display keeps that match through displays turning up and other makes' TVs coming and going, and is dealt with a twin once one is paired, since a match that outlived its evidence would make the result depend on when each TV was first seen.
 14. **The spelling names the card's nearest parent device,** not udev's full `ID_PATH`, so for a USB adapter it keeps the bus number that `ID_PATH` avoids. *Alternative:* read `ID_PATH` from udev's database, which adds a dependency on udev's runtime files, or rebuild udev's walk for the buses that need it.
 15. **A parentless card keeps its `cardN` name** as the device part, which is no more stable than before. Nothing better exists in sysfs for it.
+16. **The window's Connector button shows the connector's own name alone** (`HDMI-A-1`), so with two cards that each have one of that name the button doesn't say which; the open list does, by its mark and its labels. *Alternative:* keep the display list where the rows are built and show its label.
+17. **`tisvlay displays` prints the value and what is connected,** and the label only with `--json`: the value already ends in the connector's own name.
 
 ## After the review
 
@@ -177,3 +179,10 @@ One read-only review of these decisions, for correctness against the code, sysfs
 - **A TV that connected and named no manufacturer is not unreported.** The draft kept it as a stand-in for good, in every make's hand.
 - **Stated:** what a stand-in scores; where the deal sits in a pass; the one case where a display turning up moves a match; that a roster change can leave a TV without a match; the start's replay; two directories with one spelling; the device names that carry a probe-order number.
 - **For review gained** the lower id taking the only display (12), which the draft's own item wrongly described as the TV that is on keeping it.
+
+Built as decided, with these notes:
+
+- **The Connector select was rendered off screen again** at the default window width, closed and open, automatic, set and not found, with a two-card label (`card0-HDMI-A-1 · LG ULTRAFINE`) as the longest row. Nothing elides: the button reads "Automatic (HDMI-A-1)", "HDMI-A-2" or "HDMI-A-3 (not found)", and the rows carry the daemon's label and the display's name.
+- **The deal is applied on a display turning up only when it seats more TVs** than have a match, which the first wording ("a TV with no match would get one") didn't say: a TV whose match ended while its twin held the only other display would otherwise have taken the twin's connector.
+- **The probe is not seeded from the store.** It learns the paired TVs from the two keys, as before; judging evidence again on a roster change is what makes the start's replay order harmless.
+- **The input selects gained accessible ids** (`current-input`, `primary-input`), which their tests focus them by.
