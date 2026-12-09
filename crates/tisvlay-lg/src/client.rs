@@ -288,10 +288,13 @@ impl WebOsClient {
         let timeout = self.timeout;
         let response = self.conn()?.request(&request, timeout).await?;
 
-        if response.msg_type == ResponseType::Error
-            && let Some(error) = response.error
-        {
-            return Err(Error::TvError(error));
+        // An error response is a failure whether or not it names one.
+        if response.msg_type == ResponseType::Error {
+            return Err(Error::TvError(
+                response
+                    .error
+                    .unwrap_or_else(|| "unspecified TV error".into()),
+            ));
         }
 
         Ok(response)
@@ -1019,6 +1022,23 @@ mod tests {
             ),
             other => panic!("expected Error::TvError, got {other:?}"),
         }
+    }
+
+    /// An error-type response fails the command whether or not the TV
+    /// names the error.
+    #[tokio::test]
+    async fn an_error_response_naming_no_error_fails_the_command() {
+        let server = FakeSsapServer::start().await;
+        server.set_command_error_unnamed(power::TURN_OFF_SCREEN);
+        let mut client = WebOsClient::connect_url(&server.ws_url(), None)
+            .await
+            .unwrap();
+
+        let err = client
+            .screen_off()
+            .await
+            .expect_err("an error response is a failed command");
+        assert!(matches!(err, Error::TvError(_)), "got {err:?}");
     }
 
     #[tokio::test]
