@@ -87,7 +87,9 @@ pub struct TvTray {
     /// a device menu. `None` until then — the effective target is derived
     /// (backlight when any live TV offers it, else volume).
     pub scroll_target: Option<ScrollTarget>,
-    /// TV the wheel adjusts; middle-click cycles it.
+    /// The TV picked for the wheel, from a device menu or by middle-click.
+    /// The wheel drives it while it is live and has the target, and the
+    /// first TV that does otherwise.
     pub scroll_tv: Option<Uuid>,
     /// The icon with each mark drawn into it, once
     /// [`compose_icons`](Self::compose_icons) has made them.
@@ -347,31 +349,34 @@ impl Tray for TvTray {
     }
 
     fn secondary_activate(&mut self, _x: i32, _y: i32) {
-        // Middle-click cycles the wheel to the next live TV that can drive
-        // the effective target — TVs lacking that capability are skipped,
-        // so the wheel keeps pointing at something it can actually adjust.
+        // Middle-click moves the wheel from the TV it drives to the next
+        // live TV that can drive the effective target, around to the
+        // first after the last. TVs lacking that capability are skipped,
+        // so the wheel keeps pointing at something it can actually
+        // adjust. The TV it drives is the one the tooltip marks, whether
+        // the user picked it or the wheel fell to it, so every click
+        // moves the mark while there is another TV to move it to.
         let Some(target) = self.effective_target() else {
             return;
         };
-        let live: Vec<Uuid> = self
+        let Some(driven) = self.effective_scroll_tv() else {
+            return;
+        };
+        let after = (
+            std::ops::Bound::Excluded(driven),
+            std::ops::Bound::Unbounded,
+        );
+        let next = self
             .view
             .tvs
-            .iter()
-            .filter(|(_, tv)| is_live_target(tv, target))
-            .map(|(id, _)| *id)
-            .collect();
-        if live.is_empty() {
-            return;
+            .range(after)
+            .chain(self.view.tvs.iter())
+            .find(|(_, tv)| is_live_target(tv, target))
+            .map(|(id, _)| *id);
+        if let Some(next) = next {
+            debug!(tv = %next, target = ?target, "scroll target switched");
+            self.scroll_tv = Some(next);
         }
-        let next = match self
-            .scroll_tv
-            .and_then(|c| live.iter().position(|id| *id == c))
-        {
-            Some(i) => live[(i + 1) % live.len()],
-            None => live[0],
-        };
-        debug!(tv = %next, target = ?target, "scroll target switched");
-        self.scroll_tv = Some(next);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -955,12 +960,49 @@ mod tests {
             (c, tv("C", true, true, true)),
         ]);
         // Derived default is backlight, so the cycle visits a and c only.
-        tray.secondary_activate(0, 0);
-        assert_eq!(tray.scroll_tv, Some(a));
+        // With no TV picked the wheel drives a, so the first click
+        // already moves on from it.
+        assert_eq!(tray.effective_scroll_tv(), Some(a));
         tray.secondary_activate(0, 0);
         assert_eq!(tray.scroll_tv, Some(c));
         tray.secondary_activate(0, 0);
         assert_eq!(tray.scroll_tv, Some(a));
+        tray.secondary_activate(0, 0);
+        assert_eq!(tray.scroll_tv, Some(c));
+    }
+
+    /// The click moves on from the TV the wheel drives, which isn't the
+    /// TV last picked once that one is off and the wheel has fallen to
+    /// another.
+    #[test]
+    fn middle_click_moves_on_from_the_tv_the_wheel_fell_to() {
+        let (a, b, c) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let mut tray = tray_with(&[
+            (a, tv("A", true, true, true)),
+            (b, tv("B", true, true, true)),
+            (c, tv("C", true, true, true)),
+        ]);
+        tray.scroll_tv = Some(b);
+        tray.view.tvs.get_mut(&b).unwrap().is_on = false;
+        assert_eq!(tray.effective_scroll_tv(), Some(a));
+        tray.secondary_activate(0, 0);
+        assert_eq!(tray.scroll_tv, Some(c));
+        assert_eq!(tray.effective_scroll_tv(), Some(c));
+    }
+
+    /// With one TV to drive, the click has nowhere to move to and the
+    /// wheel stays on it.
+    #[test]
+    fn middle_click_with_one_capable_tv_stays_on_it() {
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut tray = tray_with(&[
+            (a, tv("A", true, true, false)),
+            (b, tv("B", true, true, true)),
+        ]);
+        tray.secondary_activate(0, 0);
+        assert_eq!(tray.scroll_tv, Some(b));
+        tray.secondary_activate(0, 0);
+        assert_eq!(tray.scroll_tv, Some(b));
     }
 
     #[test]
