@@ -143,7 +143,10 @@ impl Caller {
     }
 
     /// One rpc, one reply per finding, collected until `R::window`
-    /// closes. Consolidation is off so same-key replies survive; zero
+    /// closes. A service still holding the query then is no failure:
+    /// the window's end closes the collection with the findings that
+    /// arrived, so a slow or hung service reads as a short or empty
+    /// list. Consolidation is off so same-key replies survive; zero
     /// replies is a legitimate empty result, never re-issued. The
     /// querier is declared per call since its timeout is the window.
     pub async fn call_many<R: Streaming>(
@@ -168,7 +171,13 @@ impl Caller {
             .map_err(|source| transport(&key, source))?;
         let mut out = Vec::new();
         while let Ok(reply) = replies.recv_async().await {
-            out.push(decode(&key, &reply_bytes(&key, reply)?)?);
+            match reply_bytes(&key, reply) {
+                Ok(bytes) => out.push(decode(&key, &bytes)?),
+                // Zenoh ends a query whose window ran out with its
+                // timeout reply, after every reply the service sent.
+                Err(RpcError::Timeout { .. }) => break,
+                Err(error) => return Err(error),
+            }
         }
         Ok(out)
     }
@@ -303,5 +312,71 @@ fn reply_bytes(key: &str, reply: zenoh::query::Reply) -> Result<Vec<u8>, RpcErro
                 }),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::Caller;
+    use crate::bootstrap;
+    use crate::endpoint::{Rpc, Streaming};
+
+    /// A streaming rpc with a window short enough to outwait.
+    struct Findings;
+
+    impl Rpc for Findings {
+        type Target = ();
+        type Request = ();
+        type Response = String;
+        const NAME: &'static str = "findings";
+        fn key(site: &str, (): &()) -> String {
+            format!("tisvlay/{site}/probe/rpc/findings")
+        }
+    }
+
+    impl Streaming for Findings {
+        fn window((): &()) -> Duration {
+            Duration::from_millis(300)
+        }
+    }
+
+    /// A service that sent a finding and still holds the query when the
+    /// window closes costs the caller nothing it already has.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_that_closes_on_an_open_query_keeps_what_arrived() {
+        // Under /tmp, for the same reason as bootstrap's socket test.
+        let dir = tempfile::Builder::new()
+            .prefix("tv")
+            .tempdir_in("/tmp")
+            .expect("create a temp dir under /tmp");
+        let socket = dir.path().join("hub.sock");
+        let server = zenoh::open(bootstrap::peer_config(&socket).unwrap())
+            .await
+            .unwrap();
+        let queryable = server
+            .declare_queryable(Findings::key("t", &()))
+            .await
+            .unwrap();
+        tokio::spawn(async move {
+            // Kept, so each query stays open past its window.
+            let mut open = Vec::new();
+            while let Ok(query) = queryable.recv_async().await {
+                let finding = serde_json::to_vec("first").unwrap();
+                query
+                    .reply(query.key_expr().clone(), finding)
+                    .await
+                    .unwrap();
+                open.push(query);
+            }
+        });
+
+        let client = zenoh::open(bootstrap::client_config(&socket).unwrap())
+            .await
+            .unwrap();
+        let caller = Caller::new(client, "t");
+        let found = caller.call_many::<Findings>(&(), &()).await.unwrap();
+        assert_eq!(found, ["first"]);
     }
 }
