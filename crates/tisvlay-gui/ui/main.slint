@@ -415,7 +415,11 @@ export component AppWindow inherits Window {
             }
             return true;
         }
-        if (EditPane.tv-uuid != "" && root.active-pane == Pane.tvs) {
+        // An edit of a TV other than the one selected is out of sight the
+        // same way: its detail is hidden behind the selected TV's. No
+        // selection reads as an empty uuid, which no edit has.
+        if (EditPane.tv-uuid != "" && root.active-pane == Pane.tvs
+            && root.tvs[root.selected-tv-index].uuid == EditPane.tv-uuid) {
             EditPane.request-cancel();
             return true;
         }

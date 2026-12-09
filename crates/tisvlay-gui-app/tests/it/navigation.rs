@@ -2289,6 +2289,34 @@ fn escape_on_another_pane_leaves_a_tv_edit_out_of_sight_alone() {
 }
 
 #[test]
+fn escape_on_another_tv_leaves_an_edit_out_of_sight_alone() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-1", "tv-2"]);
+    bind_key_router(&app);
+    let edit = app.global::<EditPane>();
+    edit.set_name(SharedString::from("TV tv-1"));
+    edit.set_tv_uuid(SharedString::from("tv-1"));
+    // The edit stays open on tv-1 while tv-2's detail shows in its place.
+    app.set_selected_tv_index(1);
+    assert!(tab_to(&app, "tvs-row-tv-2"), "Tab reaches the selected row");
+    press(&app, Key::Escape);
+    assert_eq!(
+        edit.get_cancel_tick(),
+        0,
+        "Escape on tv-2 doesn't cancel the edit it can't see"
+    );
+    assert!(
+        ring_on(&app, "sidebar-tvs"),
+        "it walks the list shown, out to the sidebar"
+    );
+
+    // Back on the edited TV, the edit and its Escape show again.
+    app.set_selected_tv_index(0);
+    press(&app, Key::Escape);
+    assert_eq!(edit.get_cancel_tick(), 1);
+}
+
+#[test]
 fn right_into_an_empty_tvs_pane_with_no_daemon_keeps_the_sidebar() {
     i_slint_backend_testing::init_no_event_loop();
     let app = boot_tvs(&[]);

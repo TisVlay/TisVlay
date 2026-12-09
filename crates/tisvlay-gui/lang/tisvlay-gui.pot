@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: tisvlay-gui\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09 16:43-0600\n"
+"POT-Creation-Date: 2026-12-09 16:47-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -517,54 +517,54 @@ msgstr ""
 msgid "default"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:671
+#: crates/tisvlay-gui/ui/main.slint:675
 msgctxt "AppWindow"
 msgid "TVs"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:678
+#: crates/tisvlay-gui/ui/main.slint:682
 msgctxt "AppWindow"
 msgid "Profiles"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:685
+#: crates/tisvlay-gui/ui/main.slint:689
 msgctxt "AppWindow"
 msgid "Settings"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:692
+#: crates/tisvlay-gui/ui/main.slint:696
 msgctxt "AppWindow"
 msgid "About"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:753
+#: crates/tisvlay-gui/ui/main.slint:757
 msgctxt "AppWindow"
 msgid "Reload config files"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:781
+#: crates/tisvlay-gui/ui/main.slint:785
 msgctxt "AppWindow"
 msgid "Reload"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:795
+#: crates/tisvlay-gui/ui/main.slint:799
 msgctxt "AppWindow"
 msgid ""
 "Reload the daemon, session and tray config files from disk — applies edits "
 "made outside the app."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:816
+#: crates/tisvlay-gui/ui/main.slint:820
 msgctxt "AppWindow"
 msgid "Daemon"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:822
+#: crates/tisvlay-gui/ui/main.slint:826
 msgctxt "AppWindow"
 msgid "Session"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:828
+#: crates/tisvlay-gui/ui/main.slint:832
 msgctxt "AppWindow"
 msgid "Tray"
 msgstr ""

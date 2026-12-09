@@ -56,7 +56,7 @@ One level out per press, in `escape()`, after the surfaces that take it themselv
 
 1. A visible help bubble closes, however it opened.
 2. The pairing wizard mirrors its footer: Back if enabled, else Cancel if enabled, else nothing (on the done step).
-3. A TV config edit cancels (`EditPane.request-cancel()`), asking first when it has changes (`EditPane.dirty`). On a desktop, Escape in an editing config field cancels the edit the same way. Both this level and the one above apply only while the TVs pane shows: the wizard and an edit left open there are out of sight from another pane, and Escape walks the pane shown.
+3. A TV config edit cancels (`EditPane.request-cancel()`), asking first when it has changes (`EditPane.dirty`). On a desktop, Escape in an editing config field cancels the edit the same way. Both this level and the one above apply only while the TVs pane shows: the wizard and an edit left open there are out of sight from another pane, and Escape walks the pane shown. This level also applies only while the edited TV is the one selected: an edit left open on another TV is hidden behind the selected TV's detail, and Escape walks that TV's detail and the list.
 4. A detail goes to its selected list row, from any of its stops (Left is the way back to a row's control).
 5. A list goes to the active sidebar item.
 6. On the sidebar: history back if the page was reached through a click-through (a profile pencil, a "used by" link; `Nav.click-through-back`, kept by Rust), else couch mode quits the process (`Nav.close()`, `slint::quit_event_loop`), as Bigscreen's apps end on Back. A desktop does nothing.
