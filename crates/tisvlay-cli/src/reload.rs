@@ -27,7 +27,7 @@ pub(crate) async fn reload(
         Some(caller) => match release_mismatch::<manager::Info>(caller, "daemon").await {
             Err(_) => ReloadOutcome::NotRunning,
             Ok(Some(mismatch)) => ReloadOutcome::Failed(mismatch),
-            Ok(None) => reload_outcome(Some(caller.call::<manager::Reload>(&(), &()).await)),
+            Ok(None) => reload_outcome(caller.call::<manager::Reload>(&(), &()).await),
         },
     };
     let user_socket =
@@ -41,12 +41,12 @@ pub(crate) async fn reload(
             match release_mismatch::<user_profile::Info>(user, "session service").await {
                 Err(_) => ReloadOutcome::NotRunning,
                 Ok(Some(mismatch)) => ReloadOutcome::Failed(mismatch),
-                Ok(None) => reload_outcome(Some(user.call::<user_profile::Reload>(&(), &()).await)),
+                Ok(None) => reload_outcome(user.call::<user_profile::Reload>(&(), &()).await),
             },
             match release_mismatch::<user_tray::Info>(user, "tray").await {
                 Err(_) => ReloadOutcome::NotRunning,
                 Ok(Some(mismatch)) => ReloadOutcome::Failed(mismatch),
-                Ok(None) => reload_outcome(Some(user.call::<user_tray::Reload>(&(), &()).await)),
+                Ok(None) => reload_outcome(user.call::<user_tray::Reload>(&(), &()).await),
             },
         ),
         None => (ReloadOutcome::NotRunning, ReloadOutcome::NotRunning),
@@ -119,17 +119,14 @@ impl ReloadOutcome {
     }
 }
 
-/// `None` (no user socket to reach) and an rpc no service answered both
-/// mean the service isn't running.
-fn reload_outcome(
-    result: Option<std::result::Result<rpc::ReloadReport, RpcError>>,
-) -> ReloadOutcome {
+/// An rpc no service answered means the service isn't running.
+fn reload_outcome(result: std::result::Result<rpc::ReloadReport, RpcError>) -> ReloadOutcome {
     match result {
-        None | Some(Err(RpcError::Unavailable { .. })) => ReloadOutcome::NotRunning,
-        Some(Ok(rpc::ReloadReport { changed: true })) => ReloadOutcome::Changed,
-        Some(Ok(rpc::ReloadReport { changed: false })) => ReloadOutcome::Unchanged,
-        Some(Err(RpcError::Service(e))) => ReloadOutcome::Failed(e.message),
-        Some(Err(e)) => ReloadOutcome::Failed(e.to_string()),
+        Err(RpcError::Unavailable { .. }) => ReloadOutcome::NotRunning,
+        Ok(rpc::ReloadReport { changed: true }) => ReloadOutcome::Changed,
+        Ok(rpc::ReloadReport { changed: false }) => ReloadOutcome::Unchanged,
+        Err(RpcError::Service(e)) => ReloadOutcome::Failed(e.message),
+        Err(e) => ReloadOutcome::Failed(e.to_string()),
     }
 }
 
@@ -142,32 +139,31 @@ mod tests {
         use tisvlay_protocol::error::{ErrorCode, WireError};
         use tisvlay_protocol::rpc::ReloadReport;
 
-        assert!(matches!(reload_outcome(None), ReloadOutcome::NotRunning));
         assert!(matches!(
-            reload_outcome(Some(Err(RpcError::Unavailable {
+            reload_outcome(Err(RpcError::Unavailable {
                 key: "reload".into(),
-            }))),
+            })),
             ReloadOutcome::NotRunning
         ));
         assert!(matches!(
-            reload_outcome(Some(Ok(ReloadReport { changed: true }))),
+            reload_outcome(Ok(ReloadReport { changed: true })),
             ReloadOutcome::Changed
         ));
         assert!(matches!(
-            reload_outcome(Some(Ok(ReloadReport { changed: false }))),
+            reload_outcome(Ok(ReloadReport { changed: false })),
             ReloadOutcome::Unchanged
         ));
         assert!(matches!(
-            reload_outcome(Some(Err(RpcError::Service(WireError {
+            reload_outcome(Err(RpcError::Service(WireError {
                 code: ErrorCode::Internal,
                 message: "invalid TOML".into(),
-            })))),
+            }))),
             ReloadOutcome::Failed(error) if error == "invalid TOML"
         ));
         assert!(matches!(
-            reload_outcome(Some(Err(RpcError::Timeout {
+            reload_outcome(Err(RpcError::Timeout {
                 key: "reload".into(),
-            }))),
+            })),
             ReloadOutcome::Failed(_)
         ));
 
