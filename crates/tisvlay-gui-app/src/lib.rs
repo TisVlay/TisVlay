@@ -2786,9 +2786,11 @@ fn register_callbacks(
 /// so an unrecognized string here would indicate a missed Slint /
 /// Rust sync we'd want to log rather than crash on.
 /// The Connector select's choices from the daemon's display list: the
-/// names a pick sets and their labels, each led by the automatic choice.
-/// A connected display is labeled with its own name, since the connector
-/// names alone don't say what is plugged in where.
+/// connectors a pick sets, in their stable spelling, and their labels,
+/// each led by the automatic choice. A label is the daemon's short name
+/// for the connector and, for a connected display, the display's own
+/// name, since the connector names alone don't say what is plugged in
+/// where.
 fn display_choices(displays: &[tisvlay::Display]) -> (Vec<SharedString>, Vec<SharedString>) {
     let mut names = vec![SharedString::default()];
     let mut labels = vec![SharedString::from(gettext("Automatic"))];
@@ -2799,10 +2801,7 @@ fn display_choices(displays: &[tisvlay::Display]) -> (Vec<SharedString>, Vec<Sha
             (false, _) => gettext("disconnected"),
         };
         names.push(SharedString::from(display.connector.as_str()));
-        labels.push(SharedString::from(format!(
-            "{} · {shown}",
-            display.connector
-        )));
+        labels.push(SharedString::from(format!("{} · {shown}", display.label)));
     }
     (names, labels)
 }
@@ -3684,10 +3683,14 @@ mod tests {
                 .any(|info| info.uuid == tv && info.primary_input == input)
         })
         .await;
-        controls.invoke_set_display_connector(tv.to_string().into(), "card1-HDMI-A-1".into());
+        controls.invoke_set_display_connector(
+            tv.to_string().into(),
+            "pci-0000:01:00.0/HDMI-A-1".into(),
+        );
         wait_for_tvs(&daemon, |tvs| {
-            tvs.iter()
-                .any(|info| info.uuid == tv && info.display_connector == "card1-HDMI-A-1")
+            tvs.iter().any(|info| {
+                info.uuid == tv && info.display_connector == "pci-0000:01:00.0/HDMI-A-1"
+            })
         })
         .await;
         controls.invoke_set_display_connector(tv.to_string().into(), "".into());
@@ -4220,7 +4223,7 @@ mod tests {
         );
         expect_tv_error(
             &app,
-            || controls.invoke_set_display_connector(missing.clone(), "card1-HDMI-A-1".into()),
+            || controls.invoke_set_display_connector(missing.clone(), "card0/HDMI-A-1".into()),
             "Couldn't change display connector",
         );
         expect_tv_error(
@@ -4602,30 +4605,43 @@ mod tests {
 
     #[test]
     fn display_choices_lead_with_automatic_and_label_each_connector() {
-        let display = |connector: &str, connected, name: Option<&str>| {
+        let display = |connector: &str, label: &str, connected, name: Option<&str>| {
             serde_json::from_value::<tisvlay::Display>(serde_json::json!({
                 "connector": connector,
+                "label": label,
                 "connected": connected,
                 "name": name,
             }))
             .unwrap()
         };
+        // Two cards each have an HDMI-A-1, which the daemon labels by
+        // their directory names.
         let (names, labels) = display_choices(&[
-            display("card1-DP-1", false, None),
-            display("card1-HDMI-A-1", true, Some("LG TV SSCR2")),
-            display("card1-HDMI-A-2", true, None),
+            display("pci-0000:00:02.0/HDMI-A-1", "card0-HDMI-A-1", false, None),
+            display("pci-0000:01:00.0/DP-1", "DP-1", true, None),
+            display(
+                "pci-0000:01:00.0/HDMI-A-1",
+                "card1-HDMI-A-1",
+                true,
+                Some("LG TV SSCR2"),
+            ),
         ]);
         assert_eq!(
             names,
-            ["", "card1-DP-1", "card1-HDMI-A-1", "card1-HDMI-A-2"]
+            [
+                "",
+                "pci-0000:00:02.0/HDMI-A-1",
+                "pci-0000:01:00.0/DP-1",
+                "pci-0000:01:00.0/HDMI-A-1"
+            ]
         );
         assert_eq!(
             labels,
             [
                 "Automatic",
-                "card1-DP-1 · disconnected",
+                "card0-HDMI-A-1 · disconnected",
+                "DP-1 · connected",
                 "card1-HDMI-A-1 · LG TV SSCR2",
-                "card1-HDMI-A-2 · connected",
             ]
         );
     }

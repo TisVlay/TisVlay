@@ -742,7 +742,7 @@ async fn dpms_transitions_drive_profile_actions_end_to_end() {
     // the mock TV (which never EDID-matches a connector) still reacts.
     tokio::spawn(tisvlay_daemon::watch_dpms(
         sysfs.path().to_path_buf(),
-        "card9-HDMI-A-9".into(),
+        "card9/HDMI-A-9".into(),
         false,
         Duration::from_millis(25),
         w.stack.world.clone(),
@@ -795,16 +795,19 @@ async fn displays_lists_the_connectors_the_daemon_sees() {
     let listed = call::<manager::Displays>(&w.caller, &(), &())
         .await
         .unwrap();
-    let display = |connector: &str, connected| rpc::Display {
+    // The fake cards hang off no device, so the card's name leads the
+    // spelling.
+    let display = |connector: &str, label: &str, connected| rpc::Display {
         connector: connector.into(),
+        label: label.into(),
         connected,
         name: None,
     };
     assert_eq!(
         listed,
         [
-            display("card9-HDMI-A-1", true),
-            display("card9-HDMI-A-2", false)
+            display("card9/HDMI-A-1", "HDMI-A-1", true),
+            display("card9/HDMI-A-2", "HDMI-A-2", false)
         ]
     );
 
@@ -837,10 +840,10 @@ async fn a_display_connector_setting_scopes_dpms_to_its_tv() {
     let err = call::<tv::SetDisplayConnector>(
         &w.caller,
         &den,
-        &body(json!({ "connector": "../card9-HDMI-A-1" })),
+        &body(json!({ "connector": "card9-HDMI-A-1" })),
     )
     .await
-    .expect_err("a path is no connector name");
+    .expect_err("the kernel's directory name is no spelling");
     assert_eq!(refusal(&err).code, ErrorCode::InvalidField);
     let err = call::<tv::UpdateConfig>(&w.caller, &den, &body(json!({ "display_connector": 7 })))
         .await
@@ -850,20 +853,20 @@ async fn a_display_connector_setting_scopes_dpms_to_its_tv() {
     call::<tv::SetDisplayConnector>(
         &w.caller,
         &den,
-        &body(json!({ "connector": "card9-HDMI-A-1" })),
+        &body(json!({ "connector": "card9/HDMI-A-1" })),
     )
     .await
     .expect("set ok");
     call::<tv::UpdateConfig>(
         &w.caller,
         &hall,
-        &body(json!({ "display_connector": "card9-HDMI-A-2" })),
+        &body(json!({ "display_connector": "card9/HDMI-A-2" })),
     )
     .await
     .expect("update-config ok");
     let view = call::<tv::GetConfig>(&w.caller, &den, &()).await.unwrap();
-    assert_eq!(view.display_connector.as_deref(), Some("card9-HDMI-A-1"));
-    await_store_contains(&store, "display_connector = \"card9-HDMI-A-2\"").await;
+    assert_eq!(view.display_connector.as_deref(), Some("card9/HDMI-A-1"));
+    await_store_contains(&store, "display_connector = \"card9/HDMI-A-2\"").await;
 
     // Both TVs connected and matched, in one drain: the keys arrive in no
     // order relative to each other.
@@ -876,9 +879,9 @@ async fn a_display_connector_setting_scopes_dpms_to_its_tv() {
             match path {
                 "meta/identity" if value["connector"].is_string() => {
                     let expected = if tv == den {
-                        "card9-HDMI-A-1"
+                        "card9/HDMI-A-1"
                     } else {
-                        "card9-HDMI-A-2"
+                        "card9/HDMI-A-2"
                     };
                     assert_eq!(value["connector"], expected);
                     matched.insert(tv);

@@ -5,8 +5,10 @@
 //! keys), and the matches feed back into the world, where they scope DPMS
 //! events per TV.
 //!
-//! Connector names use the full sysfs directory name (`card1-HDMI-A-1`),
-//! matching what the DPMS watcher is configured with.
+//! A connector is named by its stable spelling everywhere outside this
+//! module's scan: the device its card hangs off, then the connector's own
+//! name ([`spelling`]). The kernel's directory name leads with the card's
+//! number, which follows driver probe order.
 
 // External-input profile: this module handles EDID and sysfs data from the
 // kernel, so indexing, arithmetic, string slicing and narrowing casts must
@@ -26,7 +28,7 @@ use std::time::Duration;
 use tisvlay_core::HardwareId;
 use tisvlay_protocol::keys;
 use tisvlay_protocol::payload::{self, StatePayload};
-use tisvlay_world::{InEvent, WorldClient, is_display_connector_name};
+use tisvlay_world::{InEvent, WorldClient, is_display_connector};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 use zenoh::Session;
@@ -45,7 +47,12 @@ pub struct Displays {
 /// One DRM connector directory as a scan finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Display {
+    /// Its stable spelling: what settings, matches and DPMS events name
+    /// it by.
     pub connector: String,
+    /// Its directory under the root (`card1-HDMI-A-1`), as the kernel
+    /// numbered its card this boot.
+    pub dir: String,
     /// Whether its `status` reads `connected`. A powered-off TV drops its
     /// EDID link and reads `disconnected`.
     pub connected: bool,
@@ -54,40 +61,141 @@ pub(crate) struct Display {
     pub hardware_id: Option<HardwareId>,
 }
 
-/// Every connector directory under `root`, by name. `None` when the root
-/// can't be listed: nothing is known then, which is not the same as no
-/// connectors.
-pub(crate) fn scan(root: &Path) -> Option<Vec<Display>> {
-    let entries = std::fs::read_dir(root).ok()?;
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !is_display_connector_name(&name) {
+/// A connector directory's name split into its card and the connector's
+/// own name: `card1-HDMI-A-1` is `card1` and `HDMI-A-1`. `None` for the
+/// root's other entries (the cards themselves, render nodes, `version`).
+fn split_dir(name: &str) -> Option<(&str, &str)> {
+    let (card, own) = name.split_once('-')?;
+    let number = card.strip_prefix("card")?;
+    (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) && !own.is_empty())
+        .then_some((card, own))
+}
+
+/// The stable name of the device a card hangs off: its bus and its address
+/// there (`pci-0000:01:00.0`), read from the card's `device` link. An
+/// address is unique on its bus and doesn't follow probe order, where the
+/// card's number does. A virtio device is itself numbered in probe order,
+/// so the device beneath it stands in. A card with no parent device has
+/// nothing steadier than its own name.
+fn card_device(root: &Path, card: &str) -> String {
+    let Ok(mut device) = std::fs::canonicalize(root.join(card).join("device")) else {
+        return card.to_string();
+    };
+    loop {
+        let bus = std::fs::canonicalize(device.join("subsystem"))
+            .ok()
+            .and_then(|bus| Some(bus.file_name()?.to_string_lossy().into_owned()));
+        if bus.as_deref() == Some("virtio")
+            && let Some(parent) = device.parent()
+        {
+            device = parent.to_path_buf();
             continue;
         }
-        let dir = entry.path();
-        let connected = std::fs::read_to_string(dir.join("status"))
+        let Some(address) = device.file_name().map(|name| name.to_string_lossy()) else {
+            return card.to_string();
+        };
+        return match bus {
+            Some(bus) => format!("{bus}-{address}"),
+            None => address.into_owned(),
+        };
+    }
+}
+
+/// A connector's stable spelling: its card's device, a slash, and the
+/// connector's own name (`pci-0000:01:00.0/HDMI-A-1`). Neither part can
+/// hold a slash, and both hold hyphens.
+fn spelling(device: &str, own: &str) -> String {
+    format!("{device}/{own}")
+}
+
+/// Every connector directory under `root`, by spelling. `None` when the
+/// root can't be listed: nothing is known then, which is not the same as
+/// no connectors.
+pub(crate) fn scan(root: &Path) -> Option<Vec<Display>> {
+    let entries = std::fs::read_dir(root).ok()?;
+    let mut devices: HashMap<String, String> = HashMap::new();
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let dir = entry.file_name().to_string_lossy().into_owned();
+        let Some((card, own)) = split_dir(&dir) else {
+            continue;
+        };
+        let device = devices
+            .entry(card.to_string())
+            .or_insert_with(|| card_device(root, card));
+        let connector = spelling(device, own);
+        let path = entry.path();
+        let connected = std::fs::read_to_string(path.join("status"))
             .map(|s| s.trim() == "connected")
             .unwrap_or(false);
         let hardware_id = connected
-            .then(|| std::fs::read(dir.join("edid")).ok())
+            .then(|| std::fs::read(path.join("edid")).ok())
             .flatten()
             .filter(|edid| !edid.is_empty())
             .and_then(|edid| match parse_hardware_id(&edid) {
                 Ok(hardware_id) => Some(hardware_id),
                 Err(e) => {
-                    debug!(connector = %name, error = %e, "EDID parse failed");
+                    debug!(%connector, error = %e, "EDID parse failed");
                     None
                 }
             });
         out.push(Display {
-            connector: name,
+            connector,
+            dir,
             connected,
             hardware_id,
         });
     }
-    out.sort_by(|a, b| a.connector.cmp(&b.connector));
+    out.sort_by(|a, b| (&a.connector, &a.dir).cmp(&(&b.connector, &b.dir)));
+    // Two cards on one device would spell a connector alike; the first
+    // directory by name keeps the spelling.
+    out.dedup_by(|later, first| {
+        let same = later.connector == first.connector;
+        if same {
+            debug!(connector = %later.connector, dir = %later.dir, "connector spelled like another, skipped");
+        }
+        same
+    });
     Some(out)
+}
+
+/// The directory under `root` of the connector spelled `connector`, as the
+/// cards are numbered now.
+pub(crate) fn resolve(root: &Path, connector: &str) -> Option<PathBuf> {
+    let (device, own) = connector.split_once('/')?;
+    let mut found: Vec<String> = std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|dir| {
+            split_dir(dir)
+                .is_some_and(|(card, dir_own)| dir_own == own && card_device(root, card) == device)
+        })
+        .collect();
+    found.sort();
+    found.first().map(|dir| root.join(dir))
+}
+
+/// Short names for a scan's connectors, for people: the connector's own
+/// name, or its directory's where two cards each have one of that name.
+/// They are this boot's, and identify nothing.
+pub(crate) fn labels(displays: &[Display]) -> Vec<String> {
+    let own = |display: &Display| split_dir(&display.dir).map(|(_, own)| own.to_string());
+    displays
+        .iter()
+        .map(|display| match own(display) {
+            Some(name)
+                if displays
+                    .iter()
+                    .filter(|other| own(other).as_ref() == Some(&name))
+                    .count()
+                    == 1 =>
+            {
+                name
+            }
+            _ => display.dir.clone(),
+        })
+        .collect()
 }
 
 fn parse_hardware_id(edid: &[u8]) -> Result<HardwareId, edidkit::EdidError> {
@@ -365,7 +473,7 @@ impl Matcher {
     /// (a hand edit of the store; the rpcs refuse it) is left out.
     pub(crate) fn set_setting(&mut self, tv: Uuid, setting: Option<String>) {
         let setting = setting.filter(|name| {
-            let usable = is_display_connector_name(name);
+            let usable = is_display_connector(name);
             if !usable {
                 warn!(%tv, setting = %name, "ignoring a display connector setting that can't name a connector");
             }
@@ -861,36 +969,62 @@ mod tests {
         block.to_vec()
     }
 
-    /// A fake DRM sysfs root.
+    /// A fake sysfs: a DRM root, and the devices and buses its cards hang
+    /// off. A card it was never told about has no parent device, so its
+    /// connectors are spelled by the card's own name.
     struct Tree(tempfile::TempDir);
 
     impl Tree {
         fn new() -> Self {
-            Self(tempfile::tempdir().unwrap())
+            let tree = Self(tempfile::tempdir().unwrap());
+            std::fs::create_dir_all(tree.root()).unwrap();
+            tree
         }
 
         fn root(&self) -> PathBuf {
-            self.0.path().to_path_buf()
+            self.0.path().join("class/drm")
         }
 
-        /// A connected connector showing `edid`.
-        fn connect(&self, connector: &str, edid: &[u8]) {
-            let dir = self.root().join(connector);
+        /// A device at `path` under the tree's devices, on `bus`.
+        fn device(&self, path: &str, bus: &str) -> PathBuf {
+            let device = self.0.path().join("devices").join(path);
+            let bus = self.0.path().join("bus").join(bus);
+            std::fs::create_dir_all(&device).unwrap();
+            std::fs::create_dir_all(&bus).unwrap();
+            std::os::unix::fs::symlink(&bus, device.join("subsystem")).unwrap();
+            device
+        }
+
+        /// Number `device` as `card`.
+        fn card(&self, card: &str, device: &Path) {
+            let dir = self.root().join(card);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::os::unix::fs::symlink(device, dir.join("device")).unwrap();
+        }
+
+        /// A connected connector directory showing `edid`.
+        fn connect_dir(&self, dir: &str, edid: &[u8]) {
+            let dir = self.root().join(dir);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("status"), "connected\n").unwrap();
             std::fs::write(dir.join("edid"), edid).unwrap();
         }
 
+        /// A connected connector showing `edid`, on a parentless card.
+        fn connect(&self, connector: &str, edid: &[u8]) {
+            self.connect_dir(&dir(connector), edid);
+        }
+
         /// What a powered-off TV leaves: the directory, no EDID.
         fn disconnect(&self, connector: &str) {
-            let dir = self.root().join(connector);
+            let dir = self.root().join(dir(connector));
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("status"), "disconnected\n").unwrap();
             std::fs::write(dir.join("edid"), b"").unwrap();
         }
 
         fn remove(&self, connector: &str) {
-            std::fs::remove_dir_all(self.root().join(connector)).unwrap();
+            std::fs::remove_dir_all(self.root().join(dir(connector))).unwrap();
         }
 
         fn scan(&self) -> Vec<Display> {
@@ -898,9 +1032,15 @@ mod tests {
         }
     }
 
-    const HDMI_1: &str = "card1-HDMI-A-1";
-    const HDMI_2: &str = "card1-HDMI-A-2";
-    const HDMI_3: &str = "card1-HDMI-A-3";
+    /// The directory of a connector on a parentless card: its spelling
+    /// leads with the card's own name.
+    fn dir(connector: &str) -> String {
+        connector.replacen('/', "-", 1)
+    }
+
+    const HDMI_1: &str = "card1/HDMI-A-1";
+    const HDMI_2: &str = "card1/HDMI-A-2";
+    const HDMI_3: &str = "card1/HDMI-A-3";
     const TWIN: &str = "LG TV SSCR2";
 
     fn ids() -> (Uuid, Uuid) {
@@ -963,6 +1103,132 @@ mod tests {
             &hw("GSM", "OLED42C3PUA", None),
             &hw("SAM", "OLED42C3PUA", None)
         ));
+    }
+
+    /// A connector is spelled by the device its card hangs off, whatever
+    /// the bus, and by the card's name where there is none.
+    #[test]
+    fn a_connector_is_spelled_by_its_cards_device() {
+        let tree = Tree::new();
+        tree.card("card0", &tree.device("platform/fe0a0000.hdmi", "platform"));
+        tree.card("card1", &tree.device("pci0000:00/0000:01:00.0", "pci"));
+        // A virtio device is numbered in probe order: the device beneath
+        // it names the card.
+        tree.device("pci0000:00/0000:00:02.0", "pci");
+        tree.card(
+            "card2",
+            &tree.device("pci0000:00/0000:00:02.0/virtio0", "virtio"),
+        );
+        for dir in [
+            "card0-HDMI-A-1",
+            "card1-HDMI-A-1",
+            "card2-Virtual-1",
+            "card3-Virtual-1",
+        ] {
+            tree.connect_dir(dir, &edid("GSM", TWIN, 0));
+        }
+        // The root's other entries are no connectors.
+        std::fs::create_dir(tree.root().join("renderD128")).unwrap();
+        std::fs::write(tree.root().join("version"), "drm 1.1.0").unwrap();
+        let spelled: Vec<(String, String)> = tree
+            .scan()
+            .into_iter()
+            .map(|display| (display.connector, display.dir))
+            .collect();
+        let expected = [
+            ("card3/Virtual-1", "card3-Virtual-1"),
+            ("pci-0000:00:02.0/Virtual-1", "card2-Virtual-1"),
+            ("pci-0000:01:00.0/HDMI-A-1", "card1-HDMI-A-1"),
+            ("platform-fe0a0000.hdmi/HDMI-A-1", "card0-HDMI-A-1"),
+        ];
+        assert_eq!(
+            spelled,
+            expected.map(|(connector, dir)| (connector.to_string(), dir.to_string()))
+        );
+        for (connector, dir) in expected {
+            assert!(is_display_connector(connector), "{connector}");
+            assert_eq!(
+                resolve(&tree.root(), connector),
+                Some(tree.root().join(dir))
+            );
+        }
+        assert_eq!(resolve(&tree.root(), "pci-0000:01:00.0/HDMI-A-2"), None);
+        assert_eq!(resolve(&tree.root(), "card1-HDMI-A-1"), None);
+    }
+
+    /// The card's number follows probe order: with the cards numbered the
+    /// other way round on the next pass, a setting and an EDID match both
+    /// stay on their connectors, and the watcher's lookup finds the new
+    /// directories.
+    #[test]
+    fn a_renumbered_card_keeps_its_setting_and_its_match() {
+        let tree = Tree::new();
+        let inner = tree.device("pci0000:00/0000:00:02.0", "pci");
+        let outer = tree.device("pci0000:00/0000:01:00.0", "pci");
+        tree.card("card0", &inner);
+        tree.card("card1", &outer);
+        tree.connect_dir("card0-HDMI-A-1", &edid("SAM", "Odyssey", 0));
+        tree.connect_dir("card1-HDMI-A-1", &edid("GSM", TWIN, 0));
+        let (set, matched) = ids();
+        let mut matcher = Matcher::default();
+        matcher.set_setting(set, Some("pci-0000:00:02.0/HDMI-A-1".into()));
+        report(&mut matcher, matched);
+        assert_eq!(
+            matcher.pass(&tree.scan()),
+            [
+                (set, Some("pci-0000:00:02.0/HDMI-A-1".into())),
+                (matched, Some("pci-0000:01:00.0/HDMI-A-1".into()))
+            ]
+        );
+        assert_eq!(
+            resolve(&tree.root(), "pci-0000:01:00.0/HDMI-A-1"),
+            Some(tree.root().join("card1-HDMI-A-1"))
+        );
+
+        std::fs::remove_dir_all(tree.root()).unwrap();
+        std::fs::create_dir_all(tree.root()).unwrap();
+        tree.card("card0", &outer);
+        tree.card("card1", &inner);
+        tree.connect_dir("card1-HDMI-A-1", &edid("SAM", "Odyssey", 0));
+        tree.connect_dir("card0-HDMI-A-1", &edid("GSM", TWIN, 0));
+        assert_eq!(matcher.pass(&tree.scan()), []);
+        assert_eq!(
+            resolve(&tree.root(), "pci-0000:01:00.0/HDMI-A-1"),
+            Some(tree.root().join("card0-HDMI-A-1"))
+        );
+        assert_eq!(
+            resolve(&tree.root(), "pci-0000:00:02.0/HDMI-A-1"),
+            Some(tree.root().join("card1-HDMI-A-1"))
+        );
+    }
+
+    /// Two cards each have an `HDMI-A-1`: two spellings, a setting for
+    /// each, and labels that fall back to the directory names, since the
+    /// connector's own name no longer says which.
+    #[test]
+    fn two_cards_each_with_an_hdmi_a_1() {
+        let tree = Tree::new();
+        tree.card("card0", &tree.device("pci0000:00/0000:00:02.0", "pci"));
+        tree.card("card1", &tree.device("pci0000:00/0000:01:00.0", "pci"));
+        tree.connect_dir("card0-HDMI-A-1", &edid("GSM", TWIN, 0));
+        tree.connect_dir("card1-HDMI-A-1", &edid("GSM", TWIN, 0));
+        tree.connect_dir("card1-DP-1", &edid("GSM", "LG ULTRAFINE", 0));
+        let displays = tree.scan();
+        assert_eq!(
+            labels(&displays),
+            ["card0-HDMI-A-1", "DP-1", "card1-HDMI-A-1"]
+        );
+        let (a, b) = ids();
+        let mut matcher = Matcher::default();
+        matcher.set_setting(a, Some("pci-0000:01:00.0/HDMI-A-1".into()));
+        matcher.set_setting(b, Some("pci-0000:00:02.0/HDMI-A-1".into()));
+        assert_eq!(
+            matcher.pass(&displays),
+            [
+                (a, Some("pci-0000:01:00.0/HDMI-A-1".into())),
+                (b, Some("pci-0000:00:02.0/HDMI-A-1".into()))
+            ]
+        );
     }
 
     /// The reported bug: a powered-off TV's display reads `disconnected`,
@@ -1203,7 +1469,7 @@ mod tests {
     #[test]
     fn a_display_turning_up_moves_nothing() {
         let (tree, mut matcher, _, _) = twins();
-        tree.connect("card1-DP-1", &edid("GSM", "LG ULTRAFINE", 0));
+        tree.connect("card1/DP-1", &edid("GSM", "LG ULTRAFINE", 0));
         assert_eq!(matcher.pass(&tree.scan()), []);
         tree.disconnect(HDMI_1);
         assert_eq!(matcher.pass(&tree.scan()), []);
@@ -1243,14 +1509,14 @@ mod tests {
     #[test]
     fn a_better_matching_display_takes_over() {
         let tree = Tree::new();
-        tree.connect("card1-DP-1", &edid("GSM", "LG ULTRAFINE", 0));
+        tree.connect("card1/DP-1", &edid("GSM", "LG ULTRAFINE", 0));
         tree.disconnect(HDMI_1);
         let tv = Uuid::from_u128(1);
         let mut matcher = Matcher::default();
         matcher.set_identity(tv, hw("GSM", "OLED42C3PUA", Some("123")), true);
         assert_eq!(
             matcher.pass(&tree.scan()),
-            [(tv, Some("card1-DP-1".into()))]
+            [(tv, Some("card1/DP-1".into()))]
         );
         tree.connect(HDMI_1, &edid("GSM", TWIN, 123));
         assert_eq!(matcher.pass(&tree.scan()), [(tv, Some(HDMI_1.into()))]);
@@ -1259,14 +1525,14 @@ mod tests {
     #[test]
     fn serial_agreement_outranks_model() {
         let tree = Tree::new();
-        tree.connect("card1-DP-1", &edid("GSM", "OLED42C3PUA", 0));
-        tree.connect("card1-DP-2", &edid("GSM", "other", 123));
+        tree.connect("card1/DP-1", &edid("GSM", "OLED42C3PUA", 0));
+        tree.connect("card1/DP-2", &edid("GSM", "other", 123));
         let tv = Uuid::from_u128(1);
         let mut matcher = Matcher::default();
         matcher.set_identity(tv, hw("GSM", "OLED42C3PUA", Some("123")), true);
         assert_eq!(
             matcher.pass(&tree.scan()),
-            [(tv, Some("card1-DP-2".into()))]
+            [(tv, Some("card1/DP-2".into()))]
         );
     }
 
@@ -1324,15 +1590,15 @@ mod tests {
     #[test]
     fn a_setting_for_a_missing_connector_matches_nothing() {
         let (tree, mut matcher, a, b) = twins();
-        matcher.set_setting(a, Some("card2-DP-5".into()));
+        matcher.set_setting(a, Some("card2/DP-5".into()));
         assert_eq!(
             matcher.pass(&tree.scan()),
             [(a, None), (b, Some(HDMI_1.into()))],
             "the twin is dealt alone meanwhile"
         );
-        tree.disconnect("card2-DP-5");
-        assert_eq!(matcher.pass(&tree.scan()), [(a, Some("card2-DP-5".into()))]);
-        tree.remove("card2-DP-5");
+        tree.disconnect("card2/DP-5");
+        assert_eq!(matcher.pass(&tree.scan()), [(a, Some("card2/DP-5".into()))]);
+        tree.remove("card2/DP-5");
         assert_eq!(matcher.pass(&tree.scan()), [(a, None)]);
     }
 
@@ -1385,14 +1651,20 @@ mod tests {
         assert_eq!(matcher.connectors().len(), 1);
     }
 
-    /// The name is joined onto the sysfs root, so one that could leave it
-    /// is dropped.
+    /// A value that can't spell a connector, the kernel's directory name
+    /// among them, is dropped.
     #[test]
     fn a_setting_that_cant_name_a_connector_is_ignored() {
         let (tree, mut matcher, a, _) = twins();
-        matcher.set_setting(a, Some("card1-../../etc".into()));
-        assert_eq!(matcher.pass(&tree.scan()), []);
-        assert_eq!(matcher.matches[&a].connector, HDMI_1);
+        for unusable in [
+            "card1-HDMI-A-1",
+            "pci-0000:01:00.0/../HDMI-A-1",
+            "/HDMI-A-1",
+        ] {
+            matcher.set_setting(a, Some(unusable.into()));
+            assert_eq!(matcher.pass(&tree.scan()), [], "{unusable}");
+            assert_eq!(matcher.matches[&a].connector, HDMI_1);
+        }
     }
 
     /// A root that can't be listed says nothing about the connectors.

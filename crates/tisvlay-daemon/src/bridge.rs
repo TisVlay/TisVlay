@@ -333,14 +333,18 @@ impl Bridge {
                 None
             }
             manager::Incoming::Displays((), responder) => {
-                let displays = self
+                let scanned = self
                     .displays
                     .as_deref()
                     .and_then(crate::probe::scan)
-                    .unwrap_or_default()
+                    .unwrap_or_default();
+                let labels = crate::probe::labels(&scanned);
+                let displays = scanned
                     .into_iter()
-                    .map(|display| rpc::Display {
+                    .zip(labels)
+                    .map(|(display, label)| rpc::Display {
                         connector: display.connector,
+                        label,
                         connected: display.connected,
                         name: display.hardware_id.and_then(|id| id.model),
                     })

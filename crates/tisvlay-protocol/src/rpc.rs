@@ -117,12 +117,13 @@ pub struct SetPrimaryInput {
 /// Body for `tv/<id>/rpc/set-display-connector`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct SetDisplayConnector {
-    /// The PC display connector the TV is cabled to, by its DRM name
-    /// (`card1-HDMI-A-1`): the TV mirrors that connector's DPMS state
-    /// whatever the displays' EDIDs say. A name no connector has now is
-    /// accepted and matches nothing until one does; a value that can't
-    /// be a connector's name is refused. Omitted clears it, leaving the
-    /// match to the daemon's EDID comparison.
+    /// The PC display connector the TV is cabled to, as
+    /// [`Display::connector`] spells it (`pci-0000:01:00.0/HDMI-A-1`):
+    /// the TV mirrors that connector's DPMS state whatever the displays'
+    /// EDIDs say. One no connector has now is accepted and matches
+    /// nothing until one does; a value that can't spell a connector is
+    /// refused. Omitted clears it, leaving the match to the daemon's
+    /// EDID comparison.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connector: Option<String>,
 }
@@ -475,9 +476,18 @@ pub struct SleepSupport {
 /// `meta/identity`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Display {
-    /// The connector's DRM name (`card1-HDMI-A-1`), as
-    /// [`SetDisplayConnector::connector`] takes it.
+    /// The connector's stable spelling, as
+    /// [`SetDisplayConnector::connector`] takes it: the device its card
+    /// hangs off, by bus and address, then the connector's own name
+    /// (`pci-0000:01:00.0/HDMI-A-1`). Unlike the kernel's directory name
+    /// (`card1-HDMI-A-1`) it doesn't change with the order the cards
+    /// were found in.
     pub connector: String,
+    /// A short name to show people: the connector's own (`HDMI-A-1`),
+    /// or the kernel's directory name where two cards each have a
+    /// connector of that name. It is this boot's and identifies
+    /// nothing.
+    pub label: String,
     /// Whether a display is connected and powered enough to say so. A
     /// TV that is off reads as not connected.
     pub connected: bool,

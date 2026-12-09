@@ -427,7 +427,8 @@ pub(crate) async fn primary_input(
     Ok(())
 }
 
-/// `displays`: one connector a line, with what is connected to it.
+/// `displays`: one connector a line, led by the value
+/// `display-connector` takes, with what is connected to it.
 pub(crate) async fn displays(caller: &Caller, json_out: bool) -> Result<()> {
     let displays = call::<manager::Displays>(caller, &(), &()).await?;
     if json_out {

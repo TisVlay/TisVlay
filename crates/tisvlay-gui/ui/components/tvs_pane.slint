@@ -95,9 +95,13 @@ export struct TvViewModel {
     user-profile: string,
     user-profile-uuid: string,
     primary-input: string,
-    /// The display connector set for the TV; "" leaves the match to the
-    /// daemon. `desktop-connector` is the match in effect.
+    /// The display connector set for the TV, in its stable spelling; ""
+    /// leaves the match to the daemon. `desktop-connector` is the match
+    /// in effect.
     display-connector: string,
+    /// The short name the Connector row shows: the own name (`HDMI-A-1`)
+    /// of the connector set, or else of the match in effect.
+    connector-name: string,
     managed: bool,
     eligible: bool,
     /// How the TV's automation stands, as the daemon judges it: the wire
@@ -1301,10 +1305,10 @@ component TvDetail inherits Rectangle {
                             current-value: root.tv.display-connector == ""
                                 ? (root.tv.desktop-connector == ""
                                     ? @tr("display connector" => "Automatic")
-                                    : @tr("display connector" => "Automatic ({})", root.tv.desktop-connector))
+                                    : @tr("display connector" => "Automatic ({})", root.tv.connector-name))
                                 : (root.tv.desktop-connector == root.tv.display-connector
-                                    ? root.tv.display-connector
-                                    : @tr("display connector" => "{} (not found)", root.tv.display-connector));
+                                    ? root.tv.connector-name
+                                    : @tr("display connector" => "{} (not found)", root.tv.connector-name));
                             selected-index(i) => {
                                 Daemon.set-display-connector(root.tv.uuid, Daemon.display-names[i]);
                             }

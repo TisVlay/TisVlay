@@ -2796,8 +2796,8 @@ fn reactivation_focuses_the_sidebar_only_when_nothing_of_ours_has_focus() {
 /// automatic choice first.
 const CONNECTORS: [(&str, &str); 3] = [
     ("", "Automatic"),
-    ("card1-HDMI-A-1", "card1-HDMI-A-1 · LG TV SSCR2"),
-    ("card1-HDMI-A-2", "card1-HDMI-A-2 · LG TV SSCR2"),
+    ("pci-0000:01:00.0/HDMI-A-1", "HDMI-A-1 · LG TV SSCR2"),
+    ("pci-0000:01:00.0/HDMI-A-2", "HDMI-A-2 · LG TV SSCR2"),
 ];
 
 /// Every `Daemon.set-display-connector(tv, name)` a test saw.
@@ -2864,7 +2864,7 @@ fn marked_options(app: &AppWindow) -> Vec<&'static str> {
 fn the_connector_list_marks_automatic_while_nothing_is_set() {
     i_slint_backend_testing::init_no_event_loop();
     // The button names the match in effect, which is no option's label.
-    let (app, sets) = boot_on_connector_select("", "card1-HDMI-A-1");
+    let (app, sets) = boot_on_connector_select("", "pci-0000:01:00.0/HDMI-A-1");
     press(&app, Key::Return);
     assert_eq!(marked_options(&app), ["Automatic"]);
     press(&app, Key::Return);
@@ -2878,13 +2878,14 @@ fn the_connector_list_marks_automatic_while_nothing_is_set() {
 #[test]
 fn the_connector_list_opens_on_a_set_connector_and_return_keeps_it() {
     i_slint_backend_testing::init_no_event_loop();
-    let (app, sets) = boot_on_connector_select("card1-HDMI-A-2", "card1-HDMI-A-2");
+    let (app, sets) =
+        boot_on_connector_select("pci-0000:01:00.0/HDMI-A-2", "pci-0000:01:00.0/HDMI-A-2");
     press(&app, Key::Return);
-    assert_eq!(marked_options(&app), ["card1-HDMI-A-2 · LG TV SSCR2"]);
+    assert_eq!(marked_options(&app), ["HDMI-A-2 · LG TV SSCR2"]);
     press(&app, Key::Return);
     assert_eq!(
         sets.borrow().as_slice(),
-        [("tv-1".to_string(), "card1-HDMI-A-2".to_string())],
+        [("tv-1".to_string(), "pci-0000:01:00.0/HDMI-A-2".to_string())],
         "Return on the open list confirms the connector already set"
     );
 }
@@ -2892,7 +2893,7 @@ fn the_connector_list_opens_on_a_set_connector_and_return_keeps_it() {
 #[test]
 fn the_connector_list_marks_nothing_for_a_connector_not_found() {
     i_slint_backend_testing::init_no_event_loop();
-    let (app, sets) = boot_on_connector_select("card1-HDMI-A-3", "");
+    let (app, sets) = boot_on_connector_select("pci-0000:01:00.0/HDMI-A-3", "");
     press(&app, Key::Return);
     assert!(
         option_in_flyout(&app, "Automatic"),
@@ -2915,6 +2916,6 @@ fn the_connector_list_marks_nothing_for_a_connector_not_found() {
     press(&app, Key::Return);
     assert_eq!(
         sets.borrow().as_slice(),
-        [("tv-1".to_string(), "card1-HDMI-A-1".to_string())]
+        [("tv-1".to_string(), "pci-0000:01:00.0/HDMI-A-1".to_string())]
     );
 }

@@ -349,11 +349,11 @@ async fn profiles_configuration_and_catalog_commands_round_trip() {
 
     assert_eq!(rig.success(&["display-connector", tv]).await, "");
     assert_eq!(rig.json(&["display-connector", tv]).await, Value::Null);
-    rig.silent(&["display-connector", tv, "card1-HDMI-A-1"])
+    rig.silent(&["display-connector", tv, "pci-0000:01:00.0/HDMI-A-1"])
         .await;
     assert_eq!(
         rig.success(&["display-connector", tv]).await,
-        "card1-HDMI-A-1\n"
+        "pci-0000:01:00.0/HDMI-A-1\n"
     );
     rig.silent(&["display-connector", tv, "--clear"]).await;
     assert_eq!(rig.success(&["display-connector", tv]).await, "");

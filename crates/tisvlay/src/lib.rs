@@ -317,9 +317,10 @@ pub struct TvInfo {
     /// The input id (as in `inputs`) a profile action lands the TV on
     /// when it restores the input; empty when none is set.
     pub primary_input: String,
-    /// The PC display connector the user set for the TV, by its DRM name
-    /// (`card1-HDMI-A-1`); empty when unset, which leaves the match to
-    /// the daemon. The match in effect is [`Self::desktop`]'s.
+    /// The PC display connector the user set for the TV, as
+    /// [`Display::connector`] spells it (`pci-0000:01:00.0/HDMI-A-1`);
+    /// empty when unset, which leaves the match to the daemon. The match
+    /// in effect is [`Self::desktop`]'s.
     pub display_connector: String,
     /// Manufacturer, model and serial as the backend reports them. Each
     /// is `None` until read, and some transports never report one.
@@ -486,8 +487,9 @@ impl DaemonClient {
         self.call::<manager::Reload>(&(), &()).await
     }
 
-    /// The PC's display connectors as the daemon sees them now, by name:
-    /// what [`Self::set_tv_display_connector`] can usefully be given.
+    /// The PC's display connectors as the daemon sees them now: each
+    /// one's [`Display::connector`] is what
+    /// [`Self::set_tv_display_connector`] can usefully be given.
     /// Which TV mirrors a connector is that TV's [`TvInfo::desktop`].
     /// Empty on a daemon that watches no displays. Rpc.
     pub async fn displays(&self) -> Result<Vec<Display>> {
@@ -868,13 +870,14 @@ impl DaemonClient {
             .await
     }
 
-    /// Set the PC display connector the TV is cabled to, by its DRM name
-    /// (`card1-HDMI-A-1`), or clear it with `None`. Set, the TV mirrors
-    /// that connector's DPMS state whatever the displays' EDIDs say;
-    /// cleared, the daemon matches by EDID. A name no connector has now
-    /// is accepted and matches nothing until one does. Rpc, refused with
+    /// Set the PC display connector the TV is cabled to, as
+    /// [`Display::connector`] spells it (`pci-0000:01:00.0/HDMI-A-1`), or
+    /// clear it with `None`. Set, the TV mirrors that connector's DPMS
+    /// state whatever the displays' EDIDs say; cleared, the daemon
+    /// matches by EDID. One no connector has now is accepted and matches
+    /// nothing until one does. Rpc, refused with
     /// [`ErrorCode::TvNotFound`], or [`ErrorCode::InvalidField`] for a
-    /// value that can't be a connector's name.
+    /// value that can't spell a connector.
     pub async fn set_tv_display_connector(&self, tv: Uuid, connector: Option<&str>) -> Result<()> {
         let connector = connector.map(str::to_string);
         self.tv_call::<tv::SetDisplayConnector>(tv, &rpc::SetDisplayConnector { connector })

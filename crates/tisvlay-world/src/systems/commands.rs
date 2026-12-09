@@ -301,12 +301,12 @@ pub(crate) fn set_display_connector(
 
 /// Refuse a display connector setting that can't name a connector.
 pub(crate) fn check_display_connector(name: &str) -> Result<(), WireError> {
-    if crate::is_display_connector_name(name) {
+    if crate::is_display_connector(name) {
         Ok(())
     } else {
         Err(WireError::invalid_field(
             "display_connector",
-            "not a display connector's name, like card1-HDMI-A-1",
+            "not a display connector, like pci-0000:01:00.0/HDMI-A-1",
         ))
     }
 }

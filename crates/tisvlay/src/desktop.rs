@@ -18,6 +18,7 @@
 /// Resolved desktop mapping for a TV.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DesktopMapping {
-    /// DRM connector name (e.g. `card1-HDMI-A-2`). Empty = no match.
+    /// The connector, in its stable spelling (e.g.
+    /// `pci-0000:01:00.0/HDMI-A-2`). Empty = no match.
     pub connector: String,
 }

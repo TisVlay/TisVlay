@@ -385,7 +385,7 @@ cov-ratchet lines=cov_baseline_lines: _cov-collect
 #
 #   SITE=home just daemon-start                # env-var override
 #   just --set site home daemon-start          # --set override
-#   DPMS_CONNECTOR=card1-HDMI-A-1 just daemon-start
+#   DPMS_CONNECTOR=pci-0000:01:00.0/HDMI-A-1 just daemon-start
 #   EPHEMERAL=true just daemon-start           # no state file
 #   GUI_MCP=true just gui-start                # Slint MCP on :9315
 #
@@ -406,7 +406,7 @@ site := env("SITE", "main")
 ephemeral := env("EPHEMERAL", "false")
 
 # Extra DRM connector to watch for DPMS transitions, dispatched to
-# every automated TV (e.g. card1-HDMI-A-1) — the override for mocks
+# every automated TV (e.g. pci-0000:01:00.0/HDMI-A-1) — the override for mocks
 # and failed EDID matches. EDID-matched connectors are watched
 # automatically, scoped per TV. Empty = automatic watchers only.
 dpms_connector := env("DPMS_CONNECTOR", "")

@@ -120,7 +120,12 @@ pub enum Command {
         tv: Uuid,
     },
     /// List the PC's display connectors as the daemon sees them: the
-    /// names `display-connector` takes, and what is connected to each.
+    /// value `display-connector` takes for each, and what is connected
+    /// to it.
+    ///
+    /// A connector is spelled by the device its graphics card hangs off
+    /// and the connector's own name, which stays the same when the
+    /// kernel numbers the cards differently on another boot.
     Displays,
     /// List the vendor backends, or show one's capabilities and pairing
     /// fields.
@@ -217,7 +222,7 @@ pub enum Command {
         /// The TV's UUID (`tisvlay list` shows it; tab-completes from the daemon).
         #[arg(value_name = "TV", add = tv_completions())]
         tv: Uuid,
-        /// The connector's name, as under `/sys/class/drm` (`card1-HDMI-A-1`); leave it out to print the one set.
+        /// The connector, as `tisvlay displays` spells it (`pci-0000:01:00.0/HDMI-A-1`); leave it out to print the one set.
         #[arg(value_parser = NonEmptyStringValueParser::new())]
         connector: Option<String>,
         /// Unset it, leaving the match to the daemon.
@@ -755,7 +760,12 @@ mod tests {
         for args in [
             &["mute", TV, "on", "--toggle"][..],
             &["primary-input", TV, "HDMI_1", "--clear"],
-            &["display-connector", TV, "card1-HDMI-A-1", "--clear"],
+            &[
+                "display-connector",
+                TV,
+                "pci-0000:01:00.0/HDMI-A-1",
+                "--clear",
+            ],
             &["system-profile", TV, other, "--effective"],
             &["user-profile", TV, other, "--clear"],
             &["system-profile", TV, "--clear", "--effective"],

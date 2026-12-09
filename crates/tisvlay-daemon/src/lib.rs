@@ -741,8 +741,8 @@ pub struct DaemonOptions {
     /// Declarative seed config re-applied each start; ids already in
     /// the store win.
     pub seed: Option<PathBuf>,
-    /// Extra unscoped DPMS watcher (override; probe-matched connectors
-    /// are watched automatically).
+    /// Extra unscoped DPMS watcher, by the connector's stable spelling
+    /// (override; probe-matched connectors are watched automatically).
     pub dpms_connector: Option<String>,
     pub ssdp_port: u16,
     /// Grant the login greeter's group a socket ACL (its dynamic-userdb

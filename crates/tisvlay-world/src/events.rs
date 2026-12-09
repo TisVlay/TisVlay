@@ -725,12 +725,18 @@ impl Drained {
     }
 }
 
-/// Whether `name` can be a display connector's name: the shape of a DRM
-/// connector directory (`card1-HDMI-A-1`), one path component. The daemon
-/// joins a TV's display connector setting onto its sysfs root, so nothing
-/// else may reach it.
-pub fn is_display_connector_name(name: &str) -> bool {
-    name.starts_with("card") && name.contains('-') && !name.contains(['/', '\0'])
+/// Whether `name` can spell a display connector: the device its card
+/// hangs off, a slash, and the connector's own name
+/// (`pci-0000:01:00.0/HDMI-A-1`), each part non-empty and of visible
+/// ASCII. The daemon finds a connector by comparing spellings, never by
+/// joining one onto a path, so this only keeps out what can't be one: a
+/// typo, or the kernel's directory name, whose card number changes
+/// between boots.
+pub fn is_display_connector(name: &str) -> bool {
+    let part = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_graphic());
+    name.split_once('/').is_some_and(|(device, connector)| {
+        part(device) && part(connector) && !connector.contains('/')
+    })
 }
 
 /// One TV's persistable state — the store row, snapshotted from the world

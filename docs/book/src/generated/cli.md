@@ -72,7 +72,7 @@ A TV setting or state reads when its value is left out and sets when it's given:
 * `repair` — Re-run the pairing handshake for an existing TV
 * `reconnect` — Ask a downed TV to reconnect
 * `remove` — Remove a TV (deletes all its keys)
-* `displays` — List the PC's display connectors as the daemon sees them: the names `display-connector` takes, and what is connected to each
+* `displays` — List the PC's display connectors as the daemon sees them: the value `display-connector` takes for each, and what is connected to it
 * `vendor` — List the vendor backends, or show one's capabilities and pairing fields
 * `power` — Power a TV on or off, or print whether it's on (connected and awake)
 * `screen` — Blank or wake a TV's screen, or print whether it shows a picture
@@ -213,7 +213,9 @@ Remove a TV (deletes all its keys)
 
 ## `tisvlay displays`
 
-List the PC's display connectors as the daemon sees them: the names `display-connector` takes, and what is connected to each
+List the PC's display connectors as the daemon sees them: the value `display-connector` takes for each, and what is connected to it.
+
+A connector is spelled by the device its graphics card hangs off and the connector's own name, which stays the same when the kernel numbers the cards differently on another boot.
 
 **Usage:** `tisvlay displays`
 
@@ -390,7 +392,7 @@ The TV mirrors that connector's display blanking and waking (DPMS). Unset, the d
 ###### **Arguments:**
 
 * `<TV>` — The TV's UUID (`tisvlay list` shows it; tab-completes from the daemon)
-* `<CONNECTOR>` — The connector's name, as under `/sys/class/drm` (`card1-HDMI-A-1`); leave it out to print the one set
+* `<CONNECTOR>` — The connector, as `tisvlay displays` spells it (`pci-0000:01:00.0/HDMI-A-1`); leave it out to print the one set
 
 ###### **Options:**
 
@@ -727,7 +729,7 @@ The system daemon: owns the TVs and the system socket
 * `--config <CONFIG>` — The daemon's own file — persisted TV table with credentials (default: $XDG_CONFIG_HOME/tisvlay/daemon.toml); --ephemeral disables
 * `--ephemeral` — Run without persistence (state lives only in the world)
 * `--seed <SEED>` — Seed config (TOML): declaratively provisioned TVs, re-applied each start; ids already in the daemon's own file win
-* `--dpms-connector <DPMS_CONNECTOR>` — Watch this DRM connector's DPMS state (e.g. card1-HDMI-A-1) in addition to the ones the daemon matches to TVs; its transitions dispatch to every eligible TV, matched or not. Prefer a TV's display connector setting (`tisvlay display-connector`), which scopes a connector to its TV and which this flag overrides
+* `--dpms-connector <DPMS_CONNECTOR>` — Watch this display connector's DPMS state in addition to the ones the daemon matches to TVs, spelled as `tisvlay displays` lists it (e.g. pci-0000:01:00.0/HDMI-A-1); its transitions dispatch to every eligible TV, matched or not. Prefer a TV's display connector setting (`tisvlay display-connector`), which scopes a connector to its TV and which this flag overrides
 * `--ssdp-port <SSDP_PORT>` — SSDP source port for LG discovery — replies return to this port, so it must match your firewall rule (see the user guide's Firewall & Discovery page); 0 = ephemeral
 
   Default value: `1901`
