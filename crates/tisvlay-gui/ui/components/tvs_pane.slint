@@ -95,6 +95,9 @@ export struct TvViewModel {
     user-profile: string,
     user-profile-uuid: string,
     primary-input: string,
+    /// The display connector set for the TV; "" leaves the match to the
+    /// daemon. `desktop-connector` is the match in effect.
+    display-connector: string,
     managed: bool,
     eligible: bool,
     /// How the TV's automation stands, as the daemon judges it: the wire
@@ -1273,6 +1276,39 @@ component TvDetail inherits Rectangle {
                     }
                 }
 
+                // -- Display --
+                //
+                // The PC connector whose blanking the TV mirrors. One row
+                // shows both the setting and the match in effect: the
+                // automatic choice names the connector the daemon matched,
+                // and a set connector the daemon doesn't have says so.
+                Group {
+                    title: @tr("DISPLAY");
+                    init => { Daemon.refresh-displays(); }
+
+                    display-connector-row := FormRow {
+                        id-prefix: root.id-prefix;
+                        label: @tr("display connector" => "Connector");
+                        key: "display-connector";
+                        help: @tr("The PC display connector this TV is cabled to; the TV follows that display blanking and waking. Automatic matches by the display's reported identity, which can't tell two TVs of the same make apart.");
+                        ThemedSelect {
+                            accessible-label: display-connector-row.label;
+                            nav-row: display-connector-row.row-id;
+                            model: Daemon.display-labels;
+                            current-value: root.tv.display-connector == ""
+                                ? (root.tv.desktop-connector == ""
+                                    ? @tr("display connector" => "Automatic")
+                                    : @tr("display connector" => "Automatic ({})", root.tv.desktop-connector))
+                                : (root.tv.desktop-connector == root.tv.display-connector
+                                    ? root.tv.display-connector
+                                    : @tr("display connector" => "{} (not found)", root.tv.display-connector));
+                            selected-index(i) => {
+                                Daemon.set-display-connector(root.tv.uuid, Daemon.display-names[i]);
+                            }
+                        }
+                    }
+                }
+
                 // -- Config --
                 //
                 // Address-book contact pattern: a small pencil on
@@ -1398,7 +1434,7 @@ component TvDetail inherits Rectangle {
                 //
                 // Read-only identity rows that the user can never
                 // edit through this surface: TV UUID + hardware
-                // identity + DRM connector + backend-discovered
+                // identity + backend-discovered
                 // diagnostics (LG: WebSocket scheme). Diagnostics
                 // refresh only on re-pair.
                 Group {
@@ -1414,7 +1450,6 @@ component TvDetail inherits Rectangle {
                     LabeledRow { label: @tr("manufacturer" => "Make"); value: root.tv.hw-manufacturer; }
                     LabeledRow { label: @tr("Model"); value: root.tv.hw-model; }
                     LabeledRow { label: @tr("Serial"); value: root.tv.hw-serial; mono: true; }
-                    LabeledRow { label: @tr("Connector"); value: root.tv.desktop-connector; mono: true; }
                     for entry in root.tv.vendor-info: LabeledRow {
                         label: entry.label;
                         value: entry.value;

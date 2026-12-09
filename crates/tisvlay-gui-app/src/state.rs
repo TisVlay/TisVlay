@@ -80,6 +80,7 @@ pub(crate) struct TvViewRaw {
     pub user_profile: SharedString,
     pub user_profile_uuid: SharedString,
     pub primary_input: SharedString,
+    pub display_connector: SharedString,
     pub managed: bool,
     pub eligible: bool,
     /// How the TV's automation stands, as the daemon judges it
@@ -379,6 +380,7 @@ pub(crate) fn convert_snapshot(inputs: SnapshotInputs) -> StateSnapshot {
             )),
             user_profile_uuid: SharedString::from(user_profile_uuid),
             primary_input: SharedString::from(tv.primary_input.as_str()),
+            display_connector: SharedString::from(tv.display_connector.as_str()),
             managed: tv.managed,
             eligible: tv.eligible,
             automation: SharedString::from(tv.automation.as_str()),

@@ -525,6 +525,7 @@ pub(crate) fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
             user_profile: raw.user_profile,
             user_profile_uuid: raw.user_profile_uuid,
             primary_input: raw.primary_input,
+            display_connector: raw.display_connector,
             managed: raw.managed,
             eligible: raw.eligible,
             automation: raw.automation,
@@ -939,6 +940,7 @@ mod version_banner_tests {
             user_profile: SharedString::from("Personal"),
             user_profile_uuid: SharedString::from("user-profile"),
             primary_input: SharedString::from("HDMI_1"),
+            display_connector: SharedString::from("card1-HDMI-A-2"),
             managed: true,
             eligible: connected,
             automation: SharedString::from(if connected { "automated" } else { "unmanaged" }),
@@ -1183,6 +1185,8 @@ mod version_banner_tests {
         assert_eq!(office.name, "Office");
         assert_eq!(office.brand, "Mock");
         assert_eq!(office.current_input, "HDMI_1");
+        assert_eq!(office.display_connector, "card1-HDMI-A-2");
+        assert_eq!(office.desktop_connector, "card1-HDMI-A-1");
         assert!(office.has_volume);
         assert!(office.eligible);
         assert!(office.power_cycle_phase.is_empty());

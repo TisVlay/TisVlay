@@ -24,7 +24,17 @@ export global Daemon {
     callback set-system-profile(string, string);
     callback set-user-profile(string, string);
     callback set-primary-input(string, string);
+    /// Set a TV's display connector by name; "" clears it.
+    callback set-display-connector(string, string);
     callback remove-tv(string);
+
+    // -- The PC's display connectors, for a TV's Connector select.
+    //    Parallel lists: the names `set-display-connector` takes and
+    //    their labels, each starting with the automatic choice ("").
+    //    Rust refetches them on `refresh-displays`. --
+    in property <[string]> display-names: [""];
+    in property <[string]> display-labels: [@tr("display connector" => "Automatic")];
+    callback refresh-displays();
 
     // -- Daemon-scoped --
     callback reload-config();
