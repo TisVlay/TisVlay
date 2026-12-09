@@ -966,7 +966,7 @@ mod tests {
         if !pipewire_client_usable() {
             return;
         }
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tisvlay_test::socket_tempdir();
         let socket = dir.path().join("pipewire-0");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let server = std::thread::spawn(move || {
