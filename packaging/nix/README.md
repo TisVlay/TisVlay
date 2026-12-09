@@ -119,6 +119,8 @@ The test boots a minimal NixOS VM with `services.tisvlay.enable = true` and asse
 
 These hardening directives are mirrored in [`../systemd/tisvlay-daemon.service`](../systemd/tisvlay-daemon.service), so .deb/.rpm/.archlinux installs hit the same `systemd-analyze` score as NixOS.
 
+The journal matches too: the module sets `RUST_LOG` only when `services.tisvlay.logLevel` is given, so by default the services keep the filter the distro units run with (errors from any crate, `info` from TisVlay's). A level replaces that filter for every crate, third-party ones included.
+
 NixOS-only (not backported):
 
 - **UID/GID pinning** via the module option. Distros use `groupadd --system` and `useradd --system` in [`postinstall.sh`](../scripts/postinstall.sh); the assigned UID varies by distro convention.
