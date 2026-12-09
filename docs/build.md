@@ -42,7 +42,7 @@ Three checks take minutes cold or need the network, so they run as CI jobs rathe
 
 | Change | Jobs |
 |---|---|
-| Docs-only | `checks` (file checks, typos and the workflow linters) |
+| Docs-only | `checks` (file checks, typos, the workflow linters and the desktop entry's validation) |
 | Docs-only, touching the book | `checks`, `docs` |
 | Anything else | `checks`, `ci`, `msrv`, `features`, `docs` |
 | Touching a packaging input | also `packages`: the packages and their SBOMs build as the release builds them, unsigned, on both architectures (`just package-all`, `just sbom-check`) |
@@ -84,6 +84,10 @@ Every gate recipe denies warnings: `just clippy`, `just doc` and `just test-ci` 
 - **zizmor** audits the workflows and the Dependabot config for security problems at its default (`regular`) persona: unpinned actions, persisted checkout credentials, broad permissions, template injection, and Dependabot updates without a cooldown. CI gives it a token, which adds the online audits, such as a pinned SHA that no longer matches its version comment. Locally it runs offline unless `GH_TOKEN` is set (`GH_TOKEN=$(gh auth token) just zizmor`).
 - **Actions are pinned to a commit SHA**, with the release in a comment (`uses: actions/checkout@<sha> # v7.0.1`). Dependabot updates both, after its one-week cooldown. To pin a newly added action, run `GITHUB_TOKEN=$(gh auth token) pinact run`.
 - **A zizmor ignore states its reason** in a comment on the line above `# zizmor: ignore[<audit>]`, as `test-report.yml`'s `workflow_run` trigger does.
+
+### Desktop entry
+
+`just desktop-entry` runs `desktop-file-validate` over `packaging/freedesktop/org.tisvlay.Gui.desktop`, the entry the `.deb`, `.rpm` and Arch packages install as it is. It runs as a prek hook when the entry changes, and in CI's `checks` job on every change. That job installs the tool from the runner's distribution, so its release isn't pinned to the dev shell's, and an older one checks less: the dev shell's is the stricter of the two. The Nix package writes its own entry with `makeDesktopItem`, which validates what it writes during the build.
 
 ### Parsers of outside input
 
