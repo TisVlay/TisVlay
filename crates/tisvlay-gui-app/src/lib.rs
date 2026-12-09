@@ -1981,6 +1981,7 @@ fn register_callbacks(
         generation: wizard_gen,
         discovery_cancel: wizard_cancel,
         manual_cancel: wizard_manual_lookup_cancel,
+        schema_fetches: wizard::SchemaFetches::default(),
     };
 
     // Open wizard + start discovery.
@@ -2184,11 +2185,12 @@ fn register_callbacks(
                 let d = ctx.daemon.clone();
                 let app_weak = app.as_weak();
                 let vendor = entry.vendor.clone();
+                let current = ctx.schema_fetches.claim(&ctx.generation);
                 tokio::spawn(async move {
                     // SSDP-discovered path — no manual-entry helper
                     // override needed (autofill came from the live
                     // SSDP response's vendor_data).
-                    fetch_and_publish_schema(d, app_weak, vendor, entry, false).await;
+                    fetch_and_publish_schema(d, app_weak, vendor, entry, false, current).await;
                 });
             }
             2 => {
@@ -2672,6 +2674,7 @@ fn register_callbacks(
 
         let d = ctx.daemon.clone();
         let we = ctx.entries.clone();
+        let (schema_fetches, wizard_gen) = (ctx.schema_fetches.clone(), ctx.generation.clone());
         let app_weak_task = app.as_weak();
         // MAC enrichment is an ARP lookup on the entered address — only
         // meaningful when the vendor's primary descriptor is an IP.
@@ -2746,12 +2749,14 @@ fn register_callbacks(
                 // entry, so the form starts blank and fills in once the
                 // daemon returns. `manual_entry: true` triggers the MAC
                 // helper override when enrichment came up empty.
+                let current = schema_fetches.claim(&wizard_gen);
                 tokio::spawn(fetch_and_publish_schema(
                     d,
                     app.as_weak(),
                     vendor,
                     entry,
                     true,
+                    current,
                 ));
             });
         });
@@ -4741,6 +4746,47 @@ mod tests {
             assert_eq!(bench.entries.lock().len(), 1, "no manual entry was added");
             wizard.invoke_cancel();
         }
+    }
+
+    /// The configure step's form takes only the reply of the fetch that
+    /// last claimed it. Back and a second pick leave two fetches out, and
+    /// the first one's reply, landing last, changes nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_schema_reply_for_a_tv_no_longer_shown_is_dropped() {
+        let bench = window_bench().await;
+        let app = &bench.app;
+        let fetches = wizard::SchemaFetches::default();
+        let wizard_gen = WizardGen::default();
+        let first = fetches.claim(&wizard_gen);
+        let second = fetches.claim(&wizard_gen);
+        for (address, current) in [("mock://second", second), ("mock://first", first)] {
+            let entry = WizardEntry {
+                vendor: "mock".into(),
+                address: address.into(),
+                vendor_data: HashMap::from([
+                    ("address".into(), address.into()),
+                    ("pairing".into(), "accept".into()),
+                ]),
+                ..Default::default()
+            };
+            fetch_and_publish_schema(
+                bench.daemon.clone(),
+                app.as_weak(),
+                "mock".into(),
+                entry,
+                false,
+                current,
+            )
+            .await;
+        }
+        drain_ui(app);
+        let shown = app
+            .global::<PairingWizard>()
+            .get_schema_fields()
+            .iter()
+            .find(|row| row.name == "address")
+            .expect("the mock's form has an address field");
+        assert_eq!(shown.value, "mock://second");
     }
 
     fn outcome(
