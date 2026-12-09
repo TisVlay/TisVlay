@@ -1863,10 +1863,7 @@ async fn a_tv_disarmed_mid_stream_gets_its_stream_end() {
         rig.stack.client.send(SessionEvent::LocalReturn),
         "core gone"
     );
-    assert_no_sample(&sub, Duration::from_millis(500), |s| {
-        power(s, "screenoff")
-    })
-    .await;
+    assert_no_sample(&sub, Duration::from_millis(500), |s| power(s, "screenoff")).await;
 }
 
 /// A stream that is live before the session knows any TV starts for a TV
