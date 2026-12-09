@@ -584,6 +584,17 @@ pub(crate) fn update_state_from_subscription(
                     })
                 })
                 .collect();
+            // The foreground app may have been read before this list (a
+            // subscription's first answer can come late), and was then
+            // taken as it stood: map it now.
+            if let Some(app_id) = &state.current_app {
+                let input_id = state
+                    .input_app_id_map
+                    .get(app_id)
+                    .cloned()
+                    .unwrap_or_else(|| app_id.clone());
+                state.current_input = Some(input_id);
+            }
             return true;
         }
     } else if uri.contains("getForegroundAppInfo") {
@@ -914,6 +925,31 @@ mod tests {
             &mut state,
             "ssap://com.webos.applicationManager/getForegroundAppInfo",
             &json!({"appId": "com.webos.app.hdmi1"}),
+        );
+        assert!(changed);
+        assert_eq!(state.current_input.as_deref(), Some("HDMI_1"));
+        assert_eq!(state.current_app.as_deref(), Some("com.webos.app.hdmi1"));
+    }
+
+    /// A subscription's first answer can come late, so the input list may
+    /// follow the foreground app it maps.
+    #[test]
+    fn subscription_input_list_after_the_foreground_app_maps_the_current_input() {
+        let mut state = TvState::new();
+        update_state_from_subscription(
+            &mut state,
+            "ssap://com.webos.applicationManager/getForegroundAppInfo",
+            &json!({"appId": "com.webos.app.hdmi1"}),
+        );
+        assert_eq!(state.current_input.as_deref(), Some("com.webos.app.hdmi1"));
+        let changed = update_state_from_subscription(
+            &mut state,
+            "ssap://tv/getExternalInputList",
+            &json!({
+                "devices": [
+                    {"id": "HDMI_1", "label": "PC", "connected": true, "appId": "com.webos.app.hdmi1"},
+                ]
+            }),
         );
         assert!(changed);
         assert_eq!(state.current_input.as_deref(), Some("HDMI_1"));
