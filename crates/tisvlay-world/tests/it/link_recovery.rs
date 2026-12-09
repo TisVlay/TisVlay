@@ -373,6 +373,30 @@ async fn a_power_off_without_a_standby_report_stays_down() {
     assert_eq!(handle.connect_call_count("mock://quiet-off"), 1);
 }
 
+/// A power-off that fails on a dead link turned nothing off: the outage
+/// is first noticed by it, as by any other command, and the TV behind it
+/// is redialed. Its caller hears the failure.
+#[tokio::test]
+async fn a_drop_noticed_by_a_power_off_redials() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let id = add_connected_tv(&mut effects, &client, "mock://off-lost").await;
+    handle.set_unreachable("mock://off-lost", true);
+    handle.set_power_off_closes("mock://off-lost", true);
+
+    client.command(Command::PowerOff {
+        id,
+        reply: Some(Reply::new(51)),
+    });
+    let (mut refused, mut down) = (false, false);
+    collect_until(&mut effects, |e| {
+        refused |= reply_err_code(e, 51).is_some();
+        down |= link_connected(e, false);
+        refused && down
+    })
+    .await;
+    wait_for_dials(&handle, "mock://off-lost", 2).await;
+}
+
 /// A daemon started during the outage has no last report to judge by. A
 /// network TV that spends its budget unanswered keeps being dialed, and
 /// meanwhile it is unreachable like any other: a screen-off is refused,

@@ -270,6 +270,12 @@ impl TvConnection for MockConnection {
         if !self.power_off_delay.is_zero() {
             tokio::time::sleep(self.power_off_delay).await;
         }
+        // The link turns out dead under the command: nothing reached the
+        // TV, so it reports nothing and stays as it was.
+        if self.shared.lock().power_off_closes.contains(&self.address) {
+            self.connected = false;
+            return Err(Error::ConnectionClosed);
+        }
         // A TV that goes off without saying so leaves the last report
         // as it was; the link still closes below.
         if !self

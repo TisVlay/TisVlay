@@ -133,6 +133,11 @@ pub(crate) struct MockState {
     /// [`MockHandle::set_power_off_unreported`](crate::handle::MockHandle::set_power_off_unreported).
     pub(crate) power_off_unreported: std::collections::HashSet<String>,
 
+    /// Per-address flag: `power_off` finds the link dead under it, so it
+    /// closes the connection and fails with `ConnectionClosed`. Set via
+    /// [`MockHandle::set_power_off_closes`](crate::handle::MockHandle::set_power_off_closes).
+    pub(crate) power_off_closes: std::collections::HashSet<String>,
+
     /// Per-address flag: `screen_off` finds the link dead under it, so
     /// it closes the connection and fails with `ConnectionClosed`. Set via
     /// [`MockHandle::set_screen_off_closes`](crate::handle::MockHandle::set_screen_off_closes).

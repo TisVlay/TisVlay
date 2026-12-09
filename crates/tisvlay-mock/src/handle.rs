@@ -359,6 +359,19 @@ impl MockHandle {
         }
     }
 
+    /// Make `power_off` meet a dead link: the connection closes and the
+    /// call fails with `ConnectionClosed`, with the TV as on as it was.
+    /// Pass `enabled = false` to restore the default power-off.
+    #[instrument(skip(self))]
+    pub fn set_power_off_closes(&self, address: &str, enabled: bool) {
+        let mut state = self.state.lock();
+        if enabled {
+            state.power_off_closes.insert(address.to_string());
+        } else {
+            state.power_off_closes.remove(address);
+        }
+    }
+
     /// Make `screen_off` meet a dead link: the connection closes and the
     /// call fails with `ConnectionClosed`, as a network TV's does when
     /// a send is the first thing to notice an outage. Pass

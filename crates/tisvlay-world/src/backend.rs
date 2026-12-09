@@ -259,8 +259,10 @@ pub(crate) async fn connect_flow(
                             }
                         }
                         answer_queued(tv, dial, &inbox, &mut deferred, &mut cmd_rx, powered_off);
-                        let after_power_off = matches!(cmd, BackendCmd::PowerOff(_));
-                        let _ = inbox.send(InEvent::Backend { tv, dial, event: BackendEvent::Disconnected { after_power_off } });
+                        // Only a power-off the TV took announces the drop.
+                        // One that failed found the link dead, with the TV
+                        // as on as it was.
+                        let _ = inbox.send(InEvent::Backend { tv, dial, event: BackendEvent::Disconnected { after_power_off: powered_off } });
                         return;
                     }
                 }

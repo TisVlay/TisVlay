@@ -585,7 +585,8 @@ pub enum BackendEvent {
     State(Box<TvState>),
     /// The connection ended: the device or the network closed it, or it
     /// closed behind the daemon's own `power_off` on a network-style
-    /// transport, which `after_power_off` tells apart.
+    /// transport, which `after_power_off` tells apart. A `power_off` that
+    /// failed isn't one: the link that closed under it is the network's.
     Disconnected { after_power_off: bool },
     /// An in-place power-on met a closing link after its rpc had acked,
     /// whether or not the backend noticed. Sent ahead of the task's
