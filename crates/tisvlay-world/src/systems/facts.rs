@@ -623,6 +623,12 @@ pub(super) fn apply_pairing_updates(
             continue;
         };
         let Some(entity) = pairing.index.get(id).filter(|_| !ended.contains(id)) else {
+            // A vendor session reporting in for a pairing that is gone
+            // (its TV was removed first) is told to stop, or it would
+            // keep the TV's prompt up with nobody following it.
+            if let PairingUpdate::Handle(tx) = update {
+                let _ = tx.try_send(PairingCommand::Cancel);
+            }
             tracing::debug!(%id, ?update, "pairing update for unknown session dropped");
             continue;
         };

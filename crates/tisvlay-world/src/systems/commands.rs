@@ -134,33 +134,60 @@ pub(crate) fn add_tv(
 }
 
 /// Remove a TV. Despawning it unindexes it, deletes its keys, and
-/// releases its route and device monitoring (`TvId`'s hooks).
+/// releases its route and device monitoring (`TvId`'s hooks). A pairing
+/// still under way for it (a re-pair's session, or the first dial
+/// verifying one) ends with the TV, and says so with a terminal sample:
+/// nothing that would have published one has anywhere left to land.
 pub(crate) fn remove_tv(
     In(id): In<Uuid>,
     mut commands: Commands,
     index: Res<TvIndex>,
-    mut pairing: PairingParams,
+    pairing: PairingParams,
+    verifying: Query<&PairVerifying>,
+    site: Res<Site>,
+    mut outbox: ResMut<Outbox>,
 ) -> Result<Ack, WireError> {
     let entity = tv_entity(&index, id)?;
-    despawn_tv(&mut commands, &mut pairing, id, entity);
+    let session = pairing
+        .index
+        .get(&id)
+        .and_then(|session| pairing.refs.get(session).ok())
+        .map(|session| session.attempt);
+    let attempt = session.or_else(|| verifying.get(entity).ok().map(|pair| pair.attempt));
+    despawn_tv(&mut commands, &pairing, id, entity);
+    if let Some(attempt) = attempt {
+        publish_pairing_progress(
+            &mut outbox,
+            &site,
+            &id,
+            &payload::PairingProgress {
+                attempt,
+                phase: payload::PairingPhase::Failed,
+                message: "The TV was removed".into(),
+                code: Some(payload::FailureCode::PairingCancelled),
+                path: None,
+                link_mac: None,
+            },
+        );
+    }
     Ok(Ack {})
 }
 
 /// Despawn TV `id`; a pairing session for it (a re-pair in flight) dies
-/// with it.
+/// with it. A vendor session that hasn't handed over its cancel handle
+/// yet is cancelled when it does, having no session to hand it to.
 pub(super) fn despawn_tv(
     commands: &mut Commands,
-    pairing: &mut PairingParams,
+    pairing: &PairingParams,
     id: Uuid,
     entity: Entity,
 ) {
     commands.entity(entity).despawn();
     if let Some(session) = pairing.index.get(&id) {
-        if let Ok(mut session_ref) = pairing.refs.get_mut(session)
+        if let Ok(session_ref) = pairing.refs.get(session)
             && let Some(tx) = &session_ref.cancel_tx
         {
             let _ = tx.try_send(PairingCommand::Cancel);
-            session_ref.cancel_requested = true;
         }
         commands.entity(session).despawn();
     }
