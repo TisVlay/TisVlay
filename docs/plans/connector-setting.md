@@ -244,3 +244,9 @@ One read-only review of this decision, for correctness against the code. It foun
 - **For review gained** the device that shows its own EDID (21) and the removal races (22).
 
 Not taken: applying a reload's match where the edit only clears a setting beside a match the record already held, since the daemon never writes that record.
+
+Built as decided, with these notes:
+
+- **The deal is removed whole:** `deal`, `deal_once`, the roster, the stand-ins and the evidence re-judging are gone from the probe, with their tests, and the single pass the branch had before them does the first match. A match no longer records the display or the score it was made with, only the display its connector last showed on this run.
+- **The window needed no change.** Its Connector row reads the match in effect, which the world now publishes from the TV's creation; it was not rendered again.
+- **The daemon test restarts onto the fault itself:** two mock TVs reporting one make over two twin displays are matched, the stack is restarted on the same store with the lower id's display reading `disconnected`, and each keeps its connector, the store file is not rewritten, and only the TV whose display is up follows its DPMS.
