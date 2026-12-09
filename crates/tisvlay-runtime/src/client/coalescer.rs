@@ -12,6 +12,9 @@
 ///   `|_, new| new`
 /// - **Sum** for relative deltas (scroll-wheel ticks):
 ///   `|old, new| old + new` (where `V: Add`)
+/// - **Append** for commands that each have to run, in order (`V` a
+///   `Vec`): `|mut old, new| { old.extend(new); old }`, with an `apply`
+///   that runs them one by one. The key's worker is then a queue.
 ///
 /// The worker for a given key is spawned lazily on the first
 /// `fire(key, _)` and lives forever. Each burst draws one value via
@@ -24,6 +27,9 @@
 ///   `(tv_id, property)` regardless of drag rate (last-wins).
 /// - Tray scroll wheel: fold rapid scroll ticks into one daemon call
 ///   per `(tv_id, target)` burst (sum).
+/// - Tray menu clicks: a queue per TV, so that a TV's clicks run in the
+///   order clicked and a TV slow to answer holds no click on another
+///   (append).
 ///
 /// `Clone` is cheap (clones internal `Arc`s); pass clones into
 /// closures that need to fire from multiple call sites.

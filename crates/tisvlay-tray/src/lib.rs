@@ -380,11 +380,15 @@ async fn snapshot(
     view
 }
 
-/// Execute menu commands as rpcs. Scroll bursts hand off to the
-/// per-target coalescers without awaiting, so a slow set-volume can't
-/// block other commands behind it. Opening the window (`open_gui`) runs
-/// as a task of its own for the same reason: it is done when the
-/// window's process answers, which a cold start takes its time over.
+/// Execute menu commands as rpcs. A TV's clicks go to that TV's queue
+/// (`click_queues`) without awaiting: they run in the order clicked,
+/// each once the one before has its answer, and a TV slow to answer
+/// holds no click on another. Scroll bursts hand off to the per-target
+/// coalescers the same way, so a slow set-volume can't block other
+/// commands behind it. Opening the window (`open_gui`) runs as a task
+/// of its own for the same reason: it is done when the window's process
+/// answers, which a cold start takes its time over. A command that is
+/// for no TV runs here, in the order it came among its like.
 async fn process_commands<Opening>(
     daemon: tisvlay::DaemonClient,
     session: Option<tisvlay::SessionClient>,
@@ -396,6 +400,7 @@ async fn process_commands<Opening>(
 ) where
     Opening: Future<Output = ()> + Send + 'static,
 {
+    let clicks = click_queues(daemon.clone(), session.clone(), handle.clone());
     while let Some(command) = rx.recv().await {
         if matches!(command, TrayCommand::OpenGui) {
             tokio::spawn(open_gui());
@@ -410,8 +415,38 @@ async fn process_commands<Opening>(
             }
             continue;
         }
-        execute(&daemon, session.as_ref(), command, &handle).await;
+        match command.tv() {
+            Some(tv) => clicks.fire(tv, vec![command]),
+            None => execute(&daemon, session.as_ref(), command, &handle).await,
+        }
     }
+}
+
+/// A queue of clicks per TV: the coalescer's worker for a TV runs its
+/// clicks one at a time, and the merge keeps those that came in
+/// meanwhile, in the order clicked, where a scroll's would fold them
+/// into one. Each TV's queue runs beside the others'.
+fn click_queues(
+    daemon: tisvlay::DaemonClient,
+    session: Option<tisvlay::SessionClient>,
+    handle: TrayHandle,
+) -> Coalescer<Uuid, Vec<TrayCommand>> {
+    Coalescer::new(
+        |mut queued: Vec<TrayCommand>, clicked: Vec<TrayCommand>| {
+            queued.extend(clicked);
+            queued
+        },
+        move |_tv: Uuid, clicks: Vec<TrayCommand>| {
+            let daemon = daemon.clone();
+            let session = session.clone();
+            let handle = handle.clone();
+            async move {
+                for command in clicks {
+                    execute(&daemon, session.as_ref(), command, &handle).await;
+                }
+            }
+        },
+    )
 }
 
 /// Build the sum-merge coalescer for one scroll target. The apply reads
@@ -865,6 +900,193 @@ mod orchestration_tests {
         mirrored(|info| info.muted == Some(true))
             .await
             .expect("the click behind the opening window never reached the TV");
+    }
+
+    /// A click on one TV doesn't wait behind clicks on others whose TVs
+    /// are slow to answer. In one queue for them all, each of the slow
+    /// power-offs here would hold the mute behind it for as long as its
+    /// rpc waits, and together for longer than the mute is waited for.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_click_on_one_tv_doesnt_wait_for_a_slow_command_on_another() {
+        let directory = tisvlay_test::socket_tempdir();
+        let (_stack, daemon) = daemon_and_client(&directory.path().join("tray.sock")).await;
+        let pair = |name: &'static str, config: serde_json::Value| {
+            let daemon = daemon.clone();
+            async move {
+                daemon
+                    .pair_tv(name, "mock", serde_json::from_value(config).unwrap(), false)
+                    .await
+                    .unwrap()
+                    .id
+            }
+        };
+        // A power-off these TVs don't finish while the test runs.
+        let mut slow = Vec::new();
+        for name in ["slow-1", "slow-2", "slow-3"] {
+            let config = serde_json::json!({
+                "address": format!("mock://{name}"),
+                "pairing": "accept",
+                "power_off_delay_ms": 600_000,
+            });
+            slow.push(pair(name, config).await);
+        }
+        let quick = pair(
+            "quick",
+            serde_json::json!({"address": "mock://quick", "pairing": "accept"}),
+        )
+        .await;
+        let mirrored = |ready: fn(&tisvlay::TvInfo) -> bool, tvs: Vec<Uuid>| {
+            let daemon = daemon.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    let mut tick = tokio::time::interval(Duration::from_millis(10));
+                    loop {
+                        let mirror = daemon.list_tvs().unwrap_or_default();
+                        if tvs
+                            .iter()
+                            .all(|tv| mirror.iter().any(|info| info.uuid == *tv && ready(info)))
+                        {
+                            return;
+                        }
+                        tick.tick().await;
+                    }
+                })
+                .await
+            }
+        };
+        let all = slow.iter().copied().chain([quick]).collect();
+        mirrored(|info| info.connected && info.power_state.is_awake(), all)
+            .await
+            .expect("the TVs never connected");
+
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(TvTray::new(
+            commands.clone(),
+            Arc::default(),
+        ))));
+        let reconcilers = Reconcilers::new();
+        tokio::spawn(process_commands(
+            daemon.clone(),
+            None,
+            receiver,
+            handle.clone(),
+            scroll_coalescer(
+                daemon.clone(),
+                handle.clone(),
+                reconcilers.clone(),
+                ScrollTarget::Volume,
+            ),
+            scroll_coalescer(
+                daemon.clone(),
+                handle.clone(),
+                reconcilers,
+                ScrollTarget::Backlight,
+            ),
+            // No window is asked for here, and none is to be opened.
+            || std::future::ready(()),
+        ));
+        for tv in &slow {
+            commands.send(TrayCommand::PowerOff(*tv)).unwrap();
+        }
+        commands.send(TrayCommand::ToggleMute(quick)).unwrap();
+        mirrored(|info| info.muted == Some(true), vec![quick])
+            .await
+            .expect("the click behind the slow TVs' never reached its own");
+        // None of the power-offs clicked before it has finished.
+        let mirror = daemon.list_tvs().unwrap();
+        for tv in slow {
+            let info = mirror.iter().find(|info| info.uuid == tv).unwrap();
+            assert!(info.power_state.is_awake(), "{} went off", info.name);
+        }
+    }
+
+    /// A TV's clicks reach it in the order clicked: each waits for the
+    /// answer to the one before, so the last of them is what the TV is
+    /// left at.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tvs_clicks_reach_it_in_the_order_clicked() {
+        let directory = tisvlay_test::socket_tempdir();
+        let (_stack, daemon) = daemon_and_client(&directory.path().join("tray.sock")).await;
+        let tv = daemon
+            .pair_tv(
+                "Tray TV",
+                "mock",
+                serde_json::from_value(
+                    serde_json::json!({"address":"mock://tray", "pairing":"accept"}),
+                )
+                .unwrap(),
+                false,
+            )
+            .await
+            .unwrap()
+            .id;
+        let mirrored = |ready: fn(&tisvlay::TvInfo) -> bool| {
+            let daemon = daemon.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    let mut tick = tokio::time::interval(Duration::from_millis(10));
+                    loop {
+                        let tvs = daemon.list_tvs().unwrap_or_default();
+                        if tvs.iter().any(|info| info.uuid == tv && ready(info)) {
+                            return;
+                        }
+                        tick.tick().await;
+                    }
+                })
+                .await
+            }
+        };
+        mirrored(|info| info.connected && info.is_screen_on)
+            .await
+            .expect("the TV never connected");
+
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(TvTray::new(
+            commands.clone(),
+            Arc::default(),
+        ))));
+        let reconcilers = Reconcilers::new();
+        tokio::spawn(process_commands(
+            daemon.clone(),
+            None,
+            receiver,
+            handle.clone(),
+            scroll_coalescer(
+                daemon.clone(),
+                handle.clone(),
+                reconcilers.clone(),
+                ScrollTarget::Volume,
+            ),
+            scroll_coalescer(
+                daemon.clone(),
+                handle.clone(),
+                reconcilers,
+                ScrollTarget::Backlight,
+            ),
+            // No window is asked for here, and none is to be opened.
+            || std::future::ready(()),
+        ));
+        // Sent in one go, so that they queue behind the first. The last
+        // click of each kind undoes the ones before it, and no other
+        // order of these leaves the TV as this one does.
+        for _ in 0..3 {
+            commands
+                .send(TrayCommand::SwitchInput(tv, "HDMI_2".into()))
+                .unwrap();
+            commands.send(TrayCommand::ScreenOff(tv)).unwrap();
+        }
+        commands
+            .send(TrayCommand::SwitchInput(tv, "HDMI_3".into()))
+            .unwrap();
+        commands.send(TrayCommand::ScreenOn(tv)).unwrap();
+        commands.send(TrayCommand::ToggleMute(tv)).unwrap();
+        mirrored(|info| {
+            info.muted == Some(true)
+                && info.is_screen_on
+                && info.current_input.as_deref() == Some("HDMI_3")
+        })
+        .await
+        .expect("the TV wasn't left as its last clicks asked");
     }
 
     #[tokio::test(flavor = "multi_thread")]

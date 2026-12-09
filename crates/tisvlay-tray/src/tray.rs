@@ -76,6 +76,27 @@ pub enum TrayCommand {
     Quit,
 }
 
+impl TrayCommand {
+    /// The TV a command is for, or `None` for one that is the tray's own.
+    pub fn tv(&self) -> Option<Uuid> {
+        match self {
+            Self::PowerOn(tv)
+            | Self::PowerOff(tv)
+            | Self::ScreenOn(tv)
+            | Self::ScreenOff(tv)
+            | Self::SwitchInput(tv, _)
+            | Self::SetSystemProfile(tv, _)
+            | Self::SetUserProfile(tv, _)
+            | Self::ScrollBy(tv, _, _)
+            | Self::ToggleMute(tv)
+            | Self::SetManaged(tv, _) => Some(*tv),
+            Self::OpenGui => None,
+            #[cfg(debug_assertions)]
+            Self::Quit => None,
+        }
+    }
+}
+
 /// Raw wheel delta per notch on a standard click-wheel.
 const SCROLL_NOTCH: i32 = 120;
 
