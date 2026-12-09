@@ -172,8 +172,8 @@ in
         When `true`, add `bindPort` to
         `networking.firewall.allowedUDPPorts` so the kernel accepts
         the SSDP responses the daemon's scans elicit. Requires
-        `bindPort` to be set — opening a known port is the whole
-        point.
+        `bindPort` to name a port, neither `null` nor `0` — opening
+        a known port is the whole point.
 
         Defaults to `false`. Opening a port is a deliberate
         decision and the module shouldn't widen the host's attack
@@ -314,13 +314,13 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = !cfg.openFirewall || cfg.bindPort != null;
+        assertion = !cfg.openFirewall || (cfg.bindPort != null && cfg.bindPort != 0);
         message = ''
           services.tisvlay.openFirewall = true requires
-          services.tisvlay.bindPort to be set — there's no port to
-          open otherwise. Either set bindPort to a specific UDP port
-          (e.g. 1901) or leave openFirewall = false and configure
-          the firewall manually.
+          services.tisvlay.bindPort to name a port — with null or 0
+          there's no known port to open. Either set bindPort to a
+          specific UDP port (e.g. 1901) or leave openFirewall = false
+          and configure the firewall manually.
         '';
       }
     ];

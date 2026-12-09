@@ -15,9 +15,34 @@
 #         or `nix flake check`
 
 {
+  lib,
   pkgs,
   package,
 }:
+
+let
+  # Whether the module's own assertion refuses a firewall setup. Checked
+  # as the test is evaluated, since a refused configuration can't be a
+  # node.
+  refusesFirewall =
+    settings:
+    lib.any (a: !a.assertion && lib.hasInfix "services.tisvlay.openFirewall" a.message)
+      (pkgs.nixos {
+        imports = [ ./module.nix ];
+        system.stateVersion = lib.trivial.release;
+        services.tisvlay = {
+          enable = true;
+          inherit package;
+          openFirewall = true;
+        }
+        // settings;
+      }).config.assertions;
+in
+# A firewall rule needs a port the module can name: the default one is,
+# the daemon's own (null) and an OS-chosen one (0) aren't.
+assert !refusesFirewall { };
+assert refusesFirewall { bindPort = null; };
+assert refusesFirewall { bindPort = 0; };
 
 pkgs.testers.runNixOSTest {
   name = "tisvlay";
