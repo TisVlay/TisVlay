@@ -62,6 +62,11 @@ pub const DEFAULT_PORT: u16 = 47989;
 /// a tick.
 const POLL_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// The most of a `/serverinfo` answer that is read. Sunshine's whole
+/// answer is a few KiB, with the state element near its end, so this stays
+/// well above one. Whatever else answers on the port is read no further.
+const MAX_SERVERINFO_BYTES: u64 = 64 * 1024;
+
 /// Budget for the session-side eager pull on a gated wake. Tight — the
 /// caller awaits it inline in the single-owner Core loop — but enough for a
 /// loopback GET, so a wake feels instant while a wedged endpoint cannot
@@ -311,6 +316,8 @@ fn sunshine_present() -> bool {
 /// unauthenticated localhost request does not justify an HTTP client dep).
 /// `Ok` means the server answered and the body was classified; `Err` is a
 /// connect/read failure or timeout, which the caller folds into `Unknown`.
+/// The answer is read up to [`MAX_SERVERINFO_BYTES`]: the peer is whatever
+/// listens on the port, which the process gate doesn't prove is Sunshine.
 async fn query_serverinfo(port: u16, timeout: Duration) -> io::Result<ServerState> {
     let exchange = async {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
@@ -318,7 +325,10 @@ async fn query_serverinfo(port: u16, timeout: Duration) -> io::Result<ServerStat
             .write_all(b"GET /serverinfo HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n")
             .await?;
         let mut buf = Vec::new();
-        stream.read_to_end(&mut buf).await?;
+        stream
+            .take(MAX_SERVERINFO_BYTES)
+            .read_to_end(&mut buf)
+            .await?;
         Ok(parse_serverinfo(&String::from_utf8_lossy(&buf)))
     };
     tokio::time::timeout(timeout, exchange)
@@ -351,6 +361,29 @@ mod tests {
         assert_eq!(
             query_serverinfo(port, POLL_TIMEOUT).await.unwrap(),
             ServerState::Busy
+        );
+    }
+
+    /// An answer longer than any `/serverinfo` is read up to the cap and no
+    /// further: the state named past it is never seen.
+    #[tokio::test]
+    async fn an_answer_past_the_cap_is_read_no_further() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 256];
+            let _ = stream.read(&mut request).await;
+            let filler = usize::try_from(MAX_SERVERINFO_BYTES).unwrap();
+            let mut answer = vec![b' '; filler];
+            answer.extend_from_slice(b"<state>SUNSHINE_SERVER_BUSY</state>");
+            let _ = stream.write_all(&answer).await;
+        });
+        assert_eq!(
+            query_serverinfo(port, POLL_TIMEOUT).await.unwrap(),
+            ServerState::Unknown
         );
     }
 
