@@ -5,6 +5,16 @@
 //! SSDP transport itself lives in the vendor-neutral [`tisvlay_ssdp`]
 //! crate.
 
+// External-input profile: this module handles SSDP replies from the
+// network, so indexing, arithmetic, string slicing and narrowing casts
+// must be checked here (docs/build.md, Lint policy).
+#![warn(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::string_slice,
+    clippy::cast_possible_truncation
+)]
+
 use futures_util::{Stream, StreamExt};
 use std::collections::HashMap;
 use std::sync::Arc;

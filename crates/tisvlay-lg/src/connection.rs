@@ -7,6 +7,16 @@
 //! ([`parse_power_state_payload`]) is shared with the client's
 //! synchronous power query.
 
+// External-input profile: this module handles SSAP payloads from the TV,
+// so indexing, arithmetic, string slicing and narrowing casts must be
+// checked here (docs/build.md, Lint policy).
+#![warn(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::string_slice,
+    clippy::cast_possible_truncation
+)]
+
 use crate::client::WebOsClient;
 use crate::config::LgVendorConfig;
 use crate::protocol::Response;
