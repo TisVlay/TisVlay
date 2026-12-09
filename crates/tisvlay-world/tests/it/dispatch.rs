@@ -361,7 +361,8 @@ async fn a_power_on_during_a_plain_dial_wakes_in_place_over_its_link() {
 
 /// The same owed power-on on a network TV that answers the plain dial
 /// from a standby it must be woken out of: the link is given up for a wake
-/// dial, whose outcome is the wake's verdict.
+/// dial, whose outcome is the wake's verdict. The mock's wake changes
+/// nothing, so that verdict is `failed`: after the wake dialed, not before.
 #[tokio::test]
 async fn a_power_on_during_a_plain_dial_redials_a_network_tv_as_a_wake() {
     let (mut effects, client, handle) = spawn_reactor();
@@ -380,22 +381,17 @@ async fn a_power_on_during_a_plain_dial_redials_a_network_tv_as_a_wake() {
         from_profile: true,
         reply: Some(Reply::new(2)),
     });
-    // Only a wake dial announces itself, and it sleeps in the connect
-    // delay: the TV comes up awake for it.
+    // Only a wake dial announces itself.
     let seen = collect_until(&mut effects, |e| phase_published(e, "wol_sent")).await;
-    handle.set_initial_power_state_override("mock://owed-net", PowerState::Active);
     assert!(
         seen.iter().any(|e| power_state_is(e, "activestandby")),
         "the plain dial connected to a TV in standby: {seen:#?}"
     );
-    let rest = collect_until(&mut effects, |e| phase_published(e, "connected")).await;
     assert!(
-        !seen
-            .iter()
-            .chain(&rest)
-            .any(|e| phase_published(e, "failed")),
-        "the plain dial isn't the wake's verdict: {seen:#?} {rest:#?}"
+        !seen.iter().any(|e| phase_published(e, "failed")),
+        "the plain dial isn't the wake's verdict: {seen:#?}"
     );
+    collect_until(&mut effects, |e| phase_published(e, "failed")).await;
     assert_eq!(handle.connect_call_count("mock://owed-net"), 2);
 }
 
