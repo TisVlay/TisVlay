@@ -24,7 +24,7 @@ use tokio::sync::RwLock;
 use tracing::warn;
 
 use crate::profiles::{self, EditorKind, ProfileEditor};
-use crate::{AppWindow, Nav, Pane, ProfileKind, ProfileRow, Profiles};
+use crate::{AppWindow, Nav, Pane, ProfileKind, ProfileRow, Profiles, Select};
 
 /// The master/detail selection captured alongside a pane.
 #[derive(Clone, PartialEq)]
@@ -203,8 +203,13 @@ pub(crate) fn wire(
     }));
 
     // Set the pane and restore its selection. The sole writer of
-    // `active-pane`; never touches history (callers own that).
+    // `active-pane`; never touches history (callers own that). A
+    // dropdown's open list is closed first: the mouse's buttons step the
+    // history while one is open, and the page left takes the dropdown
+    // with it (another pane, or the same one with another detail
+    // shown), which would leave the list up with no dropdown to pick for.
     let apply: ApplyFn = Rc::new(move |app: &AppWindow, pane: Pane, sel: &NavSel| {
+        app.global::<Select>().invoke_close();
         app.set_active_pane(pane);
         match sel {
             NavSel::Tv(uuid) => app.set_selected_tv_index(resolve_tv_index(app, uuid)),
@@ -432,6 +437,33 @@ mod tests {
             }],
             cursor: 0,
         }
+    }
+
+    /// A step through the history closes a dropdown's open list. The
+    /// mouse's Back button steps it whatever has the keys, and the page
+    /// left takes the dropdown with it: the list would stay over the next
+    /// page, its picks going nowhere.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_step_through_the_history_closes_a_dropdowns_open_list() {
+        let app = app_with_selected_tv();
+        let directory = tisvlay_test::socket_tempdir();
+        let daemon = DaemonClient::connect(&directory.path().join("daemon.sock"), "main")
+            .await
+            .unwrap();
+        let _nav = wire(
+            &app,
+            Arc::new(daemon),
+            Arc::new(RwLock::new(None)),
+            profiles::new_editor(),
+        );
+        // Somewhere to go back to.
+        app.invoke_navigate(Pane::About);
+        app.invoke_navigate(Pane::Tvs);
+        let select = app.global::<Select>();
+        select.set_open(true);
+        app.invoke_nav_back();
+        assert_eq!(app.get_active_pane(), Pane::About);
+        assert!(!select.get_open());
     }
 
     #[test]
