@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use tisvlay::{NotificationSettingsPatch, TrayClient};
-use tisvlay_tray::notify::{NotificationSettings, Notifier, Toast, load_settings, serve_settings};
+use tisvlay_tray::notify::{Emit, NotificationSettings, Notifier, load_settings, serve_settings};
 
 /// A daemon, a session service and a headless stand-in for the tray's
 /// settings service, on sockets of their own.
@@ -12,7 +12,7 @@ struct Rig {
     dir: tempfile::TempDir,
     config_path: std::path::PathBuf,
     client: TrayClient,
-    toasts: tokio::sync::mpsc::UnboundedReceiver<Toast>,
+    toasts: tokio::sync::mpsc::UnboundedReceiver<Emit>,
     _daemon: tisvlay_daemon::Stack,
     _session: tisvlay_session::SessionStack,
 }
@@ -108,6 +108,7 @@ async fn a_switch_left_out_of_the_file_is_on() {
     let settings = client.notification_settings_status().await.unwrap();
     assert!(!settings.tv_wake);
     assert!(settings.tv_connection && settings.tv_pairing && settings.daemon_offline);
+    assert!(settings.tv_automation);
 
     // A reload reads the file over the defaults, not over what is live:
     // the line that went is on again.
@@ -243,7 +244,10 @@ async fn settings_round_trip_and_persistence() {
         .await
         .expect("test toast queued")
         .expect("notifier alive");
-    assert_eq!(toast.summary, "Test notification");
+    assert!(
+        matches!(&toast, Emit::Show(toast) if toast.summary == "Test notification"),
+        "{toast:?}"
+    );
     assert_eq!(
         client.config_path().await.unwrap(),
         config_path.display().to_string()

@@ -2838,38 +2838,10 @@ mod notification_key_tests {
 
     #[test]
     fn notification_update_sets_only_the_named_category() {
-        let cases = [
-            (
-                "tv_connection",
-                NotificationSettingsPatch {
-                    tv_connection: Some(false),
-                    ..Default::default()
-                },
-            ),
-            (
-                "tv_pairing",
-                NotificationSettingsPatch {
-                    tv_pairing: Some(false),
-                    ..Default::default()
-                },
-            ),
-            (
-                "tv_wake",
-                NotificationSettingsPatch {
-                    tv_wake: Some(false),
-                    ..Default::default()
-                },
-            ),
-            (
-                "daemon_offline",
-                NotificationSettingsPatch {
-                    daemon_offline: Some(false),
-                    ..Default::default()
-                },
-            ),
-        ];
-        for (key, expected) in cases {
-            assert_eq!(build_notification_update(key, false), expected);
+        for category in NotificationCategory::ALL {
+            let mut expected = NotificationSettingsPatch::default();
+            category.set(&mut expected, false);
+            assert_eq!(build_notification_update(category.key(), false), expected);
         }
         assert_eq!(
             build_notification_update("unknown", true),

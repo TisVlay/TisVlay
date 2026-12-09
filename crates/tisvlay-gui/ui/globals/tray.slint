@@ -16,6 +16,7 @@ export struct TrayNotificationSettings {
     tv-pairing: bool,
     tv-wake: bool,
     daemon-offline: bool,
+    tv-automation: bool,
 }
 
 export global Tray {
@@ -33,8 +34,8 @@ export global Tray {
     /// Flip a single category. Rust packs the (category, enabled)
     /// pair into a one-field `NotificationSettingsPatch` and calls
     /// `TrayClient::update_notification_settings`. The `category`
-    /// string is the snake_case wire identifier
-    /// (`tv_connection`, `tv_pairing`, `tv_wake`, `daemon_offline`).
+    /// string is the snake_case wire identifier, a key of the SDK's
+    /// `NotificationCategory`.
     callback set-notification(string, bool);
 
     /// Fire one test notification. Rust calls

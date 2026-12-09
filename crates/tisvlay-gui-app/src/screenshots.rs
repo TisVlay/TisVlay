@@ -547,6 +547,7 @@ pub fn run(out: &Path) -> Result<()> {
         tv_pairing: true,
         tv_wake: true,
         daemon_offline: true,
+        tv_automation: true,
     });
     app.global::<Profiles>().set_session_available(true);
 

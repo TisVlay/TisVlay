@@ -3,6 +3,7 @@
 //! service's user keys when its socket exists); every click is an rpc.
 
 mod badge;
+mod news;
 pub mod notify;
 pub mod service;
 pub mod state;
@@ -14,6 +15,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use ksni::TrayMethods;
+use tisvlay::NotificationCategory;
 use tisvlay_protocol::payload::{self, PairingPhase, StatePayload as _};
 use tisvlay_protocol::{bootstrap, keys};
 use tisvlay_runtime::client::{Coalescer, ReconcilerMap};
@@ -245,8 +247,8 @@ pub async fn run(options: TrayOptions) -> Result<()> {
 /// events: the clients follow the daemon's and the session service's
 /// lifetimes (subscribing per token lifetime, clearing on loss), so the
 /// menu does too. Each rebuild feeds the TVs' levels to the scroll
-/// reconcilers, and toasts connection changes and the daemon going
-/// offline or coming back.
+/// reconcilers, and toasts connection changes, a TV's automation coming
+/// to want a look, and the daemon going offline or coming back.
 async fn follow_services(
     daemon: tisvlay::DaemonClient,
     session: Option<tisvlay::SessionClient>,
@@ -263,8 +265,10 @@ async fn follow_services(
     let mut last_mismatch: Option<String> = None;
     let icons = handle.icons().await;
     let mut started = false;
+    let mut automation = news::AutomationNews::default();
     loop {
         let view = snapshot(&daemon, session.as_ref()).await;
+        let automation_news = automation.observe(&view);
         for (id, tv) in &view.tvs {
             // Echoed levels release the scroll-intent gates; an unchanged
             // one is a no-op.
@@ -300,7 +304,23 @@ async fn follow_services(
                     icons.badge_icon(Badge::Unreachable, "video-display-symbolic"),
                 )
             };
-            notifier.notify(notify::Category::TvConnection, &summary, "", &icon);
+            notifier.notify(NotificationCategory::TvConnection, &summary, "", &icon);
+        }
+        for item in automation_news {
+            match item {
+                news::News::Tell { tv, name, state } => {
+                    if let Some((summary, body, badge, fallback)) = automation_notice(state) {
+                        notifier.notify_in_slot(
+                            NotificationCategory::TvAutomation,
+                            tv,
+                            &summary.replace("{0}", &name),
+                            body,
+                            &icons.badge_icon(badge, fallback),
+                        );
+                    }
+                }
+                news::News::Withdraw(tv) => notifier.withdraw(tv),
+            }
         }
         if let Some(was) = last_alive
             && was != alive
@@ -316,13 +336,13 @@ async fn follow_services(
                     icons.badge_icon(Badge::NoDaemon, "dialog-warning"),
                 )
             };
-            notifier.notify(notify::Category::DaemonOffline, summary, "", &icon);
+            notifier.notify(NotificationCategory::DaemonOffline, summary, "", &icon);
         }
         // Once per daemon release this tray can't talk to: the menu keeps
         // saying so until the user logs in again.
         if mismatch.is_some() && mismatch != last_mismatch {
             notifier.notify(
-                notify::Category::DaemonOffline,
+                NotificationCategory::DaemonOffline,
                 "TisVlay was updated",
                 &tray::mismatch_text(mismatch.as_deref().unwrap_or_default()),
                 &icons.notice_icon(Notice::Updated, "dialog-warning"),
@@ -338,6 +358,32 @@ async fn follow_services(
         if watcher.next().await.is_none() {
             return;
         }
+    }
+}
+
+/// What a notification says of a TV whose automation came to want a look:
+/// its summary, with `{0}` for the TV's name, its body, and its icon as a
+/// badge with the theme's icon to fall back on. `None` for the states
+/// nothing is said of.
+fn automation_notice(
+    state: payload::Automation,
+) -> Option<(&'static str, &'static str, Badge, &'static str)> {
+    match state {
+        payload::Automation::Unreachable => Some((
+            "{0} is unreachable",
+            "It isn't answering, so its profiles can't act on it.",
+            Badge::Unreachable,
+            "network-offline",
+        )),
+        payload::Automation::Unresponsive => Some((
+            "{0} is unresponsive",
+            "The last action a profile took on it didn't take effect.",
+            Badge::Unresponsive,
+            "dialog-warning",
+        )),
+        payload::Automation::Unmanaged
+        | payload::Automation::Automated
+        | payload::Automation::Paused => None,
     }
 }
 
@@ -596,13 +642,13 @@ async fn spawn_pairing_toasts(
             };
             match progress.phase {
                 PairingPhase::Complete => notifier.notify(
-                    notify::Category::TvPairing,
+                    NotificationCategory::TvPairing,
                     &format!("{name} paired"),
                     &progress.message,
                     &icons.notice_icon(Notice::Paired, "security-high"),
                 ),
                 PairingPhase::Failed => notifier.notify(
-                    notify::Category::TvPairing,
+                    NotificationCategory::TvPairing,
                     &format!("Pairing {name} failed"),
                     &progress.message,
                     &icons.notice_icon(Notice::PairingFailed, "dialog-error"),
@@ -655,19 +701,19 @@ async fn spawn_power_cycle_toasts(
             };
             match progress.phase {
                 payload::PowerPhase::WolSent => notifier.notify(
-                    notify::Category::TvWake,
+                    NotificationCategory::TvWake,
                     &format!("Waking {name}…"),
                     "",
                     &icons.notice_icon(Notice::Waking, "system-run"),
                 ),
                 payload::PowerPhase::Connected => notifier.notify(
-                    notify::Category::TvWake,
+                    NotificationCategory::TvWake,
                     &format!("{name} is awake"),
                     "",
                     &icons.notice_icon(Notice::Awake, "video-display"),
                 ),
                 payload::PowerPhase::Failed => notifier.notify(
-                    notify::Category::TvWake,
+                    NotificationCategory::TvWake,
                     &format!("Waking {name} failed"),
                     "",
                     &icons.notice_icon(Notice::WakeFailed, "dialog-error"),
@@ -697,6 +743,108 @@ mod orchestration_tests {
         })
         .await
         .expect("the tray's view did not converge");
+    }
+
+    /// Wait for a toast `wanted` accepts, passing over the others.
+    async fn wait_for_emit(
+        emits: &mut mpsc::UnboundedReceiver<notify::Emit>,
+        wanted: impl Fn(&notify::Emit) -> bool,
+    ) -> notify::Emit {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let emit = emits.recv().await.expect("notification capture closed");
+                if wanted(&emit) {
+                    return emit;
+                }
+            }
+        })
+        .await
+        .expect("the notification never came")
+    }
+
+    fn shows(emit: &notify::Emit, summary: &str) -> bool {
+        matches!(emit, notify::Emit::Show(toast) if toast.summary == summary)
+    }
+
+    /// A TV whose link drops unannounced, with nothing answering its
+    /// redial, is told of once, in a slot of its own, and the
+    /// notification is taken back when a dial lands.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tv_that_becomes_unreachable_is_told_of_and_taken_back() {
+        let directory = tisvlay_test::socket_tempdir();
+        let socket = directory.path().join("tray.sock");
+        let (connector, discovery, mock) = tisvlay_mock::new_test_parts();
+        let stack = tisvlay_daemon::serve(
+            &socket,
+            "test",
+            vec![
+                tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                    .with_discovery(Arc::new(discovery)),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        let daemon = tisvlay::DaemonClient::connect(&socket, "test")
+            .await
+            .unwrap();
+        let (commands, _receiver) = mpsc::unbounded_channel();
+        let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(TvTray::new(
+            commands,
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        ))));
+        let (notifier, mut notifications) = notify::Notifier::capturing(Default::default());
+        tokio::spawn(follow_services(
+            daemon.clone(),
+            None,
+            handle.clone(),
+            Reconcilers::new(),
+            notifier,
+        ));
+        wait_for_tray(&handle, |tray| {
+            tray.view.daemon_alive && tray.view.daemon_hydrated
+        })
+        .await;
+        let tv = daemon
+            .pair_tv(
+                "News TV",
+                "mock",
+                serde_json::from_value(
+                    serde_json::json!({"address":"mock://news", "pairing":"accept"}),
+                )
+                .unwrap(),
+                true,
+            )
+            .await
+            .unwrap()
+            .id;
+        wait_for_tray(&handle, |tray| {
+            tray.view.tvs.get(&tv).is_some_and(|view| {
+                view.connected && view.automation == payload::Automation::Automated
+            })
+        })
+        .await;
+
+        mock.set_unreachable("mock://news", true);
+        mock.cut_link("mock://news");
+        let told = wait_for_emit(&mut notifications, |emit| {
+            shows(emit, "News TV is unreachable")
+        })
+        .await;
+        assert!(
+            matches!(&told, notify::Emit::Show(toast) if toast.slot == Some(tv)),
+            "{told:?}"
+        );
+
+        // `reconnect` dials without waiting out the redial's backoff.
+        mock.set_unreachable("mock://news", false);
+        daemon.reconnect(tv).await.unwrap();
+        wait_for_emit(&mut notifications, |emit| {
+            assert!(!shows(emit, "News TV is unreachable"), "told twice");
+            *emit == notify::Emit::Withdraw(tv)
+        })
+        .await;
+        stack.run_until(std::future::ready(())).await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -779,16 +927,11 @@ mod orchestration_tests {
         wait_for_tray(&handle, |tray| tray.view.tvs[&tv].muted == Some(true)).await;
         execute(&daemon, None, TrayCommand::ToggleMute(tv), &handle).await;
         wait_for_tray(&handle, |tray| tray.view.tvs[&tv].muted == Some(false)).await;
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while let Some(toast) = notifications.recv().await {
-                if toast.summary.ends_with(" paired") {
-                    return;
-                }
-            }
-            panic!("notification capture closed");
-        })
-        .await
-        .unwrap();
+        wait_for_emit(
+            &mut notifications,
+            |emit| matches!(emit, notify::Emit::Show(toast) if toast.summary.ends_with(" paired")),
+        )
+        .await;
         execute(&daemon, None, TrayCommand::ScreenOff(tv), &handle).await;
         wait_for_tray(&handle, |tray| !tray.view.tvs[&tv].is_screen_on).await;
         execute(&daemon, None, TrayCommand::ScreenOn(tv), &handle).await;
@@ -916,16 +1059,10 @@ mod orchestration_tests {
         drop(session_stack);
         stack.run_until(std::future::ready(())).await.unwrap();
         wait_for_tray(&handle, |tray| !tray.view.daemon_alive).await;
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while let Some(toast) = notifications.recv().await {
-                if toast.summary == "TisVlay daemon went offline" {
-                    return;
-                }
-            }
-            panic!("notification capture closed");
+        wait_for_emit(&mut notifications, |emit| {
+            shows(emit, "TisVlay daemon went offline")
         })
-        .await
-        .unwrap();
+        .await;
         let (connector, discovery, _mock) = tisvlay_mock::new_test_parts();
         let restarted = tisvlay_daemon::serve(
             &socket,
@@ -942,16 +1079,10 @@ mod orchestration_tests {
             tray.view.daemon_alive && tray.view.tvs.is_empty()
         })
         .await;
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while let Some(toast) = notifications.recv().await {
-                if toast.summary == "TisVlay daemon is back online" {
-                    return;
-                }
-            }
-            panic!("notification capture closed");
+        wait_for_emit(&mut notifications, |emit| {
+            shows(emit, "TisVlay daemon is back online")
         })
-        .await
-        .unwrap();
+        .await;
         restarted.run_until(std::future::ready(())).await.unwrap();
         system.close().await.unwrap();
     }

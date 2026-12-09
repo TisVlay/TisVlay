@@ -485,6 +485,7 @@ fn settings_to_slint(settings: &NotificationSettings) -> TrayNotificationSetting
         tv_pairing: settings.tv_pairing,
         tv_wake: settings.tv_wake,
         daemon_offline: settings.daemon_offline,
+        tv_automation: settings.tv_automation,
     }
 }
 
@@ -1033,12 +1034,14 @@ mod version_banner_tests {
             tv_pairing: false,
             tv_wake: true,
             daemon_offline: false,
+            tv_automation: true,
         });
 
         assert!(projected.tv_connection);
         assert!(!projected.tv_pairing);
         assert!(projected.tv_wake);
         assert!(!projected.daemon_offline);
+        assert!(projected.tv_automation);
     }
 
     #[test]

@@ -619,7 +619,7 @@ fn down_and_up_step_through_the_tab_order() {
     // button that sends a test notification.
     press(&app, Key::UpArrow);
     assert!(ring_on(&app, "settings-notify-tv-connection"));
-    for _ in 0..4 {
+    for _ in 0..5 {
         press(&app, Key::DownArrow);
     }
     assert!(
@@ -640,8 +640,8 @@ fn an_open_select_keeps_up_and_down() {
 
     // The couch-mode select: Return opens it, Down moves its highlight
     // rather than focus, Return picks the second entry, "On". It is
-    // past the four switches and the test button.
-    tabs(&app, SIDEBAR_STOPS + 6);
+    // past the five switches and the test button.
+    tabs(&app, SIDEBAR_STOPS + 7);
     press(&app, Key::Return);
     press(&app, Key::DownArrow);
     press(&app, Key::Return);
@@ -1410,7 +1410,7 @@ fn in_couch_mode_a_spin_box_types_only_after_return() {
     // couch-scale spin box.
     press(&app, Key::DownArrow);
     press(&app, Key::RightArrow);
-    for _ in 0..6 {
+    for _ in 0..7 {
         press(&app, Key::DownArrow);
     }
     assert!(

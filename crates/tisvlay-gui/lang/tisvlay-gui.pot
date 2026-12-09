@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: tisvlay-gui\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09 12:21-0600\n"
+"POT-Creation-Date: 2026-12-09 12:29-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -748,46 +748,56 @@ msgctxt "SettingsPane"
 msgid "Notify when the connection to the daemon is lost."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:141
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:137
+msgctxt "SettingsPane"
+msgid "TV automation"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:138
+msgctxt "SettingsPane"
+msgid "Notify when a TV becomes unreachable or unresponsive."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:148
 msgctxt "SettingsPane"
 msgid "Test notification"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:142
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:149
 msgctxt "SettingsPane"
 msgid "Send one now, to check that your desktop shows notifications."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:144
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:151
 msgctxt "SettingsPane"
 msgid "Send test notification"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:158
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:165
 msgctxt "SettingsPane"
 msgid "COUCH MODE"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:161
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:161
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:168
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:168
 msgctxt "SettingsPane"
 msgid "Couch mode"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:162
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:169
 msgctxt "SettingsPane"
 msgid ""
 "Maximized and scaled up, with the keys arranged for a remote. Following the "
 "session turns it on under a TV shell such as Plasma Bigscreen."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:176
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:176
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:183
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:183
 msgctxt "SettingsPane"
 msgid "Scale"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:177
+#: crates/tisvlay-gui/ui/components/settings_pane.slint:184
 msgctxt "SettingsPane"
 msgid ""
 "On top of the display's own scale, in percent. Larger for a farther couch or "

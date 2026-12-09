@@ -2,11 +2,14 @@
 //!
 //! The notifier funnels every emit through one worker task (flap-storm
 //! hardening: at most one in-flight `show_async`, category gate checked
-//! lock-free before enqueue). Settings persist to
+//! lock-free before enqueue). The worker keeps the desktop's handle for a
+//! toast shown in a slot, so a later one replaces it and a withdrawal
+//! closes it. Settings persist to
 //! `tray.toml` and are served on the user socket — a cached pub at
 //! `user/tray/settings`, rpcs under `user/tray/rpc/*`, and a liveliness
 //! token — so the GUI personalizes them per user, live.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -15,11 +18,13 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use notify_rust::Notification;
 use serde::{Deserialize, Serialize};
+use tisvlay::NotificationCategory;
 use tisvlay_protocol::endpoint::user_tray;
 use tisvlay_protocol::error::WireError;
 use tisvlay_protocol::{keys, rpc};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
+use uuid::Uuid;
 use zenoh::Session;
 use zenoh::bytes::Encoding;
 use zenoh::query::Query;
@@ -65,21 +70,13 @@ fn schema_v1() -> u32 {
     1
 }
 
-/// Categories as bit positions in the notifier's atomic gate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Category {
-    TvConnection = 0,
-    TvPairing = 1,
-    TvWake = 2,
-    DaemonOffline = 3,
-}
-
-/// The settings as the notifier's gate bits, one per [`Category`].
+/// The settings as the notifier's gate bits, one per category at its
+/// discriminant.
 fn bits(settings: NotificationSettings) -> u8 {
-    u8::from(settings.tv_connection)
-        | u8::from(settings.tv_pairing) << 1
-        | u8::from(settings.tv_wake) << 2
-        | u8::from(settings.daemon_offline) << 3
+    NotificationCategory::ALL
+        .into_iter()
+        .filter(|category| category.get(&settings))
+        .fold(0, |bits, category| bits | 1 << category as u8)
 }
 
 /// One queued toast.
@@ -89,13 +86,28 @@ pub struct Toast {
     pub body: String,
     /// A theme's icon by its name, or the file of one of the tray's own.
     pub icon: String,
+    /// The standing notification this one is, if any: it replaces the
+    /// last toast shown in the same slot, and [`Notifier::withdraw`]
+    /// closes it. A TV's id, for what is said of that TV for as long as
+    /// it holds.
+    pub slot: Option<Uuid>,
+}
+
+/// What the notifier's worker is asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Emit {
+    /// Show a toast.
+    Show(Toast),
+    /// Close the toast last shown in this slot, if the desktop still
+    /// holds it.
+    Withdraw(Uuid),
 }
 
 /// Lock-free category gate + single-worker emit queue.
 #[derive(Clone)]
 pub struct Notifier {
     enabled: Arc<AtomicU8>,
-    tx: mpsc::UnboundedSender<Toast>,
+    tx: mpsc::UnboundedSender<Emit>,
 }
 
 impl std::fmt::Debug for Notifier {
@@ -110,29 +122,46 @@ impl Notifier {
     pub fn new(initial: NotificationSettings) -> Self {
         let (notifier, mut rx) = Self::capturing(initial);
         tokio::spawn(async move {
+            let mut shown: HashMap<Uuid, notify_rust::NotificationHandle> = HashMap::new();
             while let Some(emit) = rx.recv().await {
+                let toast = match emit {
+                    Emit::Show(toast) => toast,
+                    Emit::Withdraw(slot) => {
+                        if let Some(handle) = shown.remove(&slot) {
+                            handle.close_async().await;
+                        }
+                        continue;
+                    }
+                };
+                let mut notification = Notification::new();
+                notification
+                    .appname("TisVlay")
+                    .summary(&toast.summary)
+                    .body(&toast.body)
+                    .icon(&toast.icon);
+                if let Some(before) = toast.slot.and_then(|slot| shown.remove(&slot)) {
+                    notification.id(before.id());
+                }
                 // One in-flight show at a time: a flap storm while the
                 // notification daemon is absent collapses to sequential
                 // short failures instead of N concurrent stalls.
-                let result = Notification::new()
-                    .appname("TisVlay")
-                    .summary(&emit.summary)
-                    .body(&emit.body)
-                    .icon(&emit.icon)
-                    .show_async()
-                    .await;
-                if let Err(e) = result {
-                    debug!(%e, summary = %emit.summary, "notification emit failed");
+                match notification.show_async().await {
+                    Ok(handle) => {
+                        if let Some(slot) = toast.slot {
+                            shown.insert(slot, handle);
+                        }
+                    }
+                    Err(e) => debug!(%e, summary = %toast.summary, "notification emit failed"),
                 }
             }
         });
         notifier
     }
 
-    /// A notifier whose toasts (category gate applied) arrive on the
+    /// A notifier whose emits (category gate applied) arrive on the
     /// returned receiver instead of the desktop — what tests assert on,
     /// with no real notification popping up.
-    pub fn capturing(initial: NotificationSettings) -> (Self, mpsc::UnboundedReceiver<Toast>) {
+    pub fn capturing(initial: NotificationSettings) -> (Self, mpsc::UnboundedReceiver<Emit>) {
         let enabled = Arc::new(AtomicU8::new(bits(initial)));
         let (tx, rx) = mpsc::unbounded_channel();
         (Self { enabled, tx }, rx)
@@ -142,24 +171,57 @@ impl Notifier {
         self.enabled.store(bits(settings), Ordering::Release);
     }
 
-    pub fn notify(&self, category: Category, summary: &str, body: &str, icon: &str) {
+    pub fn notify(&self, category: NotificationCategory, summary: &str, body: &str, icon: &str) {
+        self.show(category, summary, body, icon, None);
+    }
+
+    /// Show a standing notification in `slot`, in place of the one shown
+    /// there before.
+    pub fn notify_in_slot(
+        &self,
+        category: NotificationCategory,
+        slot: Uuid,
+        summary: &str,
+        body: &str,
+        icon: &str,
+    ) {
+        self.show(category, summary, body, icon, Some(slot));
+    }
+
+    /// Close the notification standing in `slot`. Past the category gate:
+    /// one shown before its switch was turned off still goes when it no
+    /// longer holds.
+    pub fn withdraw(&self, slot: Uuid) {
+        let _ = self.tx.send(Emit::Withdraw(slot));
+    }
+
+    fn show(
+        &self,
+        category: NotificationCategory,
+        summary: &str,
+        body: &str,
+        icon: &str,
+        slot: Option<Uuid>,
+    ) {
         if self.enabled.load(Ordering::Acquire) & (1 << category as u8) == 0 {
             return;
         }
-        let _ = self.tx.send(Toast {
+        let _ = self.tx.send(Emit::Show(Toast {
             summary: summary.to_string(),
             body: body.to_string(),
             icon: icon.to_string(),
-        });
+            slot,
+        }));
     }
 
     /// Bypasses the category gate — the settings pane's test button.
     fn notify_test(&self) {
-        let _ = self.tx.send(Toast {
+        let _ = self.tx.send(Emit::Show(Toast {
             summary: "Test notification".into(),
             body: "TisVlay tray notifications are working.".into(),
             icon: "video-display".into(),
-        });
+            slot: None,
+        }));
     }
 }
 
@@ -337,4 +399,44 @@ pub async fn serve_settings(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each switch gates its own category and no other.
+    #[test]
+    fn each_switch_gates_its_category() {
+        for off in NotificationCategory::ALL {
+            let mut patch = rpc::NotificationSettingsPatch::default();
+            off.set(&mut patch, false);
+            let (notifier, mut emits) =
+                Notifier::capturing(NotificationSettings::default().merged_with(&patch));
+            for category in NotificationCategory::ALL {
+                notifier.notify(category, "summary", "", "icon");
+                assert_eq!(emits.try_recv().is_ok(), category != off, "{category:?}");
+            }
+        }
+    }
+
+    /// With its switch off a standing notification isn't shown, and a
+    /// withdrawal still goes out: it may be for one shown before.
+    #[test]
+    fn a_withdrawal_passes_a_switch_that_is_off() {
+        let (notifier, mut emits) = Notifier::capturing(NotificationSettings {
+            tv_automation: false,
+            ..Default::default()
+        });
+        let slot = Uuid::from_u128(7);
+        notifier.notify_in_slot(
+            NotificationCategory::TvAutomation,
+            slot,
+            "summary",
+            "",
+            "icon",
+        );
+        notifier.withdraw(slot);
+        assert_eq!(emits.try_recv(), Ok(Emit::Withdraw(slot)));
+    }
 }

@@ -223,23 +223,28 @@ pub enum NotificationCategory {
     TvWake = 2,
     /// The daemon went offline or came back.
     DaemonOffline = 3,
+    /// A TV's automation became unreachable or unresponsive.
+    TvAutomation = 4,
 }
 
 impl NotificationCategory {
     /// Every category, in discriminant order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::TvConnection,
         Self::TvPairing,
         Self::TvWake,
         Self::DaemonOffline,
+        Self::TvAutomation,
     ];
 
-    const fn key(self) -> &'static str {
+    /// The name of this category's field in [`NotificationSettings`].
+    pub const fn key(self) -> &'static str {
         match self {
             Self::TvConnection => "tv_connection",
             Self::TvPairing => "tv_pairing",
             Self::TvWake => "tv_wake",
             Self::DaemonOffline => "daemon_offline",
+            Self::TvAutomation => "tv_automation",
         }
     }
 
@@ -256,6 +261,7 @@ impl NotificationCategory {
             Self::TvPairing => settings.tv_pairing,
             Self::TvWake => settings.tv_wake,
             Self::DaemonOffline => settings.daemon_offline,
+            Self::TvAutomation => settings.tv_automation,
         }
     }
 
@@ -266,6 +272,7 @@ impl NotificationCategory {
             Self::TvPairing => patch.tv_pairing = Some(value),
             Self::TvWake => patch.tv_wake = Some(value),
             Self::DaemonOffline => patch.daemon_offline = Some(value),
+            Self::TvAutomation => patch.tv_automation = Some(value),
         }
     }
 }
@@ -294,6 +301,9 @@ pub struct TvInfo {
     /// that stays reachable in standby is connected while the TV is off,
     /// so read `power_state` for power.
     pub connected: bool,
+    /// Whether a dial to the TV is in flight right now. A TV being
+    /// redialed reads so only during each attempt, not between them.
+    pub reconnecting: bool,
     /// What a disconnected TV is waiting for, when that's known missing:
     /// its network route, or the local device its connection needs (a
     /// USB CEC adapter). `None` while connected, or when nothing is known
@@ -1607,6 +1617,7 @@ mod mirror_row {
                 .unwrap_or_default(),
             capabilities: Capabilities::from_strings(&caps),
             connected: row.link.as_ref().is_some_and(|l| l.connected),
+            reconnecting: row.link.as_ref().is_some_and(|l| l.reconnecting),
             waiting_for: row.link.as_ref().and_then(|l| l.waiting_for),
             managed: meta.is_some_and(|m| m.managed),
             eligible: meta.is_some_and(|m| m.eligible),
