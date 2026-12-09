@@ -121,9 +121,11 @@ pub(crate) enum Claim<'a> {
     /// (`connect`, `wake_and_connect`) own the label and use this.
     Advertise(Option<&'a str>),
     /// Reuse a held claim and its name as they are, and claim without a
-    /// name only when the adapter holds none. The bare wake and the
-    /// discovery probe use this, so they never change the label a
-    /// connection advertised.
+    /// name only when the adapter has no logical address. The bare wake and
+    /// the discovery probe use this, so they don't change the label of a
+    /// claim a connection holds. (A claim that has no address yet reads as
+    /// none, and loses its name to this one until the next advertising
+    /// open.)
     Keep,
 }
 
@@ -133,7 +135,7 @@ pub(crate) enum Claim<'a> {
 pub(crate) enum ClaimPlan {
     /// Use the held claim untouched.
     Reuse,
-    /// Clear the held claim when `clear`, set `name`, then claim.
+    /// Clear what the adapter holds when `clear`, set `name`, then claim.
     Claim { clear: bool, name: Option<String> },
 }
 
@@ -142,12 +144,18 @@ impl ClaimPlan {
     /// nothing) as idempotent defense: config normalizes at parse, but this
     /// seam takes any `&str`.
     ///
-    /// **Load-bearing order:** a held claim is cleared *before* the name is
-    /// set. On a clear the kernel blanks its stored name and copies its
-    /// config back over linux-cec's, so a name set first is lost. That is
-    /// what happens when `set_logical_address` clears a held claim itself,
-    /// and the kernel then refuses the TV's `<Give OSD Name>`, so the input
-    /// reads "HDMI 1".
+    /// **Load-bearing order:** an advertising open clears what the adapter
+    /// holds *before* the name is set. On a clear the kernel blanks its
+    /// stored name and copies its config back over linux-cec's, so a name
+    /// set first is lost. That is what happens when `set_logical_address`
+    /// clears a held configuration itself, and the kernel then refuses the
+    /// TV's `<Give OSD Name>`, so the input reads "HDMI 1".
+    ///
+    /// The clear doesn't depend on `claimed`: `set_logical_address` goes by
+    /// the configuration the kernel holds, and an adapter holds one with no
+    /// logical address while its claim is in progress or waits on a valid
+    /// physical address. Clearing an adapter that holds nothing does
+    /// nothing.
     pub(crate) fn new(claim: Claim<'_>, claimed: bool) -> Self {
         match claim {
             Claim::Keep if claimed => Self::Reuse,
@@ -156,7 +164,7 @@ impl ClaimPlan {
                 name: None,
             },
             Claim::Advertise(name) => Self::Claim {
-                clear: claimed,
+                clear: true,
                 name: name.and_then(crate::identity::clamp_osd_name),
             },
         }
@@ -752,9 +760,19 @@ mod fake {
         /// argument — so tests observe the advertised bytes and clamp
         /// regressions surface in the advertise assertions.
         opened_with: Mutex<Vec<Option<String>>>,
-        /// The adapter's claim as the kernel holds it across opens: `None`
-        /// when unclaimed, else the OSD name it answers the TV with.
-        adapter: Mutex<Option<Option<String>>>,
+        /// The adapter's log-address configuration as the kernel holds it
+        /// across opens: `None` when it holds none.
+        adapter: Mutex<Option<HeldClaim>>,
+    }
+
+    /// A log-address configuration the fake adapter holds.
+    #[derive(Debug)]
+    struct HeldClaim {
+        /// The OSD name it answers the TV with.
+        name: Option<String>,
+        /// It has a logical address. One without (its claim is in progress,
+        /// or waits on a valid physical address) reads as unclaimed.
+        addressed: bool,
     }
 
     impl FakeCecLinkOpener {
@@ -860,6 +878,18 @@ mod fake {
                 adapter: Mutex::new(None),
             }
         }
+
+        /// The adapter starts out holding a configuration named `osd_name`
+        /// that has no logical address yet, so it reads as unclaimed.
+        #[must_use]
+        pub fn holding_an_unaddressed_claim(self, osd_name: &str) -> Self {
+            *self.adapter.lock() = Some(HeldClaim {
+                name: Some(osd_name.to_string()),
+                addressed: false,
+            });
+            self
+        }
+
         /// The OSD name each `open` call would advertise (post-clamp), in
         /// order — `None` for an open that advertises nothing.
         pub fn opened_osd_names(&self) -> Vec<Option<String>> {
@@ -870,7 +900,10 @@ mod fake {
         /// with after every open so far — `None` when unclaimed or claimed
         /// without a name (the TV then shows its own input label).
         pub fn adapter_osd_name(&self) -> Option<String> {
-            self.adapter.lock().clone().flatten()
+            self.adapter
+                .lock()
+                .as_ref()
+                .and_then(|held| held.name.clone())
         }
     }
 
@@ -883,7 +916,8 @@ mod fake {
             claim: Claim<'_>,
         ) -> Result<Box<dyn CecLink>> {
             let mut adapter = self.adapter.lock();
-            let plan = ClaimPlan::new(claim, adapter.is_some());
+            let claimed = adapter.as_ref().is_some_and(|held| held.addressed);
+            let plan = ClaimPlan::new(claim, claimed);
             // Record through the same plan production follows, so the
             // assertions see the clamped, on-bus bytes.
             self.opened_with.lock().push(match &plan {
@@ -899,9 +933,13 @@ mod fake {
                 if clear {
                     *adapter = None;
                 }
-                // `set_logical_address` clears a held claim itself first,
-                // and the kernel blanks the name we set on that clear.
-                *adapter = Some(if adapter.is_some() { None } else { name });
+                // `set_logical_address` clears a configuration the adapter
+                // still holds itself first, addressed or not, and the
+                // kernel blanks the name we set on that clear.
+                *adapter = Some(HeldClaim {
+                    name: if adapter.is_some() { None } else { name },
+                    addressed: true,
+                });
             }
             drop(adapter);
             let (osd_name, vendor_id) = self.identity.clone().unwrap_or_default();
