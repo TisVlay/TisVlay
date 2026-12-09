@@ -121,8 +121,17 @@ pub fn router_config(socket: &Path) -> Result<Config> {
 }
 
 /// Client-mode config connecting to `socket` — one-shot callers
-/// (CLI, tests). Client `connect.timeout_ms` defaults to 0 (no
-/// retry), so an absent daemon fails fast at `zenoh::open`.
+/// (CLI, tests), and any link that serves to other leaves. Client
+/// `connect.timeout_ms` defaults to 0 (no retry), so an absent hub
+/// fails fast at `zenoh::open`.
+///
+/// A queryable, liveliness token or cached publisher that other
+/// leaves must see is declared on this link: a hub relays what a
+/// client-mode leaf declares, and not what a connect-only peer does
+/// (`docs/architecture.md` in the repository, "Link modes and the
+/// serve-side law"). A long-running server opens it in a retry loop,
+/// as the tray's settings service does, since the open fails while
+/// its hub is down.
 ///
 /// One socket per session: a zenoh client maintains a single link
 /// (multiple connect endpoints are a failover list, not fan-out), so
@@ -146,6 +155,10 @@ pub fn client_config(socket: &Path) -> Result<Config> {
 /// endpoint and no listener cannot route between sockets, so the
 /// gateway isolation is untouched — processes spanning both worlds
 /// still hold one session per socket.
+///
+/// What such a link declares (a queryable, a liveliness token, a
+/// cached publisher) reaches the hub it dials and no other leaf: a
+/// process serving to other leaves uses [`client_config`] for that.
 pub fn client_config_resilient(socket: &Path) -> Result<Config> {
     let mut config = base_config()?;
     insert(&mut config, "mode", "\"peer\"")?;
