@@ -186,6 +186,7 @@ pub(crate) async fn connect_flow(
                     if let Err(error) = &result {
                         warn!(%tv, ?cmd, %error, "backend command failed");
                     }
+                    let powered_off = matches!(cmd, BackendCmd::PowerOff(_)) && result.is_ok();
                     if power_on_lost {
                         let _ = inbox.send(InEvent::Backend {
                             tv,
@@ -257,6 +258,7 @@ pub(crate) async fn connect_flow(
                                 });
                             }
                         }
+                        answer_queued(tv, dial, &inbox, &mut deferred, &mut cmd_rx, powered_off);
                         let after_power_off = matches!(cmd, BackendCmd::PowerOff(_));
                         let _ = inbox.send(InEvent::Backend { tv, dial, event: BackendEvent::Disconnected { after_power_off } });
                         return;
@@ -275,6 +277,7 @@ pub(crate) async fn connect_flow(
                     let _ = inbox.send(InEvent::Backend { tv, dial, event: BackendEvent::State(Box::new(state)) });
                 }
                 None => {
+                    answer_queued(tv, dial, &inbox, &mut deferred, &mut cmd_rx, false);
                     let _ = inbox.send(InEvent::Backend { tv, dial, event: BackendEvent::Disconnected { after_power_off: false } });
                     return;
                 }
@@ -292,6 +295,50 @@ async fn next_command(
     match deferred.pop_front() {
         Some(cmd) => Some(cmd),
         None => cmd_rx.recv().await,
+    }
+}
+
+/// Answer the commands still queued when the link goes down: the task ends
+/// there, and a reply dropped with its command would leave the caller
+/// waiting out its timeout. Closing the channel first has the world refuse
+/// whatever it would send from here on. The commands fail, except a
+/// power-off queued behind the one that closed the link (`powered_off`):
+/// the TV is off as that caller asked.
+fn answer_queued(
+    tv: Uuid,
+    dial: u64,
+    inbox: &mpsc::UnboundedSender<InEvent>,
+    deferred: &mut VecDeque<BackendCmd>,
+    cmd_rx: &mut mpsc::UnboundedReceiver<BackendCmd>,
+    powered_off: bool,
+) {
+    cmd_rx.close();
+    while let Some(cmd) = deferred.pop_front().or_else(|| cmd_rx.try_recv().ok()) {
+        let reply = match &cmd {
+            BackendCmd::SetVolume(_, reply)
+            | BackendCmd::SetMuted(_, reply)
+            | BackendCmd::SwitchInput(_, reply)
+            | BackendCmd::SetBacklight(_, reply)
+            | BackendCmd::PowerOff(reply) => *reply,
+            // No caller waits on these, and dropping a drain token is its
+            // signal.
+            BackendCmd::PowerOn
+            | BackendCmd::ScreenOn
+            | BackendCmd::ScreenOff
+            | BackendCmd::SetRemoteKeys(_)
+            | BackendCmd::Drain(_) => None,
+        };
+        let Some(reply) = reply else { continue };
+        let result = if powered_off && matches!(cmd, BackendCmd::PowerOff(_)) {
+            Ok(())
+        } else {
+            Err("the connection closed before the command ran".to_owned())
+        };
+        let _ = inbox.send(InEvent::Backend {
+            tv,
+            dial,
+            event: BackendEvent::CommandDone { reply, result },
+        });
     }
 }
 

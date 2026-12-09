@@ -132,6 +132,96 @@ async fn a_command_running_at_removal_still_answers() {
     collect_until(&mut effects, |e| reply_to(e, 2)).await;
 }
 
+/// Commands queued behind a power-off that closes the link answer their
+/// callers too: a setting fails, since it never ran, and a second
+/// power-off is done, since the TV is off as asked.
+#[tokio::test]
+async fn commands_queued_behind_a_closing_power_off_still_answer() {
+    let (mut effects, client, _handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    let mut config = mock_config("mock://slow-off");
+    config.insert("power_off_delay_ms", 300);
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(id, "Den", config)),
+        reply: None,
+    });
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+    client.command(Command::PowerOff {
+        id,
+        reply: Some(Reply::new(2)),
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    client.command(Command::SetVolume {
+        id,
+        level: 10,
+        reply: Some(Reply::new(3)),
+    });
+    client.command(Command::PowerOff {
+        id,
+        reply: Some(Reply::new(4)),
+    });
+    let mut pending = vec![2, 3, 4];
+    let seen = collect_until(&mut effects, |e| {
+        pending.retain(|to| !reply_to(e, *to));
+        pending.is_empty()
+    })
+    .await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 3)),
+        Some(tisvlay_protocol::error::ErrorCode::CommandFailed),
+        "the volume never ran: {seen:#?}"
+    );
+    assert!(
+        seen.iter().any(|e| matches!(
+            e,
+            WireEffect::Reply {
+                to: 4,
+                result: Ok(_)
+            }
+        )),
+        "the second power-off found the TV off: {seen:#?}"
+    );
+}
+
+/// Commands queued when the link is cut under a running one answer their
+/// callers, whether they ran before the task saw the cut or not.
+#[tokio::test]
+async fn commands_queued_when_the_link_is_cut_still_answer() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    // A standby-reachable link stays up through the slow power-off, so
+    // the cut is what ends it.
+    let mut config = mock_config("mock://cut");
+    config.insert("power_off_delay_ms", 300);
+    config.insert("reachable_in_standby", true);
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(id, "Den", config)),
+        reply: None,
+    });
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+    client.command(Command::PowerOff {
+        id,
+        reply: Some(Reply::new(2)),
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // Enough of them that the task all but surely sees the cut with some
+    // still queued.
+    let mut pending: Vec<u64> = (10..26).collect();
+    for to in &pending {
+        client.command(Command::SetVolume {
+            id,
+            level: 10,
+            reply: Some(Reply::new(*to)),
+        });
+    }
+    handle.cut_link("mock://cut");
+    collect_until(&mut effects, |e| {
+        pending.retain(|to| !reply_to(e, *to));
+        pending.is_empty()
+    })
+    .await;
+}
+
 /// The M1 exit criterion: remove-during-in-flight is a boring test.
 /// Removal despawns at a sync point; late commands and stale backend events
 /// for the dead uuid just miss the index — typed error out, silent drop in.
