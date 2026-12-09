@@ -106,9 +106,11 @@ pub(crate) trait CecLink: Send + Sync + std::fmt::Debug {
 #[async_trait]
 pub(crate) trait CecMonitor: Send + Sync + std::fmt::Debug {
     /// Await the next inbound message, paired with its initiator (so the
-    /// caller can ignore the adapter's own looped-back frames). `Ok(None)`
-    /// on a receive timeout (the caller loops, re-checking whether it
-    /// should keep listening); `Err` on a transient or fatal rx error.
+    /// caller can tell the TV's frames from another device's). These are
+    /// frames the adapter received: a follower isn't counted on for the
+    /// ones the adapter sends. `Ok(None)` on a receive timeout (the caller
+    /// loops, re-checking whether it should keep listening); `Err` on a
+    /// transient or fatal rx error.
     async fn recv(&self) -> Result<Option<(LogicalAddress, Message)>>;
 }
 
@@ -629,6 +631,7 @@ mod fake {
     use super::*;
     use parking_lot::Mutex;
     use std::collections::VecDeque;
+    use tokio::sync::mpsc;
 
     /// A scripted `CecLink` for tests: holds a mutable power status that
     /// `power_on` / `power_off` flip, so connector and connection logic
@@ -759,6 +762,9 @@ mod fake {
         /// When set, the monitor's `recv` returns `ConnectionClosed` once
         /// its script drains — models a real adapter disconnect.
         monitor_fails: bool,
+        /// The receiving end of [`Self::monitor_feed`], which the first
+        /// `open_monitor` after it hands to its [`FakeCecMonitor`].
+        monitor_feed: Mutex<Option<Feed>>,
         /// Scripted `(osd_name, vendor_id)` the opened [`FakeCecLink`]
         /// reports; `None` = no identity.
         identity: Option<(String, Option<linux_cec::VendorId>)>,
@@ -775,6 +781,9 @@ mod fake {
         /// across opens: `None` when it holds none.
         adapter: Mutex<Option<HeldClaim>>,
     }
+
+    /// Inbound (initiator, message) pairs a test sends a monitor as it runs.
+    type Feed = mpsc::UnboundedReceiver<(LogicalAddress, Message)>;
 
     /// A log-address configuration the fake adapter holds.
     #[derive(Debug)]
@@ -795,6 +804,7 @@ mod fake {
                 ignore_wakes: 0,
                 monitor_script: Mutex::new(None),
                 monitor_fails: false,
+                monitor_feed: Mutex::new(None),
                 identity: None,
                 deny_permission: false,
                 opened_with: Mutex::new(Vec::new()),
@@ -810,6 +820,7 @@ mod fake {
                 ignore_wakes: ignored,
                 monitor_script: Mutex::new(None),
                 monitor_fails: false,
+                monitor_feed: Mutex::new(None),
                 identity: None,
                 deny_permission: false,
                 opened_with: Mutex::new(Vec::new()),
@@ -837,6 +848,7 @@ mod fake {
                 ignore_wakes: 0,
                 monitor_script: Mutex::new(Some(script.into())),
                 monitor_fails: false,
+                monitor_feed: Mutex::new(None),
                 identity: None,
                 deny_permission: false,
                 opened_with: Mutex::new(Vec::new()),
@@ -852,6 +864,7 @@ mod fake {
                 ignore_wakes: 0,
                 monitor_script: Mutex::new(None),
                 monitor_fails: false,
+                monitor_feed: Mutex::new(None),
                 identity: Some((osd_name.to_string(), vendor_id)),
                 deny_permission: false,
                 opened_with: Mutex::new(Vec::new()),
@@ -867,6 +880,7 @@ mod fake {
                 ignore_wakes: 0,
                 monitor_script: Mutex::new(None),
                 monitor_fails: false,
+                monitor_feed: Mutex::new(None),
                 identity: None,
                 deny_permission: true,
                 opened_with: Mutex::new(Vec::new()),
@@ -883,11 +897,22 @@ mod fake {
                 ignore_wakes: 0,
                 monitor_script: Mutex::new(None),
                 monitor_fails: true,
+                monitor_feed: Mutex::new(None),
                 identity: None,
                 deny_permission: false,
                 opened_with: Mutex::new(Vec::new()),
                 adapter: Mutex::new(None),
             }
+        }
+
+        /// A sender for bus traffic the next monitor handle receives, each
+        /// pair as the test sends it, once any script has run. The monitor
+        /// waits on it rather than idling, so a test can place a message
+        /// after a command and run on a paused clock.
+        pub fn monitor_feed(&self) -> mpsc::UnboundedSender<(LogicalAddress, Message)> {
+            let (tx, rx) = mpsc::unbounded_channel();
+            *self.monitor_feed.lock() = Some(rx);
+            tx
         }
 
         /// The adapter starts out holding a configuration named `osd_name`
@@ -968,18 +993,21 @@ mod fake {
             let script = self.monitor_script.lock().take().unwrap_or_default();
             Ok(Box::new(FakeCecMonitor {
                 script: Mutex::new(script),
+                feed: self.monitor_feed.lock().take().map(tokio::sync::Mutex::new),
                 fails: self.monitor_fails,
             }))
         }
     }
 
     /// Replays a fixed script of inbound (initiator, message) pairs, then
-    /// idles (yielding so the subscription task can notice its consumer
-    /// went away) — or, when `fails`, returns `ConnectionClosed` once the
-    /// script drains, modeling an adapter disconnect.
+    /// what its feed is sent, waiting on each. With no feed, or once its
+    /// sender is gone, it idles (yielding so the subscription task can
+    /// notice its consumer went away) — or, when `fails`, returns
+    /// `ConnectionClosed`, modeling an adapter disconnect.
     #[derive(Debug)]
     pub(crate) struct FakeCecMonitor {
         script: Mutex<VecDeque<(LogicalAddress, Message)>>,
+        feed: Option<tokio::sync::Mutex<Feed>>,
         fails: bool,
     }
 
@@ -987,14 +1015,19 @@ mod fake {
     impl CecMonitor for FakeCecMonitor {
         async fn recv(&self) -> Result<Option<(LogicalAddress, Message)>> {
             let next = self.script.lock().pop_front();
-            match next {
-                Some(pair) => Ok(Some(pair)),
-                None if self.fails => Err(Error::ConnectionClosed),
-                None => {
-                    tokio::task::yield_now().await;
-                    Ok(None)
-                }
+            if let Some(pair) = next {
+                return Ok(Some(pair));
             }
+            if let Some(feed) = &self.feed
+                && let Some(pair) = feed.lock().await.recv().await
+            {
+                return Ok(Some(pair));
+            }
+            if self.fails {
+                return Err(Error::ConnectionClosed);
+            }
+            tokio::task::yield_now().await;
+            Ok(None)
         }
     }
 }
