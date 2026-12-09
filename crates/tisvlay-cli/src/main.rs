@@ -14,6 +14,7 @@ mod profiles;
 mod reload;
 mod render;
 mod status;
+mod stdout;
 mod stream;
 mod tvs;
 

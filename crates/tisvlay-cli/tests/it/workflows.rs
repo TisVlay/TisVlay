@@ -24,6 +24,7 @@ struct CliDaemon {
     _directory: tempfile::TempDir,
     _stack: tisvlay_daemon::Stack,
     session: Option<tisvlay_session::SessionStack>,
+    mock: tisvlay_mock::MockHandle,
     socket: PathBuf,
     user_socket: PathBuf,
 }
@@ -32,7 +33,7 @@ impl CliDaemon {
     async fn start() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let socket = directory.path().join("daemon.sock");
-        let (connector, discovery, _handle) = tisvlay_mock::new_test_parts();
+        let (connector, discovery, mock) = tisvlay_mock::new_test_parts();
         let stack = tisvlay_daemon::serve(
             &socket,
             "test",
@@ -49,6 +50,7 @@ impl CliDaemon {
             _directory: directory,
             _stack: stack,
             session: None,
+            mock,
             socket,
             user_socket,
         }
@@ -565,6 +567,43 @@ async fn a_reader_closing_the_pipe_ends_watch_quietly() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{:?}: {stderr}", output.status);
     assert_eq!(stderr, "watching tisvlay/test/** (ctrl-c to stop)\n");
+}
+
+/// `discover --watch` prints each TV once, so after its first pass it
+/// writes nothing a closed pipe could fail: it must notice the reader
+/// leaving by itself, and stop the daemon's session on its way out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reader_closing_the_pipe_ends_discover_watch() {
+    let rig = CliDaemon::start().await;
+    rig.mock.publish_tv(tisvlay_core::DiscoveredTv::new(
+        "den",
+        "Den",
+        "mock://den",
+        "mock",
+    ));
+    let mut child = rig
+        .cli(&["discover", "--watch", "--vendor", "mock"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap()).lines();
+    let finding = tokio::time::timeout(SETTLE, stdout.next_line())
+        .await
+        .expect("no finding")
+        .unwrap()
+        .unwrap();
+    assert!(finding.contains("mock://den"), "{finding:?}");
+    // As `| head -1` does: the one TV is printed, and every later pass
+    // republishes only it.
+    drop(stdout);
+    let output = tokio::time::timeout(SETTLE, child.wait_with_output())
+        .await
+        .expect("discover --watch kept running after its reader left")
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{:?}: {stderr}", output.status);
+    assert!(stderr.ends_with("stopped\n"), "{stderr:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

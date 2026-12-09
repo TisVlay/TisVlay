@@ -27,10 +27,10 @@ pub(crate) fn interrupt() -> Result<Signal> {
 }
 
 /// Start an open-ended discovery session, stream findings, stop on
-/// ctrl-c, SIGTERM or SIGHUP (a closed terminal). `--json` emits one JSON
-/// object per finding (JSONL); the session's start and stop notes go to
-/// stderr. The session is stopped however the watch ends, a reader
-/// closing the pipe included: the daemon scans until told to stop.
+/// ctrl-c, SIGTERM or SIGHUP (a closed terminal), or when stdout's reader
+/// leaves. `--json` emits one JSON object per finding (JSONL); the
+/// session's start and stop notes go to stderr. The session is stopped
+/// however the watch ends: the daemon scans until told to stop.
 pub(crate) async fn discover_session(
     session: &Session,
     caller: &Caller,
@@ -53,6 +53,11 @@ pub(crate) async fn discover_session(
     let _ = writeln!(io::stderr(), "discovery session {id} — ctrl-c stops");
     let ours = format!("tisvlay/{site}/discovery/{id}/found/");
     let mut seen = HashSet::new();
+    // Each finding prints once and the daemon republishes them all every
+    // pass, so after the first pass no write is left to fail on a closed
+    // pipe: the reader leaving is watched for itself.
+    let reader_gone = crate::stdout::reader_gone();
+    tokio::pin!(reader_gone);
     let outcome = loop {
         tokio::select! {
             sample = sub.recv_async() => {
@@ -72,6 +77,7 @@ pub(crate) async fn discover_session(
             _ = interrupt.recv() => break Ok(()),
             _ = terminate.recv() => break Ok(()),
             _ = hangup.recv() => break Ok(()),
+            () = &mut reader_gone => break Ok(()),
         }
     };
     call::<manager::DiscoverStop>(caller, &(), &rpc::DiscoverStop { session: id }).await?;
