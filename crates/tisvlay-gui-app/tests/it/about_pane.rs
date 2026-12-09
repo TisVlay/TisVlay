@@ -180,3 +180,47 @@ fn diagnostics_button_announces_label_via_accessibility_surface() {
         "the label-found and id-found elements should be the same widget"
     );
 }
+
+/// A click on a chip that has only a tip gives it no focus, and so it
+/// reports none: the keys go on from the stop that has it, in its
+/// column.
+#[test]
+fn a_click_on_a_chip_that_only_has_a_tip_leaves_the_keys_where_they_were() {
+    use slint::ComponentHandle;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use tisvlay_gui::Nav;
+
+    use crate::support::settle;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow::new");
+    let mut components = make_synthetic_components();
+    components[0].chip = SharedString::from("v9.9.9");
+    components[0].tip = SharedString::from("The daemon's release");
+    app.set_about_components(ModelRc::new(VecModel::from(components)));
+    app.set_gui_version(SharedString::from("0.1.0"));
+    app.set_active_pane(Pane::About);
+    // Tall enough that the components' rows are in view.
+    app.window()
+        .set_size(slint::LogicalSize::new(1000.0, 1600.0));
+    app.show().expect("the testing backend shows a window");
+    app.invoke_focus_active_sidebar_item();
+    settle();
+    let nav = app.global::<Nav>();
+    let (focused, column) = (nav.get_focus_id(), nav.get_column());
+    assert_eq!(column, 0, "the keys are on the sidebar");
+
+    let chip = ElementHandle::find_by_accessible_label(&app, "v9.9.9")
+        .next()
+        .expect("the daemon's row has a chip");
+    let (at, size) = (chip.absolute_position(), chip.size());
+    let position = slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+    let button = PointerEventButton::Left;
+    app.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    app.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    settle();
+    assert_eq!(nav.get_focus_id(), focused);
+    assert_eq!(nav.get_column(), 0);
+}

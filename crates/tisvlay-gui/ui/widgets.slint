@@ -108,7 +108,12 @@ export component Focusable inherits Rectangle {
     function activate() {
         if (root.enabled) {
             // Whatever the activation opens finds its way back here.
-            root.take-anchor();
+            // Only to a control that can have focus: one that a click
+            // doesn't focus isn't the focused stop, and would report
+            // its column and row with the keys still somewhere else.
+            if (root.focusable) {
+                root.take-anchor();
+            }
             root.activated();
         }
     }
