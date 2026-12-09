@@ -6,6 +6,8 @@
   pkg-config,
   dbus,
   pipewire,
+  gettext,
+  glibcLocalesUtf8,
   makeDesktopItem,
   copyDesktopItems,
   installShellFiles,
@@ -130,14 +132,18 @@ rustPlatform.buildRustPackage (finalAttrs: {
   # build bakes that store path in, which keeps pipewire in the closure.
   buildInputs = finalAttrs.rpathLibs ++ [ pipewire ];
 
+  # gettext: the tray's test of a real catalog lookup compiles one with
+  # msgfmt, and reads it under a locale from the archive preCheck names.
   nativeCheckInputs = [
     dbus
+    gettext
   ];
 
   # The test binaries dlopen the same libraries as the shipped ones (the
   # wayland tests load libwayland-client.so), but postFixup's rpath splice
   # only reaches $out/bin, so put the set on the loader path for the tests.
   preCheck = ''
+    export LOCALE_ARCHIVE="${glibcLocalesUtf8}/lib/locale/locale-archive"
     export LD_LIBRARY_PATH="${lib.makeLibraryPath finalAttrs.rpathLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   '';
 

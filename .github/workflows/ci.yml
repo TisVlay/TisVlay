@@ -132,11 +132,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # gettext's msgfmt and a locale that isn't C: the tray's test of a
+      # real catalog lookup compiles one and reads it under en_US.UTF-8.
       - name: Libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libfontconfig1-dev
+            libfontconfig1-dev gettext locales
+          sudo locale-gen en_US.UTF-8
 
       - name: Toolchain
         run: |

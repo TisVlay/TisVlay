@@ -1,0 +1,274 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR TisVlay contributors
+# This file is distributed under the same license as the tisvlay-tray package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: tisvlay-tray\n"
+"Report-Msgid-Bugs-To: \n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: crates/tisvlay-tray/src/copy.rs
+#, rust-format
+msgid "{0} connected"
+msgstr ""
+
+#: crates/tisvlay-tray/src/copy.rs
+#, rust-format
+msgid "{0} disconnected"
+msgstr ""
+
+#: crates/tisvlay-tray/src/copy.rs
+msgid "TisVlay daemon is back online"
+msgstr ""
+
+#: crates/tisvlay-tray/src/copy.rs
+msgid "TisVlay daemon went offline"
+msgstr ""
+
+#: crates/tisvlay-tray/src/copy.rs
+msgid "TisVlay was updated"
+msgstr ""
+
+#. Translators: stands in for a TV's name where it isn't known, as in "TV paired"
+#: crates/tisvlay-tray/src/copy.rs
+msgid "TV"
+msgstr ""
+
+#: crates/tisvlay-tray/src/copy.rs
+#, rust-format
+msgid "{0} paired"
+msgstr ""
+
+#: crates/tisvlay-tray/src/copy.rs
+#, rust-format
+msgid "Pairing {0} failed"
+msgstr ""
+
+#: crates/tisvlay-tray/src/copy.rs
+#, rust-format
+msgid "Waking {0}…"
+msgstr ""
+
+#: crates/tisvlay-tray/src/copy.rs
+#, rust-format
+msgid "{0} is awake"
+msgstr ""
+
+#: crates/tisvlay-tray/src/copy.rs
+#, rust-format
+msgid "Waking {0} failed"
+msgstr ""
+
+#: crates/tisvlay-tray/src/copy.rs
+msgid "Test notification"
+msgstr ""
+
+#: crates/tisvlay-tray/src/copy.rs
+msgid "TisVlay tray notifications are working."
+msgstr ""
+
+#: crates/tisvlay-tray/src/i18n.rs crates/tisvlay-tray/src/tray.rs
+msgid "Settings"
+msgstr ""
+
+#: crates/tisvlay-tray/src/i18n.rs crates/tisvlay-tray/src/tray.rs
+msgid "Power Off"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "TisVlay [daemon offline]"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "TisVlay [version mismatch]"
+msgstr ""
+
+#. Translators: how many of the TVs are connected, as in "TisVlay [1/2]"
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "TisVlay [{0}/{1}]"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Daemon unavailable"
+msgstr ""
+
+#. Translators: a TV's name, then how its automation stands, as in "Den (Unreachable)"
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "{0} ({1})"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "waiting for its adapter"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "waiting for the network"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "not answering"
+msgstr ""
+
+#. Translators: a TV that is powered off
+#: crates/tisvlay-tray/src/tray.rs
+msgid "off"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "volume {0} (muted)"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "volume {0}"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "backlight {0}"
+msgstr ""
+
+#. Translators: a TV's name at the head of its volume and backlight lines
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "{0}:"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "No TVs configured"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Stream active"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Quit"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "Backlight: {0}"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Backlight Up (+10)"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Backlight Down (-10)"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Screen Off"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Screen On"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "Volume: {0} (muted)"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "Volume: {0}"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Volume Up (+10)"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Volume Down (-10)"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Unmute"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Mute"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Power On (Wake)"
+msgstr ""
+
+#. Translators: the TV's input, such as HDMI 1; the menu that picks it
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Input"
+msgstr ""
+
+#. Translators: the user's profile assigned to a TV, by its name
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "User: {0}"
+msgstr ""
+
+#. Translators: the system's profile assigned to a TV, by its name
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "System: {0}"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Profiles"
+msgstr ""
+
+#. Translators: the name of the profile a TV has until another is assigned
+#: crates/tisvlay-tray/src/tray.rs
+msgid "default"
+msgstr ""
+
+#. Translators: stop the profiles acting on this TV
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Unmanage"
+msgstr ""
+
+#. Translators: let the profiles act on this TV
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Manage"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Unresponsive: the last action didn't take effect"
+msgstr ""
+
+#. Translators: a TV whose automation can't reach it
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Unreachable"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Paused: a stream is live"
+msgstr ""
+
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Paused: on another input"
+msgstr ""
+
+#. Translators: a TV the profiles don't act on
+#: crates/tisvlay-tray/src/tray.rs
+msgid "Unmanaged"
+msgstr ""
+
+#. Translators: {0} and {1} are release numbers, such as 0.7.0
+#: crates/tisvlay-tray/src/tray.rs
+#, rust-format
+msgid "Version mismatch: daemon {0}, tray {1}. Log out and back in."
+msgstr ""

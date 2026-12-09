@@ -1,7 +1,14 @@
 //! `tisvlay service tray`: the tray's command line, run from the
 //! `tisvlay` binary.
 
+#![expect(
+    unsafe_code,
+    reason = "taking the message language must happen before any thread exists"
+)]
+
 use std::path::PathBuf;
+
+use tracing::{debug, info, warn};
 
 /// The tray's flags, under `tisvlay service tray`.
 #[derive(clap::Args, Debug)]
@@ -27,14 +34,22 @@ pub struct Args {
 }
 
 /// Run the tray until it exits, on a runtime of its own.
-pub fn main(args: Args) -> anyhow::Result<()> {
+///
+/// # Safety
+///
+/// No other thread may exist yet: this takes the language of the tray's
+/// text from the environment (`setlocale`), which races any other use of
+/// the process's locale or environment.
+pub unsafe fn main(args: Args) -> anyhow::Result<()> {
+    // SAFETY: the caller's guarantee, and no thread is started before this.
+    let language = unsafe { crate::i18n::init() };
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(run_tray(args))
+        .block_on(run_tray(args, language))
 }
 
-async fn run_tray(args: Args) -> anyhow::Result<()> {
+async fn run_tray(args: Args, language: std::io::Result<Option<String>>) -> anyhow::Result<()> {
     // journald when non-TTY (systemd service), stderr when interactive;
     // RUST_LOG overrides these defaults entirely (see the justfile).
     tisvlay_runtime::logging::init(
@@ -42,6 +57,15 @@ async fn run_tray(args: Args) -> anyhow::Result<()> {
         &["tisvlay_tray=info", "zbus=warn", "ksni=warn"],
         &[],
     )?;
+    match language {
+        Ok(Some(locale)) => debug!(locale, "took the language of the tray's text"),
+        Ok(None) => info!(
+            "the environment names a locale that isn't installed, so the tray's text is in English"
+        ),
+        Err(error) => {
+            warn!(%error, "couldn't bind the tray's translations, so its text is in English");
+        }
+    }
     crate::run(crate::TrayOptions {
         system_socket: args
             .socket

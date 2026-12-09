@@ -198,13 +198,14 @@ licenses-html:
 
 # --- i18n / translation catalogs ---------------------------------------
 #
-# One translatable crate today: `tisvlay-gui` (Slint UI + Rust). It owns
-# its gettext domain and `.pot` template. The tray's user-facing strings
-# (menu items, notification copy) are not gettext-wired yet — tracked in
-# docs/ideas/switchover-followups.md. docs/i18n.md has the layout and the
-# workflow, and what the first translation still needs.
+# Two gettext domains, each with its `.pot` template and per-locale `.po`
+# files under its crate's `lang/`: `tisvlay-gui` (the window: Slint UI +
+# Rust) and `tisvlay-tray`. docs/i18n.md has the layout and the workflow,
+# and what the window's first translation still needs.
 gui_lang_dir := "crates/tisvlay-gui/lang"
 gui_pot := gui_lang_dir + "/tisvlay-gui.pot"
+tray_lang_dir := "crates/tisvlay-tray/lang"
+tray_pot := tray_lang_dir + "/tisvlay-tray.pot"
 
 # A template in the form that is committed: references by file with no
 # line numbers, entries by file, unwrapped, and no creation date, so that
@@ -230,9 +231,22 @@ _i18n-gui-pot pot: && (_i18n-finish pot)
         -o {{ pot }} \
         $(find crates/tisvlay-gui/ui -name '*.slint')
 
-# Extract translatable strings into the .pot template; commit what changes.
+# The tray's template, written to `pot`. `gettext` is the only keyword:
+# the crate's own lookup, which every message goes through. A comment
+# that starts with "Translators:" above a call goes to the translator.
+[private]
+_i18n-tray-pot pot: && (_i18n-finish pot)
+    @mkdir -p "$(dirname {{ pot }})"
+    xgettext --language=Rust --keyword --keyword=gettext \
+        --add-comments=Translators: \
+        --from-code=UTF-8 --package-name=tisvlay-tray \
+        --copyright-holder='TisVlay contributors' \
+        --output={{ pot }} \
+        $(find crates/tisvlay-tray/src -name '*.rs')
+
+# Extract translatable strings into the .pot templates; commit what changes.
 [group('check')]
-i18n-extract: (_i18n-gui-pot gui_pot)
+i18n-extract: (_i18n-gui-pot gui_pot) (_i18n-tray-pot tray_pot)
 
 _i18n_check_dir := "target/i18n-check"
 
@@ -242,19 +256,23 @@ _i18n_check_dir := "target/i18n-check"
 #
 # Fail if a committed .pot template isn't what the sources give
 [group('check')]
-i18n-check: (_i18n-gui-pot _i18n_check_dir / "tisvlay-gui.pot")
-    diff -u {{ gui_pot }} {{ _i18n_check_dir }}/tisvlay-gui.pot \
-        || { echo "a template is stale: run \`just i18n-extract\` and commit it" >&2; exit 1; }
+i18n-check: (_i18n-gui-pot _i18n_check_dir / "tisvlay-gui.pot") (_i18n-tray-pot _i18n_check_dir / "tisvlay-tray.pot")
+    @for pot in {{ gui_pot }} {{ tray_pot }}; do \
+        diff -u "$pot" "{{ _i18n_check_dir }}/$(basename "$pot")" \
+            || { echo "$pot is stale: run \`just i18n-extract\` and commit it" >&2; exit 1; }; \
+    done
 
-# Merge the refreshed .pot into every existing per-locale .po file,
-# marking new entries fuzzy and obsoleting removed ones.
+# Merge the refreshed .pot templates into every existing per-locale .po
+# file, marking new entries fuzzy and obsoleting removed ones.
 [group('check')]
 i18n-update: i18n-extract
-    @for po in {{ gui_lang_dir }}/*/LC_MESSAGES/tisvlay-gui.po; do \
-        if [ -f "$po" ]; then \
-            echo "Merging {{ gui_pot }} into $po"; \
-            msgmerge --update --backup=none "$po" "{{ gui_pot }}"; \
-        fi; \
+    @for pot in {{ gui_pot }} {{ tray_pot }}; do \
+        for po in "$(dirname "$pot")"/*/LC_MESSAGES/"$(basename "$pot" .pot)".po; do \
+            if [ -f "$po" ]; then \
+                echo "Merging $pot into $po"; \
+                msgmerge --update --backup=none "$po" "$pot"; \
+            fi; \
+        done; \
     done
 
 # --- Documentation site (mdBook → Read the Docs) ------------------------

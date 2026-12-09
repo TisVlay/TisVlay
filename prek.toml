@@ -26,7 +26,7 @@ hooks = [
     { id = "actionlint", name = "actionlint", language = "system", entry = "just actionlint", files = '^(\.github/workflows/|\.config/actionlint\.yaml$)', pass_filenames = false, priority = 0 },
     { id = "zizmor", name = "zizmor", language = "system", entry = "just zizmor", files = '^\.github/', pass_filenames = false, priority = 0 },
     # Needs the dev shell's xgettext and slint-tr-extractor.
-    { id = "i18n-check", name = "i18n-check", language = "system", entry = "just i18n-check", files = "^(crates/tisvlay-gui(-app)?/|justfile$)", pass_filenames = false, priority = 0 },
+    { id = "i18n-check", name = "i18n-check", language = "system", entry = "just i18n-check", files = "^(crates/tisvlay-(tray|gui|gui-app)/|justfile$)", pass_filenames = false, priority = 0 },
     { id = "fmt", name = "fmt", language = "system", entry = "just fmt", files = '\.(rs|toml)$', pass_filenames = false, priority = 1 },
     { id = "build", name = "build", language = "system", entry = "just build", always_run = true, pass_filenames = false, priority = 2 },
     { id = "clippy", name = "clippy", language = "system", entry = "just clippy", always_run = true, pass_filenames = false, priority = 3 },
