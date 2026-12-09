@@ -2167,12 +2167,13 @@ fn register_callbacks(
                 }
                 // User picked a TV — stop the streaming discovery
                 // session AND any in-flight manual-entry MAC lookup
-                // (the user took the SSDP path, so we don't want a
-                // stale manual-lookup result landing in step 2).
-                // The wizard stays open (no reset_wizard); we only
-                // cancel the two in-flight tasks.
+                // (the user took the discovered TV, so the manual entry
+                // must not land in step 2 over it), and the spinner the
+                // lookup would have stopped. The wizard stays open (no
+                // reset_wizard); we only cancel the two in-flight tasks.
                 cancel_wizard_discovery(&ctx.discovery_cancel);
                 cancel_wizard_manual_lookup(&ctx.manual_cancel);
+                wizard.set_manual_lookup_streaming(false);
 
                 // Clear stale schema rows from a prior session so the
                 // form starts blank if the fetch is slow.
@@ -2655,15 +2656,17 @@ fn register_callbacks(
 
         // Drive the spinner + Continue-disabled gate from this
         // boolean. Cleared in the spawned task's on_ui closure right
-        // before we transition to step 2.
+        // before we transition to step 2, or by whoever cancels the
+        // lookup.
         wizard.set_manual_lookup_streaming(true);
         // Leaving step 1 — stop the streaming discovery session so
         // the daemon stops scanning while the user configures.
         cancel_wizard_discovery(&ctx.discovery_cancel);
-        // Install a fresh cancel handle so reset_wizard can drop the
-        // enrichment task if the user cancels mid-lookup. Replaces
-        // any prior sender, which drops it and cancels the prior
-        // task (same pattern as run_wizard_discovery).
+        // Install a fresh cancel handle so a cancel mid-lookup (the
+        // wizard reset, or Next on a discovered TV) ends the enrichment
+        // task before it shows its entry. Replaces any prior sender,
+        // which drops it and cancels the prior task (same pattern as
+        // run_wizard_discovery).
         let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
         *ctx.manual_cancel.lock() = Some(cancel_tx);
 
@@ -2676,6 +2679,7 @@ fn register_callbacks(
         // schema step.
         let primary_is_ip = option.primary_is_ip;
         tokio::spawn(async move {
+            let mut cancel_rx = cancel_rx;
             // The daemon bounds its own lookup and the rpc has its
             // deadline; a miss either way, like a clean miss, leaves the
             // field blank with the "MAC not detected" helper.
@@ -2683,7 +2687,9 @@ fn register_callbacks(
                 HashMap::new()
             } else {
                 tokio::select! {
-                    _ = cancel_rx => HashMap::new(),
+                    // Cancelled, or replaced by a later manual add: the
+                    // wizard has moved on and this entry isn't wanted.
+                    _ = &mut cancel_rx => return,
                     res = d.enrich_manual_entry(&vendor, &ip) => res
                         .ok()
                         .flatten()
@@ -2700,11 +2706,16 @@ fn register_callbacks(
                 hw_model: String::new(),
                 vendor_data,
             };
-            let entry_for_schema = entry.clone();
-            let vendor_for_schema = vendor.clone();
-            let ip_for_ui = ip.clone();
-            let we_for_ui = we.clone();
             on_ui(&app_weak_task, move |app| {
+                // A cancel can also land once the lookup has answered,
+                // before this runs.
+                let mut cancel_rx = cancel_rx;
+                if !matches!(
+                    cancel_rx.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                ) {
+                    return;
+                }
                 let wizard = app.global::<PairingWizard>();
                 wizard.set_manual_lookup_streaming(false);
 
@@ -2712,7 +2723,7 @@ fn register_callbacks(
                 // the Slint model so the new row participates in
                 // selection / step transitions like a discovered one.
                 let new_index = {
-                    let mut entries = we_for_ui.lock();
+                    let mut entries = we.lock();
                     entries.push(entry.clone());
                     let idx = (entries.len() - 1) as i32;
                     publish_wizard_entries(&wizard, &entries);
@@ -2721,23 +2732,28 @@ fn register_callbacks(
                 wizard.set_selected_index(new_index);
                 wizard.set_selected_vendor(SharedString::from(vendor.as_str()));
                 wizard.set_selected_vendor_name(SharedString::from(vendor_display.as_str()));
-                wizard.set_selected_address(SharedString::from(ip_for_ui.as_str()));
+                wizard.set_selected_address(SharedString::from(ip.as_str()));
                 wizard.set_selected_hw_model(SharedString::default());
-                fill_picked_tv_name(&wizard, &ip_for_ui);
+                fill_picked_tv_name(&wizard, &ip);
                 if wizard.get_system_profile().is_empty() {
                     wizard.set_system_profile(default_system_profile_display());
                 }
                 wizard.set_schema_fields(ModelRc::new(VecModel::<PairingFieldRow>::default()));
                 wizard.set_schema_valid(false);
                 wizard.set_step(2);
-            });
 
-            // Schema fetch runs after the UI transition so the form
-            // starts blank and fills in once the daemon returns.
-            // `manual_entry: true` triggers the MAC helper override
-            // when enrichment came up empty.
-            fetch_and_publish_schema(d, app_weak_task, vendor_for_schema, entry_for_schema, true)
-                .await;
+                // The schema fetch starts once the wizard shows this
+                // entry, so the form starts blank and fills in once the
+                // daemon returns. `manual_entry: true` triggers the MAC
+                // helper override when enrichment came up empty.
+                tokio::spawn(fetch_and_publish_schema(
+                    d,
+                    app.as_weak(),
+                    vendor,
+                    entry,
+                    true,
+                ));
+            });
         });
     });
 
@@ -4443,20 +4459,23 @@ mod tests {
         wait_for_ui(&bench.app, |app| shows_copied_field(app, ProfileKind::User));
     }
 
-    /// A window over a daemon with one connected mock TV: the window's
-    /// callbacks and its watch loop, sharing their reconcilers as the
-    /// window's start wires them.
-    struct TvBench {
+    /// A window over a daemon with the mock backend, its callbacks
+    /// registered on the handles the window's start gives them.
+    struct WindowBench {
         daemon: Arc<DaemonClient>,
+        session: Arc<RwLock<Option<SessionClient>>>,
+        tray: Arc<RwLock<Option<TrayClient>>>,
+        editor: ProfileEditor,
+        reconcilers: Reconcilers,
+        entries: WizardEntries,
         app: AppWindow,
         mock: tisvlay_mock::MockHandle,
-        tv: uuid::Uuid,
         _nav: nav::NavHandles,
         _stack: tisvlay_daemon::Stack,
         _directory: tempfile::TempDir,
     }
 
-    async fn tv_bench(address: &str) -> TvBench {
+    async fn window_bench() -> WindowBench {
         i_slint_backend_testing::init_integration_test_with_system_time();
         let directory = tempfile::tempdir().unwrap();
         let socket = directory.path().join("daemon.sock");
@@ -4492,29 +4511,65 @@ mod tests {
         let app = AppWindow::new().unwrap();
         let nav = nav::wire(&app, daemon.clone(), session.clone(), editor.clone());
         let reconcilers = Reconcilers::default();
+        let entries: WizardEntries = Arc::new(Mutex::new(Vec::new()));
         register_callbacks(
             &app,
             daemon.clone(),
             session.clone(),
             tray.clone(),
             reconcilers.clone(),
-            Arc::new(Mutex::new(Vec::new())),
+            entries.clone(),
             Arc::new(std::sync::atomic::AtomicU64::new(0)),
             Arc::new(Mutex::new(None)),
             Arc::new(Mutex::new(None)),
             editor.clone(),
             &nav,
         );
-        tokio::spawn(state_watch::watch(
-            daemon.clone(),
+        WindowBench {
+            daemon,
             session,
             tray,
-            reconcilers,
-            app.as_weak(),
-            Arc::new(std::sync::RwLock::new(Vec::new())),
             editor,
+            reconcilers,
+            entries,
+            app,
+            mock,
+            _nav: nav,
+            _stack: stack,
+            _directory: directory,
+        }
+    }
+
+    /// Run the event loop until what is queued on it now has run.
+    fn drain_ui(app: &AppWindow) {
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ran.clone();
+        on_ui(&app.as_weak(), move |_| {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        wait_for_ui(app, move |_| ran.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// A [`WindowBench`] with its watch loop running and one connected
+    /// mock TV at `address`, selected on the TVs pane.
+    struct TvBench {
+        window: WindowBench,
+        tv: uuid::Uuid,
+    }
+
+    async fn tv_bench(address: &str) -> TvBench {
+        let window = window_bench().await;
+        tokio::spawn(state_watch::watch(
+            window.daemon.clone(),
+            window.session.clone(),
+            window.tray.clone(),
+            window.reconcilers.clone(),
+            window.app.as_weak(),
+            Arc::new(std::sync::RwLock::new(Vec::new())),
+            window.editor.clone(),
         ));
-        let tv = daemon
+        let tv = window
+            .daemon
             .pair_tv(
                 "Den",
                 "mock",
@@ -4527,22 +4582,15 @@ mod tests {
             .await
             .unwrap()
             .id;
-        wait_for_ui(&app, |app| app.get_tvs().iter().any(|row| row.connected));
+        let app = &window.app;
+        wait_for_ui(app, |app| app.get_tvs().iter().any(|row| row.connected));
         app.set_active_pane(Pane::Tvs);
         app.set_selected_tv_index(0);
         // Room for the whole detail: a window of no size builds none of
         // it.
         app.window()
             .set_size(slint::LogicalSize::new(1280.0, 3000.0));
-        TvBench {
-            daemon,
-            app,
-            mock,
-            tv,
-            _nav: nav,
-            _stack: stack,
-            _directory: directory,
-        }
+        TvBench { window, tv }
     }
 
     /// Where the thumb of the selected TV's volume slider sits.
@@ -4569,11 +4617,11 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_failed_slider_write_gives_the_level_back_to_the_tv() {
         let bench = tv_bench("mock://slider").await;
-        let (app, tv) = (&bench.app, bench.tv.to_string());
-        bench.daemon.set_volume(bench.tv, 30).await.unwrap();
+        let (app, tv) = (&bench.window.app, bench.tv.to_string());
+        bench.window.daemon.set_volume(bench.tv, 30).await.unwrap();
         // The link drops: the daemon refuses every level from here on.
-        bench.mock.set_unreachable("mock://slider", true);
-        bench.mock.cut_link("mock://slider");
+        bench.window.mock.set_unreachable("mock://slider", true);
+        bench.window.mock.cut_link("mock://slider");
         wait_for_ui(app, |app| {
             app.get_tvs()
                 .iter()
@@ -4626,7 +4674,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn removing_the_tv_being_edited_ends_its_edit() {
         let bench = tv_bench("mock://edited").await;
-        let app = &bench.app;
+        let app = &bench.window.app;
         let edit = app.global::<EditPane>();
         edit.invoke_start(bench.tv.to_string().into());
         wait_for_ui(app, |app| {
@@ -4642,6 +4690,57 @@ mod tests {
         });
         assert!(app.get_nav_enabled());
         assert!(!edit.get_dirty());
+    }
+
+    /// Next on a discovered TV while a manual entry's lookup is still out
+    /// cancels the lookup, and a cancelled lookup leaves the wizard
+    /// alone: it neither adds its entry nor points the configure step at
+    /// it. Once with a MAC lookup to cancel, and once for a vendor with
+    /// none, whose entry is on its way to the window when Next lands.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancelled_manual_lookup_leaves_the_wizard_alone() {
+        let bench = window_bench().await;
+        let app = &bench.app;
+        let wizard = app.global::<PairingWizard>();
+        for primary_is_ip in [true, false] {
+            wizard.set_supported_vendors(ModelRc::new(VecModel::from(vec![VendorOption {
+                id: "mock".into(),
+                name: "Mock".into(),
+                primary_is_ip,
+                ..Default::default()
+            }])));
+            *bench.entries.lock() = vec![WizardEntry {
+                id: "office".into(),
+                name: "Office".into(),
+                vendor: "mock".into(),
+                address: "mock://office".into(),
+                vendor_data: HashMap::from([
+                    ("address".into(), "mock://office".into()),
+                    ("pairing".into(), "accept".into()),
+                ]),
+                ..Default::default()
+            }];
+            wizard.set_active(true);
+            wizard.set_step(1);
+            wizard.set_selected_index(0);
+            wizard.invoke_manual_ip_edited("mock://typed".into());
+            wizard.invoke_manual_add();
+            assert!(wizard.get_manual_lookup_streaming());
+            wizard.invoke_step_next();
+            assert_eq!(wizard.get_step(), 2);
+            assert!(!wizard.get_manual_lookup_streaming());
+
+            // The discovered TV's form arrives; a round trip and a turn
+            // of the event loop later, whatever the cancelled lookup
+            // meant to show would be on screen.
+            wait_for_ui(app, |app| app.global::<PairingWizard>().get_schema_valid());
+            bench.daemon.get_pairing_schema("mock").await.unwrap();
+            drain_ui(app);
+            assert_eq!(wizard.get_selected_address(), "mock://office");
+            assert_eq!(wizard.get_step(), 2);
+            assert_eq!(bench.entries.lock().len(), 1, "no manual entry was added");
+            wizard.invoke_cancel();
+        }
     }
 
     fn outcome(
