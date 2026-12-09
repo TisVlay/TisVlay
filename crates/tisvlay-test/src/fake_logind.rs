@@ -3,8 +3,9 @@
 //! Just enough of the real logind interface for the daemon's
 //! shutdown-inhibitor / prepare-for-sleep handling and the session
 //! service's lock watcher to run against a private test bus. Emits
-//! `PrepareForSleep` signals on demand, and exposes one graphical session
-//! whose `LockedHint` can be toggled (emitting `PropertiesChanged`).
+//! `PrepareForSleep` and `PrepareForShutdown` signals on demand, and
+//! exposes one graphical session whose `LockedHint` can be toggled
+//! (emitting `PropertiesChanged`).
 //!
 //! Usage:
 //!
@@ -73,6 +74,7 @@ impl FakeLogind {
         let manager = ManagerIface {
             releases: Arc::clone(&releases),
             inhibit_delay_max_usec: DEFAULT_INHIBIT_DELAY_MAX_USEC,
+            scheduled_shutdown: (String::new(), u64::MAX),
             inhibits: Vec::new(),
             sleeps: Vec::new(),
             refuse_sleep: false,
@@ -144,6 +146,20 @@ impl FakeLogind {
         ManagerIface::prepare_for_sleep(self.manager.signal_emitter(), start).await
     }
 
+    /// Set the kind `ScheduledShutdown` reads (`reboot`, `poweroff`, …),
+    /// as logind does when a shutdown begins: without a
+    /// `PropertiesChanged` carrying it. Only a fresh read sees it.
+    pub async fn set_scheduled_shutdown(&self, kind: &str) {
+        self.manager.get_mut().await.scheduled_shutdown = (kind.to_string(), 0);
+    }
+
+    /// Emit `PrepareForShutdown(start)` on the bus.
+    #[instrument(skip(self))]
+    pub async fn emit_prepare_for_shutdown(&self, start: bool) -> zbus::Result<()> {
+        debug!(start, "fake logind emitting PrepareForShutdown");
+        ManagerIface::prepare_for_shutdown(self.manager.signal_emitter(), start).await
+    }
+
     /// Set the graphical session's `LockedHint`, emitting the
     /// `PropertiesChanged` the lock watcher follows. Toggling before the
     /// watcher subscribes leaves the value for its `GetActive`-style seed.
@@ -164,6 +180,8 @@ const DEFAULT_INHIBIT_DELAY_MAX_USEC: u64 = 5_000_000;
 pub(crate) struct ManagerIface {
     releases: Arc<Mutex<Vec<Instant>>>,
     inhibit_delay_max_usec: u64,
+    /// `(type, usec)`; logind's idle value is an empty type at `u64::MAX`.
+    scheduled_shutdown: (String, u64),
     inhibits: Vec<String>,
     sleeps: Vec<String>,
     refuse_sleep: bool,
@@ -227,6 +245,13 @@ impl ManagerIface {
         self.inhibit_delay_max_usec
     }
 
+    /// The shutdown under way, or the idle value. Its changes are never
+    /// announced.
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn scheduled_shutdown(&self) -> (String, u64) {
+        self.scheduled_shutdown.clone()
+    }
+
     /// The lock watcher's hydration source: one graphical session owned by
     /// this (the test) process's uid, so the own-uid filter admits it.
     async fn list_sessions(&self) -> Vec<(String, u32, String, String, OwnedObjectPath)> {
@@ -240,6 +265,9 @@ impl ManagerIface {
 
     #[zbus(signal)]
     async fn prepare_for_sleep(emitter: &SignalEmitter<'_>, start: bool) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn prepare_for_shutdown(emitter: &SignalEmitter<'_>, start: bool) -> zbus::Result<()>;
 }
 
 /// One graphical `login1.Session` with a toggleable `LockedHint`.
