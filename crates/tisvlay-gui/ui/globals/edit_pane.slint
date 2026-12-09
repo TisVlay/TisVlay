@@ -57,6 +57,19 @@ export global EditPane {
         self.cancel-tick += 1;
     }
 
+    /// The draft would be lost by showing `uuid` (another TV, or none
+    /// with an empty one): leaving the edited TV asks first.
+    public pure function asks-to-leave(uuid: string) -> bool {
+        return self.tv-uuid != "" && self.tv-uuid != uuid && self.dirty;
+    }
+
+    /// The selection moved off the edited TV with changes in the draft:
+    /// the shell put it back, and the TVs pane asks whether to discard
+    /// them. `leave-for` is the TV the selection moved to (empty for
+    /// none), selected once the draft is discarded.
+    in-out property <bool> leaving;
+    in-out property <string> leave-for;
+
     /// Begin an edit session for the given TV. Rust prefetches
     /// the get-config rpc, populates `name` + `fields` from the
     /// vendor's `config_schema`, and sets `tv-uuid` last so the

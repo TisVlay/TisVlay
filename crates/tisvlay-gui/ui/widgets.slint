@@ -2387,24 +2387,39 @@ export component ConfirmDialog inherits Rectangle {
     /// dialog represents a non-actionable state (e.g. delete blocked
     /// because the profile is in use; the user can only Cancel).
     in property <bool> confirm-enabled: true;
+    /// The stop that takes focus on close in place of the opener, by its
+    /// `accessible-id`: for an answer that moves the selection out from
+    /// under the opener. Read as the dialog closes.
+    in property <string> return-to;
     callback confirmed();
     callback cancelled();
 
     // Modal to the keyboard: opening focuses Cancel, the safe choice,
     // Escape cancels, Tab and Shift+Tab cycle the two buttons (Confirm
     // only while enabled), and closing puts focus back on the opener,
-    // through its anchor (`Nav`).
+    // through its anchor (`Nav`), or on `return-to`.
     property <int> opener-anchor;
     property <string> opener-id;
     property <int> opener-column;
+    function take-focus() {
+        root.opener-anchor = Nav.focus-seq;
+        root.opener-id = Nav.focus-id;
+        root.opener-column = Nav.column;
+        cancel-button.focus();
+    }
     changed open => {
         if (root.open) {
-            root.opener-anchor = Nav.focus-seq;
-            root.opener-id = Nav.focus-id;
-            root.opener-column = Nav.column;
-            cancel-button.focus();
+            root.take-focus();
+        } else if (root.return-to != "") {
+            Nav.request-anchor(-1, root.return-to, root.opener-column);
         } else {
             Nav.request-anchor(root.opener-anchor, root.opener-id, root.opener-column);
+        }
+    }
+    // A dialog already open as its pane is created sees no change.
+    init => {
+        if (root.open) {
+            root.take-focus();
         }
     }
     function cycle(forward: bool) {

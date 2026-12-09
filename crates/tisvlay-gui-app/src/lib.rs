@@ -3690,6 +3690,8 @@ mod tests {
             vendor: "mock".into(),
             ..Default::default()
         }])));
+        // An edit opens on the TV shown.
+        app.set_selected_tv_index(0);
         let edit = app.global::<EditPane>();
         edit.invoke_start(tv.to_string().into());
         wait_for_ui(&app, |app| {

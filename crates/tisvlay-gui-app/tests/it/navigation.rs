@@ -2338,32 +2338,221 @@ fn escape_on_another_pane_leaves_a_tv_edit_out_of_sight_alone() {
     );
 }
 
-#[test]
-fn escape_on_another_tv_leaves_an_edit_out_of_sight_alone() {
-    i_slint_backend_testing::init_no_event_loop();
+/// Two TVs with an edit open on the first, which is selected, and a
+/// `cancel` that ends the edit as Rust's does. Returns the count of
+/// cancels.
+fn boot_two_tvs_editing_the_first(dirty: bool) -> (AppWindow, Rc<RefCell<usize>>) {
     let app = boot_tvs(&["tv-1", "tv-2"]);
     bind_key_router(&app);
+    app.set_selected_tv_index(0);
     let edit = app.global::<EditPane>();
+    let cancels = counter();
+    let sink = cancels.clone();
+    let weak = app.as_weak();
+    edit.on_cancel(move || {
+        *sink.borrow_mut() += 1;
+        if let Some(app) = weak.upgrade() {
+            let edit = app.global::<EditPane>();
+            edit.set_tv_uuid(SharedString::default());
+            edit.set_dirty(false);
+        }
+    });
     edit.set_name(SharedString::from("TV tv-1"));
     edit.set_tv_uuid(SharedString::from("tv-1"));
-    // The edit stays open on tv-1 while tv-2's detail shows in its place.
-    app.set_selected_tv_index(1);
-    assert!(tab_to(&app, "tvs-row-tv-2"), "Tab reaches the selected row");
-    press(&app, Key::Escape);
-    assert_eq!(
-        edit.get_cancel_tick(),
-        0,
-        "Escape on tv-2 doesn't cancel the edit it can't see"
-    );
-    assert!(
-        ring_on(&app, "sidebar-tvs"),
-        "it walks the list shown, out to the sidebar"
-    );
+    edit.set_dirty(dirty);
+    settle();
+    (app, cancels)
+}
 
-    // Back on the edited TV, the edit and its Escape show again.
+/// Each way the selection leaves the edited TV, by name.
+fn selection_moves() -> Vec<(&'static str, fn(&AppWindow))> {
+    vec![
+        ("Down on the list", |app| {
+            assert!(tab_to(app, "tvs-row-tv-1"), "Tab reaches the edited row");
+            press(app, Key::DownArrow);
+        }),
+        ("a click on the other row", |app| {
+            find_by_accessible_id(app, "tvs-row-tv-2")
+                .expect("the other TV's row renders")
+                .mock_single_click(PointerEventButton::Left);
+            settle();
+        }),
+        ("the index set from Rust", |app| {
+            app.set_selected_tv_index(1);
+            settle();
+        }),
+        ("the selection cleared from Rust", |app| {
+            app.set_selected_tv_index(-1);
+            settle();
+        }),
+    ]
+}
+
+#[test]
+fn selecting_another_tv_cancels_a_clean_edit() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (how, select) in selection_moves() {
+        let (app, cancels) = boot_two_tvs_editing_the_first(false);
+        select(&app);
+        assert_eq!(*cancels.borrow(), 1, "{how} cancels the clean edit");
+        assert!(
+            app.global::<EditPane>().get_tv_uuid().is_empty(),
+            "{how}: no edit is left open behind the selection"
+        );
+        assert_ne!(app.get_selected_tv_index(), 0, "{how}: the selection moved");
+        assert!(
+            !app.global::<EditPane>().get_leaving(),
+            "{how}: nothing to ask about"
+        );
+    }
+}
+
+#[test]
+fn selecting_another_tv_with_changes_asks_and_declining_keeps_the_edit() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (how, select) in selection_moves() {
+        let (app, cancels) = boot_two_tvs_editing_the_first(true);
+        let edit = app.global::<EditPane>();
+        select(&app);
+        assert!(edit.get_leaving(), "{how} asks before discarding");
+        assert_eq!(*cancels.borrow(), 0, "{how}: nothing is discarded yet");
+        assert_eq!(
+            app.get_selected_tv_index(),
+            0,
+            "{how}: the selection is back on the edited TV"
+        );
+
+        // Declining keeps the edit, on its TV, with focus on that TV's
+        // row: not on the row that asked, which would select it again.
+        app.global::<Nav>().set_focus_visible(true);
+        settle();
+        assert!(ring_on(&app, "dialog-cancel"), "{how}: Cancel has focus");
+        // A landing asked for meanwhile (a click-through's, the list's)
+        // leaves the focus with the question.
+        for column in [2, 1] {
+            app.global::<Nav>().invoke_request_column(column);
+            settle();
+            assert!(
+                ring_on(&app, "dialog-cancel"),
+                "{how}: a request for column {column} leaves the confirm its focus"
+            );
+        }
+        press(&app, Key::Escape);
+        assert!(!edit.get_leaving(), "{how}: the question is answered");
+        assert_eq!(*cancels.borrow(), 0, "{how}: declining discards nothing");
+        assert_eq!(edit.get_tv_uuid(), "tv-1", "{how}: the edit stays open");
+        assert!(edit.get_dirty(), "{how}: with its changes");
+        assert_eq!(app.get_selected_tv_index(), 0, "{how}: on its TV");
+        assert!(
+            ring_on(&app, "tvs-row-tv-1"),
+            "{how}: focus is on the edited TV's row"
+        );
+    }
+}
+
+#[test]
+fn discarding_an_edits_changes_selects_the_tv_asked_for() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, cancels) = boot_two_tvs_editing_the_first(true);
+    let edit = app.global::<EditPane>();
+    assert!(tab_to(&app, "tvs-row-tv-1"), "Tab reaches the edited row");
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "dialog-cancel"), "Down asks first");
+    press(&app, Key::RightArrow);
+    press(&app, Key::Return);
+    assert_eq!(*cancels.borrow(), 1, "Discard cancels the edit");
+    assert!(edit.get_tv_uuid().is_empty());
+    assert_eq!(
+        app.get_selected_tv_index(),
+        1,
+        "and selects the TV asked for"
+    );
+    assert!(ring_on(&app, "tvs-row-tv-2"), "with focus on its row");
+    // Nothing is left to ask about: the list steps freely again.
+    press(&app, Key::UpArrow);
+    assert_eq!(app.get_selected_tv_index(), 0);
+    assert!(ring_on(&app, "tvs-row-tv-1"));
+    assert_eq!(*cancels.borrow(), 1);
+}
+
+/// The sidebar's TV rows select from any pane. With an edit's changes
+/// at stake the TVs pane comes up on the edited TV, its discard confirm
+/// open as the pane is created and holding the focus.
+#[test]
+fn a_sidebar_tv_picked_from_another_pane_asks_on_the_edited_tv() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_daemon_available(true);
+    let rows: Vec<TvViewModel> = ["tv-1", "tv-2"]
+        .iter()
+        .map(|uuid| TvViewModel {
+            uuid: SharedString::from(*uuid),
+            name: SharedString::from(format!("TV {uuid}")),
+            connected: true,
+            managed: true,
+            ..Default::default()
+        })
+        .collect();
+    app.set_tvs(ModelRc::new(VecModel::from(rows)));
     app.set_selected_tv_index(0);
-    press(&app, Key::Escape);
-    assert_eq!(edit.get_cancel_tick(), 1);
+    app.set_active_pane(Pane::Tvs);
+    bind_key_router(&app);
+    record_navigation(&app);
+    let edit = app.global::<EditPane>();
+    let cancels = counter();
+    let sink = cancels.clone();
+    let weak = app.as_weak();
+    edit.on_cancel(move || {
+        *sink.borrow_mut() += 1;
+        if let Some(app) = weak.upgrade() {
+            let edit = app.global::<EditPane>();
+            edit.set_tv_uuid(SharedString::default());
+            edit.set_dirty(false);
+        }
+    });
+    edit.set_tv_uuid(SharedString::from("tv-1"));
+    edit.set_dirty(true);
+    app.set_active_pane(Pane::Profiles);
+    settle();
+
+    find_by_accessible_id(&app, "sidebar-tv-tv-2")
+        .expect("the sidebar's row for the other TV renders")
+        .mock_single_click(PointerEventButton::Left);
+    settle();
+    assert_eq!(app.get_active_pane(), Pane::Tvs);
+    assert_eq!(
+        app.get_selected_tv_index(),
+        0,
+        "the pane shows the edited TV"
+    );
+    assert_eq!(*cancels.borrow(), 0);
+    app.global::<Nav>().set_focus_visible(true);
+    settle();
+    assert!(
+        ring_on(&app, "dialog-cancel"),
+        "the discard confirm holds the focus"
+    );
+    press(&app, Key::RightArrow);
+    press(&app, Key::Return);
+    assert_eq!(*cancels.borrow(), 1, "Discard cancels the edit");
+    assert_eq!(app.get_selected_tv_index(), 1, "and selects the TV picked");
+}
+
+/// An edit's form loads in the background: one that arrives for a TV the
+/// selection has left opens nothing.
+#[test]
+fn an_edit_that_opens_on_a_tv_no_longer_selected_is_cancelled() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, cancels) = boot_two_tvs_editing_the_first(false);
+    let edit = app.global::<EditPane>();
+    edit.set_tv_uuid(SharedString::default());
+    app.set_selected_tv_index(1);
+    settle();
+    assert_eq!(*cancels.borrow(), 0);
+    edit.set_tv_uuid(SharedString::from("tv-1"));
+    settle();
+    assert_eq!(*cancels.borrow(), 1);
+    assert!(edit.get_tv_uuid().is_empty());
 }
 
 #[test]
