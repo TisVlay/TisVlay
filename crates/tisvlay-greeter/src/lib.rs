@@ -51,8 +51,11 @@ fn next_notify(transition: IdleTransition, last_sent: Option<bool>) -> Option<bo
 /// doesn't strand it dark — regardless of the idle timer. It then follows
 /// the daemon's greeter timeout, which moves with the TVs' inputs: a
 /// non-zero value registers the idle watch, a change re-registers it, and
-/// `0` drops it. Each edge is forwarded until the compositor disconnects
-/// (greeter session ended), which is a clean exit.
+/// `0` drops it. Each edge is forwarded until the watch ends. With the
+/// login screen in use that is the greeter session ending, a clean exit.
+/// With it idle, the TVs this greeter blanked would have nothing left to
+/// light them, so that is a failed one: the unit restarts the greeter, and
+/// the new one's startup `{idle: false}` lights them.
 pub async fn run(socket: &Path, site: &str) -> Result<()> {
     run_with_watch(socket, site, |timeout, sender| async move {
         connect_idle_watch(timeout, &sender).await
@@ -164,6 +167,16 @@ where
             }
             transition = next_transition(&mut watch) => {
                 let Some((_tag, transition)) = transition else {
+                    // Idle was this greeter's last word, and its watch is
+                    // gone: nobody is left to say the resume. The watch can
+                    // end by itself (the transport gives up on a failed
+                    // call, the compositor's socket errors), and a fresh one
+                    // starts out not idle, so the way back to a lit panel
+                    // is a fresh greeter. At a login from an idle screen
+                    // systemd is stopping this unit anyway.
+                    if last_sent == Some(true) {
+                        anyhow::bail!("greeter idle watch ended while the login screen was idle");
+                    }
                     // The compositor socket closed — normally the greeter
                     // session ending at login, where systemd is already
                     // stopping this unit.
@@ -583,6 +596,37 @@ mod tests {
             tokio::time::timeout(Duration::from_millis(100), subscriber.recv_async())
                 .await
                 .is_err()
+        );
+    }
+
+    /// A watch that ends after reporting idle leaves the TVs dark with no
+    /// one to report the resume: the greeter fails, for its unit to restart
+    /// it, instead of exiting cleanly as it does from a screen in use.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_watch_that_ends_while_idle_is_a_failed_exit() {
+        let wire = Wire::new().await;
+        let timeout = wire.timeout().await;
+        timeout.put(r#"{"seconds":2}"#).await.unwrap();
+        let subscriber = wire
+            .router
+            .declare_subscriber(keys::greeter_idle("test"))
+            .await
+            .unwrap();
+        let (task, mut attachments) = wire.spawn();
+        let (_, sender) = next_attach(&mut attachments).await;
+        assert_eq!(next_idle(&subscriber).await, json!({"idle": false}));
+        sender.send((0, IdleTransition::Idled)).unwrap();
+        assert_eq!(next_idle(&subscriber).await, json!({"idle": true}));
+        drop(sender);
+        let error = tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("while the login screen was idle")
         );
     }
 

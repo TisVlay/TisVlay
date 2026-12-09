@@ -19,7 +19,8 @@ Type=simple
 ExecStart=/usr/bin/tisvlay service greeter --socket /run/tisvlay/zenoh.sock
 SyslogIdentifier=tisvlay-greeter
 # on-failure (not always): a clean exit — compositor disconnect at login —
-# must not restart-loop.
+# must not restart-loop. An idle watch that ends while the login screen is idle
+# is a failure: the restarted client lights the TV it had blanked.
 Restart=on-failure
 RestartSec=5
 
