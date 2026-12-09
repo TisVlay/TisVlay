@@ -148,11 +148,10 @@ impl MockConnection {
     fn mutate_and_push(&self, f: impl FnOnce(&mut TvState)) {
         push_state(&self.state, &self.subscription_tx, f);
     }
-}
 
-impl Drop for MockConnection {
     /// Remove this connection's shared-state registrations, so its
-    /// subscription stream ends with it.
+    /// state and event streams end: on `close`, and on drop for a
+    /// connection that was never closed.
     ///
     /// Without this, the sender registered in
     /// `shared.subscription_txs` during `subscribe_state` would
@@ -165,7 +164,8 @@ impl Drop for MockConnection {
     ///
     /// Only its own: a redial may already have registered the next
     /// connection to the same address, whose stream must stay open.
-    fn drop(&mut self) {
+    /// A second call finds nothing left of its own to remove.
+    fn deregister(&self) {
         let mut shared = self.shared.lock();
         if shared
             .live_states
@@ -192,6 +192,12 @@ impl Drop for MockConnection {
         {
             txs.retain(|tx| !tx.same_channel(&own));
         }
+    }
+}
+
+impl Drop for MockConnection {
+    fn drop(&mut self) {
+        self.deregister();
     }
 }
 
@@ -235,6 +241,9 @@ impl TvConnection for MockConnection {
 
     async fn close(&mut self) -> Result<()> {
         self.connected = false;
+        // Before the weak sender goes: it is how the connection finds
+        // its own strong one in the shared state.
+        self.deregister();
         self.subscription_tx = None;
         Ok(())
     }

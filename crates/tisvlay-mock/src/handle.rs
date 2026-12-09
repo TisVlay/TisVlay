@@ -579,6 +579,46 @@ mod tests {
         assert!(states.recv().await.is_none(), "a cut ends the stream");
     }
 
+    /// A close takes the connection's registrations as a drop does: its
+    /// streams end there, and no sender of its stays in the shared state
+    /// for an injection to push to. A successor's are left alone.
+    #[tokio::test]
+    async fn a_closed_connection_ends_its_streams_and_keeps_no_sender() {
+        use tokio::sync::mpsc::error::TryRecvError;
+
+        let (connector, _discovery, handle) = new_test_parts();
+        let cfg = vendor_config("mock://closed");
+
+        let mut old = connector.connect(&cfg).await.expect("first connect");
+        let mut old_states = old.subscribe_state().await.expect("subscribe");
+        let mut old_events = old.subscribe_events().await.expect("subscribe");
+        old_states.recv().await.expect("the initial snapshot");
+        let mut new = connector.connect(&cfg).await.expect("second connect");
+        let mut states = new.subscribe_state().await.expect("subscribe");
+        let _events = new.subscribe_events().await.expect("subscribe");
+        states.recv().await.expect("the initial snapshot");
+
+        old.close().await.expect("close");
+        assert!(
+            matches!(old_states.try_recv(), Err(TryRecvError::Disconnected)),
+            "a close ends the state stream"
+        );
+        assert!(
+            matches!(old_events.try_recv(), Err(TryRecvError::Disconnected)),
+            "a close ends the event stream"
+        );
+        drop(old);
+        {
+            let shared = handle.state.lock();
+            assert_eq!(shared.subscription_txs["mock://closed"].len(), 1);
+            assert_eq!(shared.event_txs["mock://closed"].len(), 1);
+        }
+
+        handle.inject_power_state("mock://closed", PowerState::ScreenOff);
+        let pushed = states.recv().await.expect("the successor's stream is open");
+        assert_eq!(pushed.power_state, PowerState::ScreenOff);
+    }
+
     /// The override survives reconnects — drops the first connection,
     /// opens a second, and the new one still picks up the override.
     /// Models the LG firmware quirk where `power_on` reconnects but
