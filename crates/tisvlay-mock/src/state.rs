@@ -54,8 +54,9 @@ pub(crate) struct MockState {
     /// Pre-seeded pairing outcomes keyed by TV ID. When
     /// `MockConnector::start_pairing()` runs for a TV whose ID is in
     /// this map, the outcome is consumed and drives the pairing
-    /// state machine. If no outcome is set, pairing waits for an
-    /// explicit `simulate_user_*` call via the handle.
+    /// state machine. If no outcome is set by then, the session waits
+    /// to be cancelled, or completes on a submitted input: a
+    /// `simulate_user_*` call made after it started seeds the next one.
     pub(crate) pairing_outcomes: HashMap<String, PairingOutcome>,
 
     /// Hardware identities pre-seeded by tests, keyed by the mock TV

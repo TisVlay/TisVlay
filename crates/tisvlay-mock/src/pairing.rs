@@ -52,8 +52,9 @@ pub(crate) enum PairingOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PairingShorthand {
-    /// Leave pairing control to the test handle; no pre-seeded outcome.
-    /// (Default if the config key is absent.)
+    /// No outcome of its own: a session takes the one a test seeded
+    /// through the handle before it started, and with none waits to be
+    /// cancelled. (Default if the config key is absent.)
     #[default]
     Manual,
     /// Auto-accept pairing when `start_pairing()` is called.
