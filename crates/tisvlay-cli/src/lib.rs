@@ -396,7 +396,8 @@ pub enum SystemProfileCmd {
         /// The copy's name.
         name: String,
     },
-    /// Delete a profile (assignments referring to it fall back to default).
+    /// Delete a profile; refused while a TV is assigned to it
+    /// (`system-profile <TV> --clear` unassigns).
     Delete {
         /// The profile's UUID (`tisvlay profile … list` shows it).
         #[arg(add = system_profile_completions())]
@@ -435,7 +436,8 @@ pub enum UserProfileCmd {
         /// The copy's name.
         name: String,
     },
-    /// Delete a profile (assignments referring to it fall back to default).
+    /// Delete a profile; refused while a TV is assigned to it
+    /// (`user-profile <TV> --clear` unassigns).
     Delete {
         /// The profile's UUID (`tisvlay profile … list` shows it).
         #[arg(add = user_profile_completions())]
