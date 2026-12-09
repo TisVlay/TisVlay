@@ -252,6 +252,9 @@ export component AppWindow inherits Window {
     // column it was in, where the pane picks the stop.
     public function restore-focus() {
         if (Nav.column == 0) {
+            // Whatever lost it on the rail, no TV row has focus now: one
+            // destroyed with it never said so.
+            root.rail-tv-focused = -1;
             root.focus-active-sidebar-item();
         } else {
             Nav.focus-visible = true;
@@ -336,6 +339,12 @@ export component AppWindow inherits Window {
         }
     }
     function rail-step(forward: bool) -> bool {
+        // A TV row destroyed with focus (its TV removed, the list
+        // emptied with the daemon gone) never said it lost it: focus on
+        // another of the rail's stops says so for it.
+        if (reload.focused || root.focused-pane-index() >= 0) {
+            root.rail-tv-focused = -1;
+        }
         if (reload.focused) {
             if (!forward) {
                 root.rail-tv-go(root.tvs.length - 1, false);

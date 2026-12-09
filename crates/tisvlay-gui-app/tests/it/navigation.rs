@@ -2610,6 +2610,77 @@ fn the_sidebars_tv_rows_are_on_the_rail_and_open_their_tv() {
     assert_eq!(app.get_selected_tv_index(), 2);
 }
 
+/// A sidebar TV row that goes away with focus on it (its TV removed,
+/// the list emptied with the daemon gone) leaves the rail as it is
+/// without it: the rows that come back have their Tab stop, and the
+/// arrows step from the item focus was put on.
+#[test]
+fn a_sidebar_tv_row_gone_under_focus_leaves_the_rail_whole() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_daemon_available(true);
+    let tv = |uuid: &str, managed: bool| TvViewModel {
+        uuid: SharedString::from(uuid),
+        name: SharedString::from(format!("TV {uuid}")),
+        connected: true,
+        managed,
+        automation: SharedString::from(if managed { "automated" } else { "unmanaged" }),
+        ..Default::default()
+    };
+    app.set_tvs(ModelRc::new(VecModel::from(vec![tv("tv-1", true)])));
+    app.set_tvs_first_managed(0);
+    app.set_active_pane(Pane::Settings);
+    bind_key_router(&app);
+    let _navigated = record_navigation(&app);
+    let set_rows = |rows: Vec<TvViewModel>, first_managed: i32| {
+        let tvs = app.get_tvs();
+        let model = tvs
+            .as_any()
+            .downcast_ref::<VecModel<TvViewModel>>()
+            .expect("the test's own VecModel");
+        while model.row_count() > 0 {
+            model.remove(model.row_count() - 1);
+        }
+        for row in rows {
+            model.push(row);
+        }
+        app.set_tvs_first_managed(first_managed);
+        settle();
+    };
+
+    press(&app, Key::Tab);
+    press(&app, Key::Tab);
+    assert!(ring_on(&app, "sidebar-tv-tv-1"));
+
+    // The TVs go, the focused row with them: the next key finds nothing
+    // focused, and the shell puts focus back on the active item.
+    set_rows(Vec::new(), -1);
+    let seen = key_seen(&app);
+    press(&app, Key::DownArrow);
+    assert!(recover_if_unhandled(&app, seen));
+    assert!(ring_on(&app, "sidebar-settings"));
+    // They come back with the first managed TV in another place: its
+    // row is the rows' Tab stop, not the place the lost row had.
+    set_rows(vec![tv("tv-2", false), tv("tv-3", true)], 1);
+    press(&app, Key::Tab);
+    assert!(
+        ring_on(&app, "sidebar-tv-tv-3"),
+        "Tab reaches the first managed TV's row"
+    );
+
+    // Gone again, and this time focus is placed without the recovery,
+    // as a dialog closing over the sidebar places it.
+    set_rows(Vec::new(), -1);
+    app.global::<Nav>().invoke_request_column(0);
+    settle();
+    assert!(ring_on(&app, "sidebar-settings"));
+    press(&app, Key::UpArrow);
+    assert!(
+        ring_on(&app, "sidebar-profiles"),
+        "Up steps to the item above, not from the row that is gone"
+    );
+}
+
 #[test]
 fn the_rail_stops_at_both_ends_and_the_couch_cycle_wraps() {
     i_slint_backend_testing::init_no_event_loop();
