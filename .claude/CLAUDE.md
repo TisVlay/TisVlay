@@ -16,7 +16,7 @@ Architecture (since v0.3.0): a **bevy_ecs world** holds all daemon state machine
 ## What's Next
 
 - **Cutting a release:** [packaging/README.md](../packaging/README.md) § Release checklist. The bump runs locally (`just release-bump` on a branch, merged as `chore(release): X.Y.Z`), then a `v*` tag builds the signed packages, and approving `publish-crates` publishes the three `publish = true` crates (core, protocol and the `tisvlay` SDK) through crates.io trusted publishing. The release-PR workflow stays off: its PRs wouldn't trigger CI without a GitHub App token.
-- **Follow-ups:** docs/ideas/switchover-followups.md (IPC performance harness, tray gettext), docs/ideas/automation-followups.md (a failed wake as unreachable, a notification for a state), docs/ideas/screencast-detection-coverage.md (no desktop-agnostic signal exists; options for GNOME and others).
+- **Follow-ups:** docs/ideas/switchover-followups.md (IPC performance harness, tray gettext), docs/ideas/automation-followups.md (an in-place wake nothing answers, the notification's longer blips), docs/ideas/screencast-detection-coverage.md (no desktop-agnostic signal exists; options for GNOME and others).
 
 ## Current Project Structure
 
@@ -55,7 +55,8 @@ tisvlay/
 │   │                             # logind lock/unlock, wayland and Mutter idle
 │   ├── tisvlay-greeter/           # Login-greeter idle client (ext-idle-notify → greeter/idle)
 │   ├── tisvlay-tray/              # ksni tray over the SDK clients + desktop notifications
-│   │                             # (notify.rs: settings service on the user socket)
+│   │                             # (notify.rs: settings service on the user socket;
+│   │                             # news.rs: what it tells of a TV's automation)
 │   │                             # badge.rs: its icon, menu rows and notification icons, composed
 │   │                             # with a mark for how the TVs' automation stands
 │   ├── tisvlay/                   # Client SDK: DaemonClient/SessionClient/TrayClient +

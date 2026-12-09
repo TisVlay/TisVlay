@@ -170,3 +170,8 @@ Three reviews of the baseline (design soundness, whether the claims about the co
 15. **The wait for the first redial is as long as that dial takes:** for an LG, its connect timeout at most (5 s), less when the network refuses at once. A drop longer than that shows a notification that the next redial withdraws. No constant of this change's own is involved.
 16. **Known false alarms, inherited from the outage:** a TV that put itself in standby while the PC slept with the link up drops unannounced on wake and reads Unreachable, and now notifies.
 17. **A TV not yet seen connected doesn't notify,** so a TV unplugged before the daemon started is never told of.
+
+## Deviations
+
+- The SDK's `NotificationCategory::key` became public, for the window's update test to iterate the categories.
+- `just docs-screenshots` redrew the Settings page for the new switch. It also redrew three pictures this change doesn't touch (the two Profiles pages and the wizard's discovery step), which were left as committed.

@@ -60,8 +60,8 @@ With no route to the TV the dial gate defers and nothing is sent. On a foreign n
 
 ## A warning for a long outage
 
-Nothing tells the user a managed TV has been unreachable for a long time. `event/connect-failed` reports only the first three attempts of a streak and has no consumer; the tray's notifications cover wake failures.
+The tray notifies when a TV becomes unreachable, once, when the first redial fails ([architecture.md § Clients](../architecture.md#clients)); nothing says an outage has lasted a long time. `event/connect-failed` reports only the first three attempts of a streak and has no consumer.
 
-**Path:** a tray notification when a managed TV's link has been down past a threshold while the desk is in use, with the threshold as a tray setting.
+**Path:** a second tray notification when a managed TV's link has been down past a threshold while the desk is in use, with the threshold as a tray setting.
 
 **Why deferred:** a new user-facing feature with a setting, not part of a fix.

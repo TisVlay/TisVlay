@@ -104,7 +104,7 @@ While a stream has any TV armed, the menu shows a read-only **Stream active** li
 
 ## Notifications
 
-The tray shows desktop notifications for changes that happen while it's running (not for the state it finds when it starts). Each has the tray's display for its icon, with a mark for what happened: a plug for a connection, a link for pairing, a power sign for a wake, in green when it went well and red when it didn't. Each category can be switched on or off under **Settings → NOTIFY ME ABOUT**, and all are on by default:
+The tray shows desktop notifications for changes that happen while it's running (not for the state it finds when it starts). Each has the tray's display for its icon, with a mark for what happened: a plug for a connection, a link for pairing, a power sign for a wake, in green when it went well and red when it didn't, and the mark of the state for a TV's automation. Each category can be switched on or off under **Settings → NOTIFY ME ABOUT**, and all are on by default:
 
 | Setting | Notifies you when |
 |---------|-------------------|
@@ -112,6 +112,14 @@ The tray shows desktop notifications for changes that happen while it's running 
 | **Pairing outcome** | pairing or re-pairing completes or fails |
 | **Wake outcome** | a wake from standby starts, succeeds, or fails |
 | **Daemon offline** | the TisVlay service goes offline or comes back, or was upgraded to a release the tray can't talk to until you log in again |
+| **TV automation** | a TV becomes [Unreachable or Unresponsive](./automation.md#how-a-tvs-automation-stands) |
+
+The **TV automation** notification is about a state, so it behaves a little differently: it shows once for as long as the TV stays that way, and it's taken back when the TV recovers. It leaves out what would only be noise:
+
+- a TV that reconnects at the first try after its connection dropped;
+- a TV waiting for this computer's own network or adapter, as while the network comes up after the PC wakes;
+- trouble that began while the automation was [Paused](./automation.md#how-a-tvs-automation-stands) or the TV unmanaged;
+- a TV the tray hasn't seen connected yet since it, or the TisVlay service, started.
 
 <details>
 <summary>Starting the app from a terminal</summary>
