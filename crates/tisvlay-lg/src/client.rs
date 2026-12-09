@@ -610,13 +610,17 @@ impl WebOsClient {
             .command(notification::CREATE_ALERT, alert_payload)
             .await?;
 
-        // Close the alert to avoid showing a prompt on the TV
-        if let Some(alert_id) = response.payload.get("alertId").and_then(|v| v.as_str()) {
-            tracing::debug!(alert_id, "Closing Luna alert");
-            let _ = self
-                .command(notification::CLOSE_ALERT, json!({"alertId": alert_id}))
-                .await;
-        }
+        // Closing the alert is what runs its `onclose` call, and takes the
+        // prompt off the TV: with no alert to close, or a close that
+        // failed, nothing was set.
+        let alert_id = response
+            .payload
+            .get("alertId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::InvalidResponse("createAlert returned no alertId".to_string()))?;
+        tracing::debug!(alert_id, "Closing Luna alert");
+        self.command(notification::CLOSE_ALERT, json!({"alertId": alert_id}))
+            .await?;
 
         Ok(())
     }
@@ -1071,6 +1075,40 @@ mod tests {
 
         // set_backlight uses createAlert + closeAlert workaround.
         client.set_backlight(60).await.unwrap();
+    }
+
+    /// The setting rides on the alert's close, so a TV that makes no
+    /// alert has set nothing.
+    #[tokio::test]
+    async fn set_backlight_fails_when_the_tv_makes_no_alert() {
+        let server = FakeSsapServer::start().await;
+        server.set_command_payload(notification::CREATE_ALERT, json!({ "returnValue": true }));
+        let mut client = WebOsClient::connect_url(&server.ws_url(), None)
+            .await
+            .unwrap();
+
+        let err = client
+            .set_backlight(60)
+            .await
+            .expect_err("no alert, no write");
+        assert!(matches!(err, Error::InvalidResponse(_)), "got {err:?}");
+        assert_eq!(server.answered(notification::CLOSE_ALERT), 0);
+    }
+
+    /// An alert the TV wouldn't close never ran its close handler.
+    #[tokio::test]
+    async fn set_backlight_fails_when_the_alert_is_not_closed() {
+        let server = FakeSsapServer::start().await;
+        server.set_command_error(notification::CLOSE_ALERT, "404 no such service or method");
+        let mut client = WebOsClient::connect_url(&server.ws_url(), None)
+            .await
+            .unwrap();
+
+        let err = client
+            .set_backlight(60)
+            .await
+            .expect_err("the close is the write");
+        assert!(matches!(err, Error::TvError(_)), "got {err:?}");
     }
 
     #[tokio::test]
