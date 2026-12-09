@@ -1256,7 +1256,12 @@ component TvDetail inherits Rectangle {
                         ThemedSelect {
                             accessible-label: current-input-row.label;
                             nav-row: current-input-row.row-id;
+                            accessible-id: root.id-prefix + "current-input";
                             model: root.tv.available-input-ids;
+                            // The dash shown while no input is known is no
+                            // option, so the list goes by the ids.
+                            keys: root.tv.available-input-ids;
+                            current-key: root.tv.current-input;
                             current-value: root.tv.current-input == "" ? "—" : root.tv.current-input;
                             enabled: root.tv.connected
                                   && root.tv.available-input-ids.length > 0;
@@ -1272,7 +1277,10 @@ component TvDetail inherits Rectangle {
                         ThemedSelect {
                             accessible-label: primary-input-row.label;
                             nav-row: primary-input-row.row-id;
+                            accessible-id: root.id-prefix + "primary-input";
                             model: root.tv.available-input-ids;
+                            keys: root.tv.available-input-ids;
+                            current-key: root.tv.primary-input;
                             current-value: root.tv.primary-input == "" ? "—" : root.tv.primary-input;
                             enabled: root.tv.available-input-ids.length > 0;
                             selected(v) => { Daemon.set-primary-input(root.tv.uuid, v); }

@@ -2839,16 +2839,22 @@ fn boot_on_connector_select(set: &str, matched: &str) -> (AppWindow, ConnectorSe
     (app, sets)
 }
 
-/// The labels of the open list's rows that carry the current-choice
-/// mark, top to bottom.
+/// Of the connector labels, those of the open list's rows that carry the
+/// current-choice mark, top to bottom.
 fn marked_options(app: &AppWindow) -> Vec<&'static str> {
+    marked_among(app, &CONNECTORS.map(|row| row.1))
+}
+
+/// Of `labels`, those of the open list's rows that carry the
+/// current-choice mark, top to bottom.
+fn marked_among(app: &AppWindow, labels: &[&'static str]) -> Vec<&'static str> {
     let marks: Vec<f32> = ElementHandle::find_by_element_id(app, "SelectRow::mark")
         .map(|mark| mark.absolute_position().y + mark.size().height / 2.0)
         .collect();
     let (top, bottom, _) = flyout_rect(app);
-    CONNECTORS
+    labels
         .iter()
-        .map(|row| row.1)
+        .copied()
         .filter(|label| {
             ElementHandle::find_by_accessible_label(app, label).any(|text| {
                 let (y, height) = (text.absolute_position().y, text.size().height);
@@ -2917,5 +2923,107 @@ fn the_connector_list_marks_nothing_for_a_connector_not_found() {
     assert_eq!(
         sets.borrow().as_slice(),
         [("tv-1".to_string(), "pci-0000:01:00.0/HDMI-A-1".to_string())]
+    );
+}
+
+const INPUTS: [&str; 2] = ["HDMI_1", "HDMI_2"];
+
+/// Every `(tv, input)` a test's input select sent.
+type InputPicks = Rc<RefCell<Vec<(String, String)>>>;
+
+/// The detail of one TV with [`INPUTS`], `current` as the input it shows
+/// and `primary` as its primary input ("" for none), focus on the select
+/// of the row keyed `row`, and what the Current and the Primary select
+/// send.
+fn boot_on_input_select(
+    current: &str,
+    primary: &str,
+    row: &str,
+) -> (AppWindow, InputPicks, InputPicks) {
+    let app = boot_tvs(&["tv-1"]);
+    bind_key_router(&app);
+    app.set_tvs(ModelRc::new(VecModel::from(vec![TvViewModel {
+        uuid: SharedString::from("tv-1"),
+        name: SharedString::from("TV tv-1"),
+        connected: true,
+        has_input: true,
+        available_input_ids: ModelRc::new(VecModel::from(INPUTS.map(SharedString::from).to_vec())),
+        current_input: SharedString::from(current),
+        primary_input: SharedString::from(primary),
+        ..Default::default()
+    }])));
+    let daemon = app.global::<Daemon>();
+    let (switched, set) = (InputPicks::default(), InputPicks::default());
+    let sink = switched.clone();
+    daemon.on_switch_input(move |tv, input| {
+        sink.borrow_mut().push((tv.to_string(), input.to_string()));
+    });
+    let sink = set.clone();
+    daemon.on_set_primary_input(move |tv, input| {
+        sink.borrow_mut().push((tv.to_string(), input.to_string()));
+    });
+    app.set_selected_tv_index(0);
+    make_tall(&app);
+    assert!(tab_to(&app, &format!("tv-detail-tv-1-{row}")));
+    (app, switched, set)
+}
+
+/// The dash an unset input shows is no option: the list opens with
+/// nothing marked and no cursor, so Return closes it and changes nothing.
+#[test]
+fn an_input_list_marks_nothing_while_no_input_is_set() {
+    i_slint_backend_testing::init_no_event_loop();
+    for row in ["current-input", "primary-input"] {
+        let (app, switched, set) = boot_on_input_select("", "", row);
+        press(&app, Key::Return);
+        assert!(option_in_flyout(&app, "HDMI_1"), "{row}: the list is open");
+        assert_eq!(marked_among(&app, &INPUTS), [] as [&str; 0], "{row}");
+        press(&app, Key::Return);
+        assert!(
+            switched.borrow().is_empty() && set.borrow().is_empty(),
+            "{row}: Return picked no input"
+        );
+        assert!(
+            ElementHandle::find_by_element_id(&app, "SelectOverlay::flyout")
+                .next()
+                .is_none(),
+            "{row}: Return closed the list"
+        );
+        // Down from no cursor takes the first row.
+        press(&app, Key::Return);
+        press(&app, Key::DownArrow);
+        press(&app, Key::Return);
+        let pick = [("tv-1".to_string(), "HDMI_1".to_string())];
+        let (sent, silent) = if row == "current-input" {
+            (&switched, &set)
+        } else {
+            (&set, &switched)
+        };
+        assert_eq!(sent.borrow().as_slice(), pick, "{row}");
+        assert!(silent.borrow().is_empty(), "{row}");
+    }
+}
+
+#[test]
+fn an_input_list_opens_on_the_input_in_effect() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, switched, _) = boot_on_input_select("HDMI_2", "HDMI_1", "current-input");
+    press(&app, Key::Return);
+    assert_eq!(marked_among(&app, &INPUTS), ["HDMI_2"]);
+    press(&app, Key::Return);
+    assert_eq!(
+        switched.borrow().as_slice(),
+        [("tv-1".to_string(), "HDMI_2".to_string())],
+        "the cursor started on the current input"
+    );
+
+    let (app, _, set) = boot_on_input_select("HDMI_1", "HDMI_2", "primary-input");
+    press(&app, Key::Return);
+    assert_eq!(marked_among(&app, &INPUTS), ["HDMI_2"]);
+    press(&app, Key::Return);
+    assert_eq!(
+        set.borrow().as_slice(),
+        [("tv-1".to_string(), "HDMI_2".to_string())],
+        "the cursor started on the primary input"
     );
 }
