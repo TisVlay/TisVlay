@@ -90,19 +90,17 @@ pub enum SessionEvent {
     LockWake,
     IdleTimeout,
     IdleResume,
-    /// A stream started (the first source armed). Its actions go to the
-    /// TVs it arms.
+    /// A stream started for some TVs: they joined the armed set. Its
+    /// actions go to them alone.
     StreamStart,
-    /// The last stream ended (all sources cleared). Its actions go to the
-    /// TVs that were armed until then.
+    /// A stream ended for some TVs: they left the armed set. Its actions
+    /// go to them alone.
     StreamEnd,
     /// First genuine local input after a stream ended — the panel
     /// the disconnect blank left dark comes back for the returning person,
-    /// on the TVs the end went to.
-    /// Deliberately not an arming edge: it flows through the while-streaming
-    /// gate, which stays load-bearing because a TV can re-arm via a
-    /// profile/meta recompute (no `StreamStart` edge) while the return
-    /// watch is still set.
+    /// on the TVs whose stream ended because its sources did.
+    /// Deliberately not an arming edge: it flows through the
+    /// while-streaming gate like any other event.
     LocalReturn,
 }
 
@@ -203,7 +201,7 @@ pub struct SessionStack {
     /// reads it. Defaults `true` (assume active until logind says
     /// otherwise), so a non-logind host never suppresses automation.
     pub is_active: Arc<AtomicBool>,
-    /// Set on a stream end, cleared by the next dispatched event —
+    /// Set while a TV is owed a local return after its stream ended —
     /// handed to the idle adapter so the first local input after a stream
     /// wakes the panel the disconnect left dark.
     pub local_return_armed: Arc<AtomicBool>,
@@ -436,6 +434,7 @@ pub async fn serve(options: SessionOptions) -> Result<SessionStack> {
         drift_at: HashMap::new(),
         stream_sources: stream::StreamSources::default(),
         stream_armed: HashSet::new(),
+        stream_started: HashSet::new(),
         stream_ended: HashSet::new(),
         stream_mirror,
         daemon,
@@ -505,7 +504,7 @@ struct Core {
     /// backgrounded (fast-switched-away) user does not drive TVs the active
     /// user is using.
     is_active: Arc<AtomicBool>,
-    /// Set on a stream end, cleared by the next dispatched event.
+    /// Set while a TV is owed a local return after its stream ended.
     /// The idle adapter reads it so the first local input after a stream
     /// wakes the panel the disconnect left dark (`LocalReturn`).
     local_return_armed: Arc<AtomicBool>,
@@ -526,12 +525,14 @@ struct Core {
     /// Live stream sources (the detector aggregate).
     stream_sources: stream::StreamSources,
     /// TVs the current sources arm, per their resolved profile — the
-    /// while-streaming gate in `action_for` keys on membership, and a
-    /// stream start's actions go to its members.
+    /// while-streaming gate in `action_for` keys on membership.
     stream_armed: HashSet<Uuid>,
-    /// TVs the last stream end disarmed: its actions and the local return
-    /// after it are theirs. Any other event empties it, as it clears the
-    /// return watch.
+    /// TVs sent their stream start and not yet their end: the armed TVs
+    /// that were eligible at some point since they armed.
+    stream_started: HashSet<Uuid>,
+    /// TVs owed a local return: their stream ended because its sources
+    /// did. A TV leaves when its next stream starts, and any event from an
+    /// adapter empties the set, the return itself included.
     stream_ended: HashSet<Uuid>,
     /// Cache-1 mirror of the remote fact on the system link. The daemon
     /// hydrates its last sample on restart, so the fact survives a daemon
@@ -557,6 +558,21 @@ struct FleetSubs {
     tv_off: zenoh::pubsub::Subscriber<zenoh::handlers::FifoChannelHandler<zenoh::sample::Sample>>,
     remote_power:
         zenoh::pubsub::Subscriber<zenoh::handlers::FifoChannelHandler<zenoh::sample::Sample>>,
+}
+
+/// What may have moved the armed set, which decides how a TV leaving it
+/// ends its stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArmedMove {
+    /// A detector report: a stream that ends went away, and its TVs are
+    /// owed a local return.
+    Source,
+    /// A profile or assignment edit, or the fleet: the end fires with no
+    /// return owed.
+    Policy,
+    /// The eager Sunshine pull ahead of an event that supersedes the end:
+    /// nothing fires.
+    Superseded,
 }
 
 /// A going-off event the user profile's PC action answers.
@@ -716,10 +732,9 @@ impl Core {
         // its meta) can move the armed set. TV hydration can postdate a
         // detector report on a cold start (the system link's first connect
         // may fail and reconnect after a source is already live), so this
-        // is the edge that arms a just-learned TV.
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        // is the edge that arms a just-learned TV and starts its stream,
+        // once the TV reads eligible.
+        self.rearm_streams().await;
     }
 
     /// A panel lit itself while an idle action holds (a stray remote
@@ -783,31 +798,78 @@ impl Core {
     }
 
     /// Apply a detector report: fold it into the source set, recompute
-    /// the armed projection, publish the fact once, and drive the
-    /// connect/disconnect edge on the armed-set transition.
+    /// the armed projection, publish the fact once, and drive each TV's
+    /// connect/disconnect edge as it joins or leaves the armed set.
     async fn apply_stream_report(&mut self, report: StreamReport) {
         if !self.stream_sources.apply(&report) {
             return;
         }
         debug!(?report, "stream source report applied");
-        // Edge on the ARMED-SET transition, not raw source presence: an
-        // unarmed source (a screencast with capture-arming off, OBS or a
-        // browser tab-share) must not fire the connect action. Any live-set
-        // change republishes the fact, but only a move of the armed set
-        // drives the connect/disconnect events, and each goes to the TVs
-        // on its side of the move: a start to those now armed, an end to
-        // those armed until it.
-        let before = self.stream_armed.clone();
+        // Edges on the ARMED SET, not raw source presence: an unarmed
+        // source (a screencast with capture-arming off, OBS or a browser
+        // tab-share) must not fire the connect action. Any live-set change
+        // republishes the fact, but only a TV's own move in or out of the
+        // armed set drives its connect/disconnect event.
         self.recompute_stream_armed();
         self.publish_stream().await;
-        match (before.is_empty(), self.stream_armed.is_empty()) {
-            (true, false) => self.dispatch(SessionEvent::StreamStart).await,
-            (false, true) => {
-                self.stream_ended = before;
-                self.dispatch(SessionEvent::StreamEnd).await;
-            }
-            _ => {}
+        self.stream_edges(ArmedMove::Source).await;
+    }
+
+    /// Recompute the armed set after something other than a source report
+    /// may have moved it (a profile or assignment edit, the fleet),
+    /// publish the fact if it did, and drive the per-TV edges. The edges
+    /// run even when the set stands: an armed TV that has just become
+    /// eligible starts its stream now.
+    async fn rearm_streams(&mut self) {
+        if self.recompute_stream_armed() {
+            self.publish_stream().await;
         }
+        self.stream_edges(ArmedMove::Policy).await;
+    }
+
+    /// Drive the stream events from the armed set, per TV. A TV starts its
+    /// stream when it is armed and eligible and hasn't started
+    /// (`StreamStart` to it alone), and ends it when it is no longer
+    /// armed (`StreamEnd` to it alone), so every start has its end. An end
+    /// a source report brought is the stream going away, and arms the
+    /// local return for that TV; an end from a profile edit or the fleet
+    /// leaves no return owed. The ends go out before the starts.
+    async fn stream_edges(&mut self, cause: ArmedMove) {
+        let ended: HashSet<Uuid> = self
+            .stream_started
+            .difference(&self.stream_armed)
+            .copied()
+            .collect();
+        let started: HashSet<Uuid> = self
+            .stream_armed
+            .difference(&self.stream_started)
+            .filter(|tv| self.tvs.get(tv).is_some_and(|info| info.eligible))
+            .copied()
+            .collect();
+        if !ended.is_empty() {
+            self.stream_started.retain(|tv| !ended.contains(tv));
+            if cause == ArmedMove::Source {
+                self.stream_ended.extend(&ended);
+                self.sync_return_watch();
+            }
+            if cause != ArmedMove::Superseded {
+                self.dispatch_to(SessionEvent::StreamEnd, Some(ended)).await;
+            }
+        }
+        if !started.is_empty() {
+            self.stream_started.extend(&started);
+            self.stream_ended.retain(|tv| !started.contains(tv));
+            self.sync_return_watch();
+            self.dispatch_to(SessionEvent::StreamStart, Some(started))
+                .await;
+        }
+    }
+
+    /// The return watch the idle adapter reads: armed while some TV is
+    /// owed a local return.
+    fn sync_return_watch(&self) {
+        self.local_return_armed
+            .store(!self.stream_ended.is_empty(), Ordering::SeqCst);
     }
 
     /// Recompute the armed set from the live source kinds crossed with each
@@ -909,9 +971,9 @@ impl Core {
     /// Bounded: awaits up to `EAGER_TIMEOUT` in the single-owner Core loop,
     /// and only when a live Sunshine source is holding down a real dispatch
     /// (see `eager_refresh_applies`) — infrequent and tight, which is why the
-    /// budget is small and the trigger narrow. It refreshes the source only:
-    /// a stream it ends this way fires no `StreamEnd` edge, and the poll,
-    /// which reports its level every tick, re-arms one that resumes.
+    /// budget is small and the trigger narrow. A stream it ends this way
+    /// ends silently (see `refresh_sunshine`), and the poll, which reports
+    /// its level every tick, re-arms one that resumes.
     async fn eager_refresh_sunshine(&mut self, event: SessionEvent) {
         let has_sunshine = self
             .stream_sources
@@ -931,7 +993,10 @@ impl Core {
 
     /// Refresh the live Sunshine source on a tight budget, folding the
     /// observation against armed = true: Free/Absent clears the source,
-    /// Busy/Unknown leaves it.
+    /// Busy/Unknown leaves it. A TV this disarms ends its stream with no
+    /// `StreamEnd` and no return owed: the pull runs ahead of an event
+    /// from the person at the desk, which is what the TV should answer,
+    /// and an end's action sent beside that event's could land after it.
     async fn refresh_sunshine(&mut self) {
         let observation = self.sunshine.observe(sunshine::EAGER_TIMEOUT).await;
         if let (_, Some(report)) = sunshine::decide(true, observation)
@@ -939,6 +1004,7 @@ impl Core {
         {
             self.recompute_stream_armed();
             self.publish_stream().await;
+            self.stream_edges(ArmedMove::Superseded).await;
         }
     }
 
@@ -1018,11 +1084,31 @@ impl Core {
         let _ = self.lock_tx.send(tv);
     }
 
-    /// Session event → per-TV user-profile action, called through the
-    /// system daemon's rpcs: for every TV, except that a stream's edges and
-    /// the local return go to the TVs the stream armed. The tap publish
-    /// comes first so observers see the cause before the effects.
+    /// An event from an adapter: for every TV, except that the local return
+    /// goes to the TVs owed one. Any other event supersedes the return.
+    /// The stream edges are the core's own to raise, from the armed set;
+    /// one sent in from outside names no TV and is dropped.
     async fn dispatch(&mut self, event: SessionEvent) {
+        let only = match event {
+            _ if event.is_stream_edge() => {
+                debug!(?event, "stream edge from outside the core dropped");
+                return;
+            }
+            SessionEvent::LocalReturn => Some(std::mem::take(&mut self.stream_ended)),
+            _ => {
+                self.stream_ended.clear();
+                None
+            }
+        };
+        self.sync_return_watch();
+        self.dispatch_to(event, only).await;
+    }
+
+    /// Session event → per-TV user-profile action, called through the
+    /// system daemon's rpcs: for every TV, or for the TVs in `only`. The
+    /// tap publish comes first so observers see the cause before the
+    /// effects.
+    async fn dispatch_to(&mut self, event: SessionEvent, only: Option<HashSet<Uuid>>) {
         // One observability point for every session event (lock, idle,
         // stream) as it enters the core — the audit seam across transports.
         debug!(?event, "session event");
@@ -1058,27 +1144,6 @@ impl Core {
         if matches!(event, SessionEvent::Lock | SessionEvent::Unlock) {
             self.idle_tx.send_modify(|_| {});
         }
-        // Post-stream return watch: a disconnect arms it (the next local
-        // presence pulse wakes the panel the disconnect left dark); every
-        // other event supersedes and disarms it. The idle adapter reads it.
-        self.local_return_armed
-            .store(event == SessionEvent::StreamEnd, Ordering::SeqCst);
-        // A stream's edges and the return after it belong to the TVs the
-        // stream armed, and never to one it left alone: a capture that
-        // arms one TV must not blank the TV beside it. Every other event
-        // is the whole fleet's, and supersedes the return.
-        let only = match event {
-            SessionEvent::StreamStart => {
-                self.stream_ended.clear();
-                Some(self.stream_armed.clone())
-            }
-            SessionEvent::StreamEnd => Some(self.stream_ended.clone()),
-            SessionEvent::LocalReturn => Some(std::mem::take(&mut self.stream_ended)),
-            _ => {
-                self.stream_ended.clear();
-                None
-            }
-        };
         let tap = keys::session_event(&self.site, event.tap_name());
         if let Err(e) = self
             .system
@@ -1420,9 +1485,7 @@ impl Core {
             self.delete_key(&keys::user_profile(&self.site, id)).await;
         }
         self.recompute_idle();
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        self.rearm_streams().await;
         Ok(rpc::ReloadReport { changed: true })
     }
 
@@ -1492,9 +1555,7 @@ impl Core {
         self.publish_profile(&id, &body).await;
         self.persist();
         self.recompute_idle();
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        self.rearm_streams().await;
         Ok(rpc::Created { id })
     }
 
@@ -1517,9 +1578,7 @@ impl Core {
         self.publish_profile(&request.id, &request.body).await;
         self.persist();
         self.recompute_idle();
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        self.rearm_streams().await;
         Ok(rpc::Ack {})
     }
 
@@ -1552,9 +1611,7 @@ impl Core {
         self.delete_key(&keys::user_profile(&self.site, &id)).await;
         self.persist();
         self.recompute_idle();
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        self.rearm_streams().await;
         Ok(rpc::Ack {})
     }
 
@@ -1572,9 +1629,7 @@ impl Core {
         }
         self.persist();
         self.recompute_idle();
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        self.rearm_streams().await;
         Ok(rpc::Ack {})
     }
 

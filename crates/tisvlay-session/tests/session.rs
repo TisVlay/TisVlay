@@ -1730,6 +1730,193 @@ async fn stream_edges_reach_only_the_tvs_the_stream_arms() {
     .await;
 }
 
+/// A TV armed while a stream is live starts its stream then: a profile
+/// edit that makes the running capture arm the desk runs the desk's
+/// `on_stream_start` with no new report from a detector, and the capture
+/// ending later runs the end for both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tv_armed_mid_stream_gets_its_stream_start() {
+    use tisvlay_protocol::payload::StreamSourceKind;
+
+    let screencast = |active: bool| StreamReport {
+        kind: StreamSourceKind::Screencast,
+        detail: "1 node (running)".into(),
+        active,
+        provisional: false,
+    };
+
+    let rig = rig().await;
+    let den = add_tv(&rig, "Den", "mock://late-den").await;
+    let desk = add_tv(&rig, "Desk", "mock://late-desk").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_all_tv_state(&sub, &rig.site, [den, desk], "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    let capture_arms = json!({
+        "name": "Capture arms",
+        "screencast_arms": true,
+        "on_stream_start": "screen_off",
+        "on_stream_end": "screen_on",
+    });
+    create_and_assign(&rig, den, capture_arms.clone()).await;
+    // One lock and unlock, which go to every TV, so the session is known to
+    // hold both before the stream starts.
+    drive_all_until(&rig, &sub, SessionEvent::Lock, [den, desk], "screenoff").await;
+    drive_all_until(&rig, &sub, SessionEvent::Unlock, [den, desk], "active").await;
+
+    let power = |sample: &Sample, id: Uuid, state: &str| {
+        keys::parse_tv_path(&rig.site, sample.key_expr().as_str())
+            .is_some_and(|(tv, path)| tv == id && path == "state/power")
+            && payload_json(sample)["state"] == state
+    };
+
+    // The capture arms the den alone.
+    assert!(rig.stack.stream.report(screencast(true)), "core gone");
+    let seen = recv_until(&sub, |s| power(s, den, "screenoff")).await;
+    assert!(
+        !seen.iter().any(|s| power(s, desk, "screenoff")),
+        "the capture doesn't arm the desk yet"
+    );
+
+    // The desk's profile now lets the same capture arm it.
+    let mut desk_arms = capture_arms;
+    desk_arms["name"] = json!("Capture arms the desk");
+    create_and_assign(&rig, desk, desk_arms).await;
+    let seen = recv_until(&sub, |s| power(s, desk, "screenoff")).await;
+    assert!(
+        !seen.iter().any(|s| power(s, den, "active")),
+        "the den's stream goes on"
+    );
+
+    // The capture ends for both.
+    assert!(rig.stack.stream.report(screencast(false)), "core gone");
+    let mut pending = vec![den, desk];
+    recv_until(&sub, |s| {
+        pending.retain(|tv| !power(s, *tv, "active"));
+        pending.is_empty()
+    })
+    .await;
+}
+
+/// A TV disarmed while the stream goes on ends its stream then: a profile
+/// edit that stops the running capture arming it runs its `on_stream_end`
+/// with no report from a detector. Nobody went away, so no local return
+/// is owed, and the capture ending later is nothing to the TV.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tv_disarmed_mid_stream_gets_its_stream_end() {
+    use tisvlay_protocol::payload::StreamSourceKind;
+
+    let screencast = |active: bool| StreamReport {
+        kind: StreamSourceKind::Screencast,
+        detail: "1 node (running)".into(),
+        active,
+        provisional: false,
+    };
+
+    let rig = rig().await;
+    let tv = add_tv(&rig, "Den", "mock://early-end").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    // The three actions alternate, so each lands as a change.
+    let mut profile = json!({
+        "name": "Capture arms",
+        "screencast_arms": true,
+        "on_stream_start": "screen_off",
+        "on_stream_end": "screen_on",
+        "on_local_return": "screen_off",
+    });
+    create_and_assign(&rig, tv, profile.clone()).await;
+    drive_until(&rig, &sub, SessionEvent::Lock, tv, "screenoff").await;
+    drive_until(&rig, &sub, SessionEvent::Unlock, tv, "active").await;
+
+    let power = |sample: &Sample, state: &str| {
+        keys::parse_tv_path(&rig.site, sample.key_expr().as_str())
+            .is_some_and(|(id, path)| id == tv && path == "state/power")
+            && payload_json(sample)["state"] == state
+    };
+    let return_owed = || {
+        rig.stack
+            .local_return_armed
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+
+    assert!(rig.stack.stream.report(screencast(true)), "core gone");
+    recv_until(&sub, |s| power(s, "screenoff")).await;
+
+    // The same profile without capture arming: the TV leaves the stream.
+    profile["name"] = json!("Capture ignored");
+    profile["screencast_arms"] = json!(false);
+    create_and_assign(&rig, tv, profile).await;
+    recv_until(&sub, |s| power(s, "active")).await;
+    assert!(!return_owed(), "an end by a profile edit owes no return");
+
+    // The capture ending is no second end, and leaves no return to run.
+    let fact = history_sub(&rig.user, keys::user_stream_state(&rig.site)).await;
+    assert!(rig.stack.stream.report(screencast(false)), "core gone");
+    recv_until(&fact, |s| payload_json(s)["sources"] == json!([])).await;
+    assert!(!return_owed(), "the capture ending is not this TV's end");
+    assert!(
+        rig.stack.client.send(SessionEvent::LocalReturn),
+        "core gone"
+    );
+    assert_no_sample(&sub, Duration::from_millis(500), |s| {
+        power(s, "screenoff")
+    })
+    .await;
+}
+
+/// A stream that is live before the session knows any TV starts for a TV
+/// when the fleet brings it: the TV gets its `on_stream_start` (the
+/// stock blank) with no new report from a detector, and the stream
+/// ending later is its end, which owes it the local return.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_live_before_any_tv_starts_for_a_tv_learned_later() {
+    let rig = rig().await;
+    let fact = history_sub(&rig.user, keys::user_stream_state(&rig.site)).await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+
+    assert!(
+        rig.stack
+            .stream
+            .report(StreamReport::manual("manual", true)),
+        "core gone"
+    );
+    recv_until(&fact, |s| {
+        let v = payload_json(s);
+        v["sources"].as_array().is_some_and(|s| !s.is_empty()) && v["armed"] == json!([])
+    })
+    .await;
+
+    let tv = add_tv(&rig, "Den", "mock://cold-start").await;
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+
+    assert!(
+        rig.stack
+            .stream
+            .report(StreamReport::manual("manual", false)),
+        "core gone"
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !rig
+        .stack
+        .local_return_armed
+        .load(std::sync::atomic::Ordering::SeqCst)
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the stream's end never reached the TV it started for"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// A `Portal`-kind report (the shape the portal monitor produces for an
 /// allow-listed streaming app) is attributed, so it arms the TV with no
 /// `screencast_arms` opt-in — unlike the unattributed screencast
