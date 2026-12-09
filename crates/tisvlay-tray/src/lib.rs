@@ -409,7 +409,9 @@ async fn process_commands(
 /// Build the sum-merge coalescer for one scroll target. The apply reads
 /// the reconciled intent (the view's value only as first fallback), clamps,
 /// and dispatches the new intent *before* awaiting the rpc so the gate
-/// is in place before any subscription pushes arrive.
+/// is in place before any subscription pushes arrive. A write that fails
+/// has no echo coming to open that gate, so its intent is let go: the
+/// next scroll starts from the level the TV reports.
 fn scroll_coalescer(
     daemon: tisvlay::DaemonClient,
     handle: TrayHandle,
@@ -446,14 +448,16 @@ fn scroll_coalescer(
                     return;
                 }
                 map.dispatch(&id, level);
-                match target {
-                    ScrollTarget::Volume => {
-                        logged("set volume", daemon.set_volume(id, level).await);
-                    }
+                let (action, outcome) = match target {
+                    ScrollTarget::Volume => ("set volume", daemon.set_volume(id, level).await),
                     ScrollTarget::Backlight => {
-                        logged("set backlight", daemon.set_backlight(id, level).await);
+                        ("set backlight", daemon.set_backlight(id, level).await)
                     }
+                };
+                if outcome.is_err() {
+                    map.release(&id);
                 }
+                logged(action, outcome);
             }
         },
     )
@@ -697,6 +701,78 @@ mod orchestration_tests {
         })
         .await
         .expect("the tray's view did not converge");
+    }
+
+    /// A daemon with the mock backend on `socket`, and a client that has
+    /// heard it is there.
+    async fn daemon_and_client(
+        socket: &std::path::Path,
+    ) -> (tisvlay_daemon::Stack, tisvlay::DaemonClient) {
+        let (connector, discovery, _mock) = tisvlay_mock::new_test_parts();
+        let stack = tisvlay_daemon::serve(
+            socket,
+            "test",
+            vec![
+                tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                    .with_discovery(Arc::new(discovery)),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        let daemon = tisvlay::DaemonClient::connect(socket, "test")
+            .await
+            .unwrap();
+        let mut watcher = tisvlay::StateWatcher::new(&daemon, None, None, Default::default());
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !daemon.is_available() {
+                watcher.next().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        (stack, daemon)
+    }
+
+    /// A scroll whose write fails lets go of the level it asked for. Kept
+    /// pending, that level would be the base of the next scroll, wherever
+    /// the TV's own level went meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_scroll_whose_write_fails_lets_go_of_its_intent() {
+        // What the reconcilers answer for a key they don't hold.
+        const FORGOTTEN: u8 = u8::MAX;
+        let directory = tisvlay_test::socket_tempdir();
+        let (_stack, daemon) = daemon_and_client(&directory.path().join("tray.sock")).await;
+        // A TV in the menu's view that the daemon doesn't have, as one
+        // removed while the wheel turns: a write to it is refused.
+        let tv = Uuid::from_u128(1);
+        let (commands, _receiver) = mpsc::unbounded_channel();
+        let mut tray = TvTray::new(commands, Arc::default());
+        tray.view.tvs.insert(
+            tv,
+            state::TvView {
+                volume: Some(20),
+                ..Default::default()
+            },
+        );
+        let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(tray)));
+        let reconcilers = Reconcilers::new();
+        let _ = reconcilers.volume.observe(&tv, 20);
+        let scroll = scroll_coalescer(daemon, handle, reconcilers.clone(), ScrollTarget::Volume);
+        scroll.fire(tv, 10);
+        // The key is held from the seeding on, at the level seeded and
+        // then at the one asked for, so it reads as forgotten only once
+        // the refusal is in.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut tick = tokio::time::interval(Duration::from_millis(10));
+            while reconcilers.volume.current(&tv, FORGOTTEN) != FORGOTTEN {
+                tick.tick().await;
+            }
+        })
+        .await
+        .expect("the level asked for outlived the write that failed");
+        // The TV's level, lowered since, is taken as the base again.
+        assert_eq!(reconcilers.volume.observe(&tv, 8), 8);
     }
 
     #[tokio::test(flavor = "multi_thread")]
