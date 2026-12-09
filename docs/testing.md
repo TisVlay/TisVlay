@@ -339,7 +339,7 @@ Hand-rolled stubs for the system services tisvlay consumes over D-Bus:
 
 | Fake | Real service | Consumed by | Key capability |
 |------|-------------|-------------|----------------|
-| `FakeLogind` | `org.freedesktop.login1` (Manager and one graphical Session) | daemon's logind watcher (`watch_logind`), session service's lock watcher | `Inhibit` + `PrepareForSleep`, and a `LockedHint` it can toggle |
+| `FakeLogind` | `org.freedesktop.login1` (Manager and one graphical Session) | daemon's logind watcher (`watch_logind`), session service's lock watcher | `Inhibit` + `PrepareForSleep`, `PrepareForShutdown` with a `ScheduledShutdown` it can set, and a `LockedHint` it can toggle |
 
 Register on any bus connection:
 
@@ -424,7 +424,7 @@ async fn wire_with_store(store: bool) -> Wire {
 - `tisvlay-daemon/tests/it/profiles.rs` — system-profile CRUD with reference guarding, per-TV profile resolution, discovery sessions, vendor catalog queryables.
 - `tisvlay-daemon/tests/it/cec.rs` — CEC parity over the wire, driven by the real `CecConnector` against `FakeCecLink` (the `test-link` seam): Connected ≠ power, wake-in-place, no link flap through a power cycle. See [docs/cec/testing.md](cec/testing.md).
 - `tisvlay-daemon/tests/it/greeter.rs` — the greeter contract (timeout key + idle puts driving system-profile actions, and a restarted daemon acting on an idle greeter's cached sample), the `automate_when` gate, and the session's stream mirror.
-- `tisvlay-daemon/tests/it/logind.rs` — consumed-D-Bus adapter: `FakeLogind` on a `PrivateBus` drives sleep/resume end to end (signal → system event → stock profile → mock backend → state publish on the wire).
+- `tisvlay-daemon/tests/it/logind.rs` — consumed-D-Bus adapter: `FakeLogind` on a `PrivateBus` drives sleep/resume end to end (signal → system event → stock profile → mock backend → state publish on the wire), and a reboot after them to the profile's `on_reboot`.
 - `tisvlay-daemon/tests/it/liveliness.rs` — a client session over the daemon's socket sees the daemon's liveliness token.
 - `tisvlay-daemon/tests/it/access.rs` — socket-permission flips against a live daemon: granting or revoking access mid-run, the kernel-level path a seat ACL change takes.
 - `tisvlay-daemon/tests/it/supervisor.rs` — the stack supervisor: a dead core task ends the stack with an error, and an ordered shutdown flushes the store's pending write.
