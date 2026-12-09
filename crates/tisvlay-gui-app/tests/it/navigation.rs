@@ -1952,6 +1952,74 @@ fn an_anchor_finds_its_stop_again_by_id_after_the_pane_was_recreated() {
     );
 }
 
+/// Leave the pane and come back, as a click-through and history back
+/// do, then ask for the stop that had focus the way history back does.
+/// The count names an instance the pane switch destroyed, so only a
+/// stop that reported an id is found again.
+fn anchor_survives_its_panes_recreation(app: &AppWindow, pane: Pane, other: Pane, id: &str) {
+    let nav = app.global::<Nav>();
+    assert_eq!(nav.get_focus_id(), id, "the stop reports its id");
+    let seq = nav.get_focus_seq();
+    app.set_active_pane(other);
+    settle();
+    app.set_active_pane(pane);
+    settle();
+    nav.invoke_request_anchor(seq, SharedString::from(id), 2);
+    settle();
+    settle();
+    assert!(ring_on(app, id), "{id} took the anchor by id");
+}
+
+/// The other click-throughs carry an id as the System pencil does: the
+/// User row's pencil, and a profile's "used by" link.
+#[test]
+fn every_click_through_stop_is_found_again_by_id() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-1"]);
+    bind_key_router(&app);
+    app.set_user_profiles(ModelRc::new(VecModel::from(vec![SharedString::from(
+        "default",
+    )])));
+    app.set_selected_tv_index(0);
+    make_tall(&app);
+    assert!(
+        tab_to(&app, "tv-detail-tv-1-user-profile-edit"),
+        "Tab reaches the User row's pencil"
+    );
+    anchor_survives_its_panes_recreation(
+        &app,
+        Pane::Tvs,
+        Pane::Profiles,
+        "tv-detail-tv-1-user-profile-edit",
+    );
+
+    // A profile used by one TV, selected, with focus on the link.
+    let profiles = app.global::<Profiles>();
+    let row = ProfileRow {
+        uuid: SharedString::from("p-1"),
+        name: SharedString::from("Gaming"),
+        display_name: SharedString::from("Gaming"),
+        referenced_by: ModelRc::new(VecModel::from(vec![ProfileTvRef {
+            uuid: SharedString::from("tv-1"),
+            name: SharedString::from("Test TV"),
+            eligible: true,
+            automation: SharedString::from("automated"),
+        }])),
+        ..ProfileRow::default()
+    };
+    profiles.set_system(ModelRc::new(VecModel::from(vec![row.clone()])));
+    profiles.set_selected_kind(ProfileKind::System);
+    profiles.set_selected_uuid(SharedString::from("p-1"));
+    profiles.set_selected_row(row);
+    app.set_active_pane(Pane::Profiles);
+    settle();
+    assert!(
+        tab_to(&app, "profiles-usedby-tv-1"),
+        "Tab reaches the \"used by\" link"
+    );
+    anchor_survives_its_panes_recreation(&app, Pane::Profiles, Pane::Tvs, "profiles-usedby-tv-1");
+}
+
 #[test]
 fn a_pane_scrolls_to_keep_a_margin_around_the_focused_stop() {
     i_slint_backend_testing::init_no_event_loop();

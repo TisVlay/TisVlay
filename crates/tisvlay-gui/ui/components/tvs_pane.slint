@@ -1076,6 +1076,7 @@ component TvDetail inherits Rectangle {
                             ThemedSelect {
                                 accessible-label: user-row.label;
                                 nav-row: user-row.row-id;
+                                accessible-id: root.id-prefix + "user-profile";
                                 model: root.user-profiles;
                                 current-value: root.tv.user-profile == "" ? "default" : root.tv.user-profile;
                                 enabled: root.user-profiles.length > 0;
@@ -1086,6 +1087,7 @@ component TvDetail inherits Rectangle {
                                 width: 24px;
                                 IconBtn {
                                     nav-row: user-row.row-id;
+                                    accessible-id: root.id-prefix + "user-profile-edit";
                                     source: Icons.edit;
                                     accessible-label: @tr("Edit user profile");
                                     tip: @tr("Edit user profile");

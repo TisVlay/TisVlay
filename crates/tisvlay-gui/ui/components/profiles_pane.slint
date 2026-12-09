@@ -1199,6 +1199,7 @@ component ProfileDetailHeader inherits Rectangle {
 
                     LinkText {
                         nav-row: root.usedby-row;
+                        accessible-id: "profiles-usedby-" + tv.uuid;
                         text: tv.name;
                         tip: @tr("Edit {} config", tv.name);
                         text-color: Automation.color(tv.automation);
