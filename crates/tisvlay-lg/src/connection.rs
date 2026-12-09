@@ -537,8 +537,13 @@ pub(crate) fn update_state_from_subscription(
     } else if uri.contains("getVolume") {
         if let Some(vol) = payload.get("volume").and_then(Value::as_i64) {
             state.volume = Some(vol.clamp(0, 100) as u8);
-            // Some firmware includes mute in volume updates.
-            if let Some(muted) = payload.get("mute").and_then(Value::as_bool) {
+            // The flat reply carries the mute flag as `muted`, the key the
+            // one-shot read (`VolumeResponse`) takes; `mute` is read too.
+            if let Some(muted) = payload
+                .get("muted")
+                .or_else(|| payload.get("mute"))
+                .and_then(Value::as_bool)
+            {
                 state.muted = Some(muted);
             }
             return true;
@@ -869,6 +874,26 @@ mod tests {
         assert!(changed);
         assert_eq!(state.volume, Some(75));
         assert_eq!(state.muted, Some(false));
+    }
+
+    /// The flat reply names the flag `muted`, as the one-shot volume read
+    /// takes it: the same payload reads the same through both.
+    #[test]
+    fn subscription_volume_flat_reads_the_fixture_as_the_one_shot_does() {
+        let fixture = include_str!("protocol_fixtures/volume_flat.json");
+        let response: Response = serde_json::from_str(fixture).unwrap();
+        let one_shot =
+            serde_json::from_value::<crate::protocol::VolumeResponse>(response.payload.clone())
+                .unwrap()
+                .into_volume_info()
+                .expect("the fixture carries a volume");
+
+        let mut state = TvState::new();
+        let changed =
+            update_state_from_subscription(&mut state, "ssap://audio/getVolume", &response.payload);
+        assert!(changed);
+        assert_eq!(state.volume.map(i32::from), Some(one_shot.volume));
+        assert_eq!(state.muted, Some(one_shot.muted));
     }
 
     #[test]
