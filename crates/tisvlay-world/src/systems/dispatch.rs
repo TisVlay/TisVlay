@@ -242,10 +242,12 @@ pub(super) fn dispatch_screen(
             arm_screen_verify(commands, entity, clock, retry, on, false);
             sent
         }
-        Some(_) if wake_needy => {
+        Some(_) if wake_needy && link.is_some_and(|l| l.supports_wake) => {
             // Network transports have no in-band power_on (LG wakes via
             // WoL only) — spend the dispatch's one wake dial now instead
-            // of detouring through the verify budget.
+            // of detouring through the verify budget. A TV that can't be
+            // woken has no such dial to spend: it gets the screen command
+            // below, over the link it keeps.
             let mut e = commands.entity(entity);
             e.remove::<(ConnectionHandle, RetryAt)>();
             redial(&mut e, true);

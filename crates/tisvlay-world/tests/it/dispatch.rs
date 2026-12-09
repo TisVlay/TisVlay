@@ -417,6 +417,67 @@ async fn wake_needy_screen_on_preflights_to_the_wake_dial() {
     assert_eq!(handle.connect_call_count("mock://pre"), 2);
 }
 
+/// The pre-flight wake is for a TV that can be woken. One that can't (an
+/// LG paired without a MAC) keeps its link and gets the screen command,
+/// and a panel that stays dark ends in the verify tier's one failure, with
+/// no wake reported.
+#[tokio::test]
+async fn wake_needy_screen_on_keeps_the_link_of_a_tv_that_cant_be_woken() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    let mut config = mock_config("mock://no-wake");
+    config.insert("wake", false);
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(id, "NoWake", config)),
+        reply: Some(Reply::new(1)),
+    });
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+    handle.inject_power_state("mock://no-wake", PowerState::ActiveStandby);
+    collect_until(&mut effects, |e| {
+        is_publish_on(e, "/state/power").is_some_and(|p| p["state"] == "activestandby")
+    })
+    .await;
+    handle.set_screen_on_noop("mock://no-wake", true);
+
+    let t0 = Instant::now();
+    client.tick(t0);
+    client.command(Command::SetScreen {
+        id,
+        on: true,
+        restore_input: false,
+        from_profile: false,
+        reply: Some(Reply::new(46)),
+    });
+    let mut seen = collect_until(&mut effects, |e| reply_to(e, 46)).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    client.tick(t0 + Duration::from_millis(400));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    client.tick(t0 + Duration::from_millis(800));
+    seen.extend(
+        collect_until(&mut effects, |e| {
+            is_publish_on(e, "event/dispatch-failed").is_some()
+        })
+        .await,
+    );
+
+    assert!(
+        seen.iter().all(|e| reply_err_code(e, 46).is_none()),
+        "the screen command was sent: {seen:#?}"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|e| link_connected(e, false) || is_publish_on(e, "progress/power").is_some()),
+        "no teardown and no wake for a TV that can't be woken: {seen:#?}"
+    );
+    assert_eq!(handle.screen_on_call_count("mock://no-wake"), 2);
+    assert_eq!(handle.connect_call_count("mock://no-wake"), 1);
+    assert_quiet(&mut effects, Duration::from_millis(300), |e| {
+        is_publish_on(e, "event/dispatch-failed").is_some() || link_connected(e, false)
+    })
+    .await;
+}
+
 /// The pre-flight wake, standby-reachable shape (a future CEC-like
 /// backend without screen emulation): the bus stays live in standby, so
 /// the pre-flight wakes in place — in-band power_on, no teardown.
