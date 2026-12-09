@@ -462,6 +462,109 @@ async fn a_power_on_during_a_plain_dial_that_fails_dials_the_wake_at_once() {
     assert_eq!(handle.connect_call_count("mock://owed-fail"), 2);
 }
 
+/// A power-off that arrives while the power-on is owed cancels it: nothing
+/// was sent for it, and the last request wins. The off itself can't reach
+/// the TV and says so. The plain dial connects to the TV in standby and
+/// leaves it there, with nothing reported for the power-on.
+#[tokio::test]
+async fn a_power_off_cancels_a_power_on_during_a_plain_dial() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let mut config = mock_config("mock://owed-off");
+    config.insert("reachable_in_standby", true);
+    config.insert("initial_power_state", "standby");
+    let id = add_tv_mid_dial(&mut effects, &client, &handle, config).await;
+
+    client.command(Command::PowerOn {
+        id,
+        restore_input: true,
+        from_profile: true,
+        reply: Some(Reply::new(2)),
+    });
+    client.command(Command::PowerOff {
+        id,
+        reply: Some(Reply::new(3)),
+    });
+    let seen = collect_until(&mut effects, |e| link_connected(e, true)).await;
+    assert!(
+        seen.iter().any(|e| reply_err_code(e, 3)
+            == Some(tisvlay_protocol::error::ErrorCode::NotConnected)),
+        "the off couldn't be sent: {seen:#?}"
+    );
+    let woke = |e: &tisvlay_world::WireEffect| {
+        power_state_is(e, "active") || is_publish_on(e, "progress/power").is_some()
+    };
+    assert!(!seen.iter().any(woke), "{seen:#?}");
+    assert_quiet(&mut effects, Duration::from_millis(300), woke).await;
+    assert_eq!(handle.connect_call_count("mock://owed-off"), 1);
+}
+
+/// A profile's power-off cancels the owed power-on too: a sleep right
+/// behind the daemon start's power-on leaves a network TV in the standby
+/// its boot dial found it in, with no wake dial.
+#[tokio::test]
+async fn a_profile_power_off_cancels_a_power_on_during_a_plain_dial() {
+    let (mut effects, client, handle) = spawn_reactor();
+    handle.set_initial_power_state_override("mock://owed-sleep", PowerState::ActiveStandby);
+    add_tv_mid_dial(
+        &mut effects,
+        &client,
+        &handle,
+        mock_config("mock://owed-sleep"),
+    )
+    .await;
+
+    client.send(InEvent::System {
+        event: SystemEvent::Startup,
+        connector: None,
+    });
+    client.send(InEvent::System {
+        event: SystemEvent::Sleep,
+        connector: None,
+    });
+    let seen = collect_until(&mut effects, |e| link_connected(e, true)).await;
+    let wake = |e: &tisvlay_world::WireEffect| {
+        is_publish_on(e, "progress/power").is_some() || link_connected(e, false)
+    };
+    assert!(!seen.iter().any(wake), "{seen:#?}");
+    assert_quiet(&mut effects, Duration::from_millis(300), wake).await;
+    assert_eq!(handle.connect_call_count("mock://owed-sleep"), 1);
+}
+
+/// With the owed power-on cancelled, a plain dial that fails is a plain
+/// dial's failure: its first attempt, reported, and backed off, with no
+/// wake dialed behind it.
+#[tokio::test]
+async fn a_cancelled_power_on_leaves_a_failing_plain_dial_its_backoff() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let mut config = mock_config("mock://owed-off-fail");
+    config.insert("refuse_connect", true);
+    let id = add_tv_mid_dial(&mut effects, &client, &handle, config).await;
+
+    client.command(Command::PowerOn {
+        id,
+        restore_input: false,
+        from_profile: false,
+        reply: Some(Reply::new(2)),
+    });
+    client.command(Command::PowerOff {
+        id,
+        reply: Some(Reply::new(3)),
+    });
+    let failed = |e: &tisvlay_world::WireEffect| is_publish_on(e, "event/connect-failed").is_some();
+    let seen = collect_until(&mut effects, failed).await;
+    let report = seen
+        .last()
+        .and_then(|e| is_publish_on(e, "event/connect-failed"));
+    assert_eq!(report.map(|p| &p["attempt"]), Some(&serde_json::json!(1)));
+    // No tick: the backoff holds, so a second dial could only be a wake.
+    let dialed = |e: &tisvlay_world::WireEffect| {
+        is_publish_on(e, "progress/power").is_some() || failed(e)
+    };
+    assert!(!seen[..seen.len() - 1].iter().any(dialed), "{seen:#?}");
+    assert_quiet(&mut effects, Duration::from_millis(300), dialed).await;
+    assert_eq!(handle.connect_call_count("mock://owed-off-fail"), 1);
+}
+
 /// The reliable-screen elevation: `screen_on` against a disconnected
 /// wake-capable TV rides the wake path (acked when the dial arms, like
 /// `power-on`) instead of erroring `not-connected` — the session-unlock

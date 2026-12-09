@@ -234,7 +234,7 @@ pub(super) fn dispatch_screen(
         if let Some(handle) = handle {
             let _ = handle.cmd_tx.send(BackendCmd::PowerOff(None));
         } else {
-            // Screen off is power off here: it cancels a held wake. The
+            // Screen off is power off here: it cancels a wake not yet sent. The
             // cancel checks for one when it applies, so an on earlier in
             // this batch (whose dial the query can't see yet) counts.
             cancel_held_wake(commands, entity);

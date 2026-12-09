@@ -330,7 +330,8 @@ pub(crate) fn backend_command(
 /// the whole of the job (it stays off), so the rpc is answered here. One
 /// behind an outage has its pending wake cancelled too, but isn't off for
 /// that: the caller is told it couldn't be reached. Otherwise the TV isn't
-/// connected.
+/// connected, and a power-on waiting on its plain dial in flight is
+/// cancelled.
 pub(crate) fn power_off(
     In((id, reply)): In<(Uuid, Option<AckReply>)>,
     mut commands: Commands,
@@ -354,7 +355,13 @@ pub(crate) fn power_off(
             reply_ok(&mut outbox, reply);
             Ok(())
         }
-        _ => Err(WireError::not_connected(id)),
+        // A power-on owed behind a plain dial in flight is cancelled: the
+        // off is the last word, though it couldn't be sent.
+        None => {
+            cancel_held_wake(&mut commands, entity);
+            Err(WireError::not_connected(id))
+        }
+        Some(_) => Err(WireError::not_connected(id)),
     }
 }
 
