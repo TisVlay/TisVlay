@@ -627,6 +627,7 @@ async fn an_input_restore_pending_at_the_drop_is_dropped_with_it() {
         record: Box::new(tisvlay_world::TvRecord {
             primary_input: Some("HDMI_1".into()),
             display_connector: None,
+            matched_connector: None,
             ..tv_record(id, "Restore", config)
         }),
         reply: Some(Reply::new(1)),

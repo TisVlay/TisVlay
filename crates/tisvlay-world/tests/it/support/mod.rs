@@ -8,8 +8,8 @@ use tisvlay_core::VendorConfig;
 use tisvlay_mock::{MockHandle, new_test_parts};
 use tisvlay_protocol::error::ErrorCode;
 use tisvlay_world::{
-    Command, DeviceRequest, Reactor, Reply, RouteRequest, StoreMsg, StoreSnapshot, TvRecord,
-    WireEffect, WorldClient,
+    Command, DeviceRequest, Reactor, Reply, RouteRequest, StoreMsg, StoreSnapshot, StoredMatch,
+    TvRecord, WireEffect, WorldClient,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
@@ -29,6 +29,7 @@ pub(crate) fn tv_record(id: Uuid, name: &str, config: VendorConfig) -> TvRecord 
         system_profile: None,
         primary_input: None,
         display_connector: None,
+        matched_connector: None,
         config,
     }
 }
@@ -149,6 +150,29 @@ pub(crate) fn spawn_seeded_reactor(
     queue(&client);
     tokio::spawn(reactor.run());
     (effects, persist_rx, client, handle)
+}
+
+/// [`spawn_seeded_reactor`] with the desktop probe's outlet tapped: the
+/// connector matches the world takes from the store, the boot's among
+/// them, arrive on the third receiver.
+pub(crate) fn spawn_seeded_reactor_with_matches(
+    stored: StoreSnapshot,
+    commands: Vec<Command>,
+) -> (
+    UnboundedReceiver<WireEffect>,
+    UnboundedReceiver<StoreMsg>,
+    UnboundedReceiver<StoredMatch>,
+    WorldClient,
+    MockHandle,
+) {
+    let (mut reactor, effects, client, handle) = new_reactor();
+    let (persist_tx, persist_rx) = tokio::sync::mpsc::unbounded_channel();
+    reactor.set_persist(persist_tx);
+    let (matches_tx, matches_rx) = tokio::sync::mpsc::unbounded_channel();
+    reactor.set_match_outlet(matches_tx);
+    reactor.seed(Some(stored), commands);
+    tokio::spawn(reactor.run());
+    (effects, persist_rx, matches_rx, client, handle)
 }
 
 /// Wait until every effect of the steps before now has gone out: a

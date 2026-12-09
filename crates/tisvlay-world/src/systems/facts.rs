@@ -671,6 +671,7 @@ pub(super) fn apply_pairing_updates(
                                 system_profile: None,
                                 primary_input: None,
                                 display_connector: None,
+                                matched_connector: None,
                                 config: config.clone(),
                             };
                             let tv_entity = spawn_tv(&mut commands, &mut outbox, &record);
@@ -945,35 +946,60 @@ pub(super) fn apply_device_availability(
 }
 
 /// Apply desktop-probe matches: the TV's identity gains its DRM connector
-/// and DPMS events scope to it, or loses both when the match ended.
+/// and DPMS events scope to it, or loses both when the match ended. A
+/// match the probe made itself is also remembered for the store, unless
+/// the TV has gained a setting the probe hadn't heard of when it sent
+/// the match.
 pub(super) fn apply_connector_matches(
     mut reader: MessageReader<InEvent>,
     mut commands: Commands,
     index: Res<TvIndex>,
-    mut identities: Query<&mut State<payload::Identity>>,
+    mut identities: Query<(&mut State<payload::Identity>, &State<payload::Meta>)>,
 ) {
     for msg in reader.read() {
-        let InEvent::ConnectorMatched { tv, connector } = msg else {
+        let InEvent::ConnectorMatched {
+            tv,
+            connector,
+            remembered,
+        } = msg
+        else {
             continue;
         };
         let Some(entity) = index.get(tv) else {
             continue;
         };
-        if let Ok(mut identity) = identities.get_mut(entity)
-            && identity.connector != *connector
-        {
-            tracing::info!(%tv, ?connector, "TV's DRM connector match changed");
-            identity.connector.clone_from(connector);
+        if let Ok((mut identity, meta)) = identities.get_mut(entity) {
+            if identity.connector != *connector {
+                tracing::info!(%tv, ?connector, "TV's DRM connector match changed");
+            }
+            set_connector_match(
+                &mut commands.entity(entity),
+                &mut identity,
+                connector.as_deref(),
+                *remembered && meta.display_connector.is_none(),
+            );
         }
-        match connector {
-            Some(connector) => {
-                commands
-                    .entity(entity)
-                    .insert(MirrorsConnector(connector.clone()));
-            }
-            None => {
-                commands.entity(entity).remove::<MirrorsConnector>();
-            }
+    }
+}
+
+/// A TV has a display connector setting or a remembered match, never
+/// both: the setting replaces the match the probe made, whichever of a
+/// client, a config patch or a reload set it, and without waiting for the
+/// probe to say so.
+#[expect(
+    clippy::type_complexity,
+    reason = "bevy system: its Query types spell out the components it reads"
+)]
+pub(super) fn forget_match_under_setting(
+    mut commands: Commands,
+    set: Query<
+        (Entity, &State<payload::Meta>),
+        (With<RememberedConnector>, Changed<State<payload::Meta>>),
+    >,
+) {
+    for (entity, meta) in &set {
+        if meta.display_connector.is_some() {
+            commands.entity(entity).remove::<RememberedConnector>();
         }
     }
 }

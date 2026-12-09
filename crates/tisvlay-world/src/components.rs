@@ -14,7 +14,9 @@ use tisvlay_protocol::{keys, payload};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::events::{BackendCmd, SleepRequest, StoreSnapshot, TransportInfo, WakeList, WireEffect};
+use crate::events::{
+    BackendCmd, SleepRequest, StoreSnapshot, StoredMatch, TransportInfo, WakeList, WireEffect,
+};
 
 /// Stable identity of a TV entity — the uuid chunk of its keys.
 ///
@@ -262,6 +264,12 @@ pub(crate) struct MonitoredInterface(pub Option<String>);
 /// events to the right TV.
 #[derive(Component, Debug)]
 pub(crate) struct MirrorsConnector(pub String);
+
+/// The connector match the desktop probe made for this TV by itself: the
+/// store keeps it on the TV's record, so the match stands across restarts.
+/// Absent while the TV's display connector setting decides its match.
+#[derive(Component, Debug)]
+pub(crate) struct RememberedConnector(pub String);
 
 /// Live connection: channel into the tokio task that owns the
 /// `TvConnection`. Dropping this (despawn, disconnect) closes the channel
@@ -700,6 +708,9 @@ pub(crate) enum Effect {
     Persist(Box<StoreSnapshot>),
     /// Tell the store writer a reload finished (see `StoreMsg::Reloaded`).
     StoreReloaded(Option<Box<StoreSnapshot>>),
+    /// A connector match taken from the store (the daemon's desktop
+    /// probe).
+    StoredMatch(StoredMatch),
 }
 
 /// A TV's state payload as a component. The payloads are the protocol's

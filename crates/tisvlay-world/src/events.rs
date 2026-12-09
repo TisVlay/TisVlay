@@ -192,8 +192,15 @@ pub enum InEvent {
     /// whenever udev reports a device coming or going.
     DeviceAvailability { tv: Uuid, available: bool },
     /// The desktop probe's match for a TV: the DRM connector it mirrors,
-    /// or `None` when its match ended.
-    ConnectorMatched { tv: Uuid, connector: Option<String> },
+    /// or `None` when its match ended. `remembered` says the probe made
+    /// the match itself, so it is kept on the TV's record and stands
+    /// across restarts; a match the TV's display connector setting made
+    /// is not, since the setting is already there.
+    ConnectorMatched {
+        tv: Uuid,
+        connector: Option<String>,
+        remembered: bool,
+    },
     /// Config-derived connector statics for a TV, evaluated by the
     /// reactor (which owns the connectors) at enrollment and on every
     /// dial spawn — present before any dial outcome exists.
@@ -238,6 +245,17 @@ pub enum RouteRequest {
 pub enum DeviceRequest {
     Monitor { tv: Uuid, path: std::path::PathBuf },
     Forget { tv: Uuid },
+}
+
+/// A connector match the world took from the store, for the daemon's
+/// desktop probe: the match a TV's record held when the TV was created
+/// from it, or what a reload's hand edit made of it (`None`: removed).
+/// The probe adopts it as its own standing match. Only what came from the
+/// store flows here, never a match the probe reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredMatch {
+    pub tv: Uuid,
+    pub connector: Option<String>,
 }
 
 /// Desktop/power events the profile dispatcher maps to TV actions.
@@ -755,6 +773,11 @@ pub struct TvRecord {
     /// unset leaves the match to the desktop probe's EDID comparison.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_connector: Option<String>,
+    /// The display connector the desktop probe matched the TV to, which
+    /// the daemon writes so the match stands across restarts. A record
+    /// holds this or `display_connector`, and the setting wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_connector: Option<String>,
     /// Vendor config verbatim, credentials included — disk only, never
     /// the wire.
     pub config: VendorConfig,

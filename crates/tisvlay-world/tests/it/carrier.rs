@@ -158,10 +158,12 @@ async fn connector_scoping_targets_the_mapped_tv() {
     .await;
 
     client.send(InEvent::ConnectorMatched {
+        remembered: true,
         tv: tv_a,
         connector: Some("pci-0000:01:00.0/HDMI-A-1".into()),
     });
     client.send(InEvent::ConnectorMatched {
+        remembered: true,
         tv: tv_b,
         connector: Some("pci-0000:01:00.0/HDMI-A-2".into()),
     });
@@ -201,6 +203,7 @@ async fn connector_scoping_targets_the_mapped_tv() {
     // A match that ended leaves the identity without a connector, and
     // its TV outside that connector's events.
     client.send(InEvent::ConnectorMatched {
+        remembered: true,
         tv: tv_b,
         connector: None,
     });

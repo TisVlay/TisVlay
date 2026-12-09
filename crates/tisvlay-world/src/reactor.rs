@@ -22,8 +22,8 @@ use crate::components::{
 };
 use crate::events::{
     AckReply, AnyReply, BackendCmd, BackendEvent, Command, DeviceRequest, InEvent, PairingUpdate,
-    Reply, RouteRequest, SleepRequest, StoreMsg, StoreSnapshot, TvRecord, WakeList, WireEffect,
-    WireError,
+    Reply, RouteRequest, SleepRequest, StoreMsg, StoreSnapshot, StoredMatch, TvRecord, WakeList,
+    WireEffect, WireError,
 };
 use crate::systems::build_schedule;
 use crate::systems::commands as handle;
@@ -38,6 +38,9 @@ pub struct Reactor {
     persist_tx: Option<mpsc::UnboundedSender<StoreMsg>>,
     routes_tx: Option<mpsc::UnboundedSender<RouteRequest>>,
     devices_tx: Option<mpsc::UnboundedSender<DeviceRequest>>,
+    /// Connector matches taken from the store, for the daemon's desktop
+    /// probe.
+    matches_tx: Option<mpsc::UnboundedSender<StoredMatch>>,
     /// Sleep requests for the daemon's logind adapter.
     sleep_tx: Option<mpsc::UnboundedSender<SleepRequest>>,
     /// The wake list, for the daemon to write where the wakeup unit reads it.
@@ -124,6 +127,7 @@ impl Reactor {
                 persist_tx: None,
                 routes_tx: None,
                 devices_tx: None,
+                matches_tx: None,
                 sleep_tx: None,
                 wake_list_tx: None,
                 vendor_retry: HashMap::new(),
@@ -159,6 +163,16 @@ impl Reactor {
         self.world.resource_mut::<DeviceWatch>().0 = true;
     }
 
+    /// Attach the desktop probe's outlet: the connector match of each TV
+    /// created from a record that holds one, and what a reload makes of
+    /// one, flow to the probe, which adopts them as its standing matches.
+    /// Attach it before [`seed`](Self::seed), so the boot's matches are
+    /// queued before the probe starts. Without one the world keeps the
+    /// matches it loaded and nothing ever changes them.
+    pub fn set_match_outlet(&mut self, tx: mpsc::UnboundedSender<StoredMatch>) {
+        self.matches_tx = Some(tx);
+    }
+
     /// Hand the system profile's sleep requests to `tx`: the daemon's
     /// logind adapter, which puts the machine to sleep.
     pub fn set_sleeper(&mut self, tx: mpsc::UnboundedSender<SleepRequest>) {
@@ -177,7 +191,7 @@ impl Reactor {
     /// snapshot loaded from the store, if any) becomes the persist
     /// baseline, then `commands` apply as one synchronous step. Replaying
     /// the store writes nothing back, and no step ever runs against a
-    /// half-replayed table. Attach the store, route and device outlets
+    /// half-replayed table. Attach the store, route, device and match outlets
     /// first, so a real difference (a migrated record, the default profile
     /// on a fresh store) and the boot dials reach them: the device outlet
     /// gates a local-device TV's first dial.
@@ -383,6 +397,11 @@ impl Reactor {
                     }
                     None => tracing::debug!("no store attached, persist snapshot dropped"),
                 },
+                Effect::StoredMatch(stored) => {
+                    if let Some(tx) = &self.matches_tx {
+                        let _ = tx.send(stored);
+                    }
+                }
                 Effect::StoreReloaded(applied) => {
                     if let Some(tx) = &self.persist_tx {
                         let _ = tx.send(StoreMsg::Reloaded(applied));
@@ -868,6 +887,7 @@ mod tests {
             system_profile: None,
             primary_input: None,
             display_connector: None,
+            matched_connector: None,
             config: table,
         };
         let view = redacted_config(&connectors, record);

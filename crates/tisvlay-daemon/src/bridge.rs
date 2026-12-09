@@ -424,6 +424,7 @@ impl Bridge {
                 system_profile: None,
                 primary_input: None,
                 display_connector: None,
+                matched_connector: None,
                 config,
             }),
             reply: self.file(responder),

@@ -494,6 +494,13 @@ async fn serve_stack(
     let (wake_tx, wake_rx) = mpsc::unbounded_channel();
     reactor.set_wake_list(wake_tx);
     tokio::spawn(wakeup::write_lists(wakeup::list_path(socket), wake_rx));
+    // The probe's matches from the store: attached before the boot state
+    // applies, so each stored TV's match is queued before the probe starts.
+    let displays = displays.map(|displays| {
+        let (matches_tx, matches_rx) = mpsc::unbounded_channel();
+        reactor.set_match_outlet(matches_tx);
+        (displays, matches_rx)
+    });
     let devices_rx = watch_devices.then(|| {
         let (devices_tx, devices_rx) = mpsc::unbounded_channel();
         reactor.set_device_monitor(devices_tx);
@@ -585,7 +592,9 @@ async fn serve_stack(
         catalog,
         info,
         reloads.clone(),
-        displays.as_ref().map(|displays| displays.sysfs.clone()),
+        displays
+            .as_ref()
+            .map(|(displays, _)| displays.sysfs.clone()),
         bridge_ready,
     ));
     // Greeter idle transitions from `tisvlay-greeter` (or any client
@@ -699,12 +708,13 @@ async fn serve_stack(
         .map_err(|_| anyhow!("bridge exited before declaring its queryables"))?;
     let alive = declare_alive(&session, site).await?;
     info!(site, socket = %socket.display(), "bridge serving, liveliness declared");
-    if let Some(displays) = displays {
+    if let Some((displays, stored_matches)) = displays {
         tokio::spawn(probe::probe_task(
             session.clone(),
             site.to_string(),
             world.clone(),
             displays,
+            stored_matches,
         ));
     }
     let daemon = Daemon { session, alive };
@@ -884,6 +894,7 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
                     system_profile: None,
                     primary_input: None,
                     display_connector: None,
+                    matched_connector: None,
                     config: tv.config,
                 }),
                 reply: None,

@@ -123,6 +123,7 @@ async fn an_expired_wake_drops_its_input_restore() {
         record: Box::new(tisvlay_world::TvRecord {
             primary_input: Some("HDMI_1".into()),
             display_connector: None,
+            matched_connector: None,
             ..tv_record(id, "Den", config)
         }),
         reply: None,
