@@ -28,7 +28,7 @@ use slint::winit_030::WinitWindowAccessor;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
-use tracing::info;
+use tracing::{info, warn};
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::interface;
 use zbus::names::WellKnownName;
@@ -49,8 +49,9 @@ const APPLICATION_INTERFACE: &str = "org.freedesktop.Application";
 /// the activation request — the caller should return from `run()`.
 pub(crate) enum ClaimResult {
     /// This process won the bus name. Hold onto the connection for
-    /// the lifetime of the GUI — dropping it tears down the name
-    /// claim and the object server.
+    /// the lifetime of the GUI: the name claim and the object server
+    /// go when its last handle does, and [`release_name`] gives the
+    /// name back sooner.
     Primary(zbus::Connection),
     /// Another instance owns the name; an `Activate` call has
     /// already been proxied to it. Exit cleanly.
@@ -146,6 +147,17 @@ async fn claim_on_connection(
             proxy_activate(&connection).await?;
             Ok((ClaimResult::Proxied, activation))
         }
+    }
+}
+
+/// Give the GUI's bus name back once its window has closed, so the next
+/// launch starts a window of its own. Asked of the bus, since dropping a
+/// handle gives nothing back while others are held: the window's
+/// callbacks keep clones, and the connection keeps its name and its
+/// object server until the last of them goes.
+pub(crate) async fn release_name(connection: &zbus::Connection) {
+    if let Err(error) = connection.release_name(GUI_BUS_NAME).await {
+        warn!(%error, bus_name = GUI_BUS_NAME, "couldn't release the GUI's bus name");
     }
 }
 
@@ -463,6 +475,30 @@ pub(crate) mod tests {
             ""
         );
         replacement.close().await.unwrap();
+    }
+
+    /// A released name is free for the next launch while handles to the
+    /// connection are still held, as the window's callbacks hold them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_released_name_is_free_while_the_connection_is_still_held() {
+        let bus = tisvlay_test::dbus::PrivateBus::isolated();
+        let (claim, _activation) = claim_on_connection(bus.connect().await.unwrap(), None)
+            .await
+            .unwrap();
+        let ClaimResult::Primary(primary) = claim else {
+            panic!("first connection owns the GUI name")
+        };
+        let held = primary.clone();
+        release_name(&primary).await;
+        drop(primary);
+        let (next, _activation) = claim_on_connection(bus.connect().await.unwrap(), None)
+            .await
+            .unwrap();
+        assert!(
+            matches!(next, ClaimResult::Primary(_)),
+            "the next launch owns the name"
+        );
+        drop(held);
     }
 
     #[tokio::test(flavor = "multi_thread")]

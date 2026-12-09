@@ -1022,11 +1022,10 @@ pub fn run() -> Result<()> {
     // remaining tasks.
     app.run()?;
 
-    // The name claim and the object server live exactly as long as this
-    // connection, so release it only once the window has closed, and
-    // before the flush below, so a launch meanwhile isn't handed to a
-    // window that is gone.
-    drop(gui_dbus);
+    // The window has closed: give the name back before the flush below,
+    // so a launch meanwhile starts a window of its own instead of being
+    // handed to one that is gone.
+    rt.block_on(dbus::release_name(&gui_dbus));
 
     // A preference changed just before the window closed may still be
     // on its way to the disk: wait for the writer to reach the last
