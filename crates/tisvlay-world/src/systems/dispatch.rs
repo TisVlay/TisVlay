@@ -325,9 +325,12 @@ pub(super) fn verify_dispatch(
         Option<&State<payload::Link>>,
         Option<&TransportTraits>,
         Option<&DispatchRetry>,
+        Has<Unanswered>,
     )>,
 ) {
-    for (entity, id, mut verify, handle, pending, waking, power, link, traits, retry) in &mut q {
+    for (entity, id, mut verify, handle, pending, waking, power, link, traits, retry, unanswered) in
+        &mut q
+    {
         if pending {
             // A dial is in flight (elevation or wake escalation): defer —
             // the Connected arm re-asserts and restarts the verify clock.
@@ -351,10 +354,13 @@ pub(super) fn verify_dispatch(
         let Some(handle) = handle else {
             // No link and no dial left: the wake this verify rode is
             // gone for good — the intent dies observably instead of
-            // re-escalating forever.
+            // re-escalating forever. A dial nothing answered isn't the
+            // TV failing to comply.
             let mut e = commands.entity(entity);
             e.remove::<DispatchVerify>();
-            action_failed(&mut e);
+            if !unanswered {
+                action_failed(&mut e);
+            }
             publish_dispatch_failed(&mut outbox, &site, &id.0, verify.target_on);
             continue;
         };

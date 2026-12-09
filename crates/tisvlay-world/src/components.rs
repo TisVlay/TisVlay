@@ -186,12 +186,23 @@ pub(crate) struct PendingConnect {
 }
 
 /// A network TV that may well be on and can't be reached: its link dropped
-/// with no standby announced, or it never answered a whole dial budget.
+/// with no standby announced, or it never answered a whole dial budget
+/// (a local-device TV's is [`Unanswered`]).
 /// Its redial has no budget: it goes on at the capped backoff until a
 /// dial connects. A marker of its own because `redial` replaces
 /// [`PendingConnect`], and the outage has to outlive that.
 #[derive(Component, Debug)]
 pub(crate) struct Outage;
+
+/// Marker: a dial budget ended with nothing answering, on a TV no
+/// [`Outage`] speaks for: a local-device TV that wasn't on its bus, or
+/// whose device couldn't be opened. Until it answers, the next action
+/// can't reach it (`payload::Automation::Unreachable`). Unlike an outage it
+/// changes nothing about the dial, which gives up or goes on as its cause
+/// has it. A dial that connects removes it, and so does one the TV turns
+/// down, which is an answer; nothing times it out.
+#[derive(Component, Debug)]
+pub(crate) struct Unanswered;
 
 /// Backoff gate: no new dial before this instant.
 #[derive(Component, Debug)]

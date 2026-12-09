@@ -154,11 +154,8 @@ fn automation_why(tv: &TvInfo) -> String {
             Some(LinkWait::Network) => {
                 gettext("The TV waits for the network, so the next action can't reach it.")
             }
-            // An outage: its link dropped unannounced, and it is being
-            // tried again.
-            None => gettext(
-                "The TV dropped its connection and isn't answering. It is tried again until it does.",
-            ),
+            // An outage, or a dial nothing answered.
+            None => gettext("The TV isn't answering, so the next action can't reach it."),
         },
         Automation::Unresponsive => gettext(
             "A profile's last action on this TV didn't take effect. This clears when the next action on it does.",

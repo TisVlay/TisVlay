@@ -291,8 +291,8 @@ impl Tray for TvTray {
                         let state = match tv.waiting_for {
                             Some(payload::LinkWait::Device) => "waiting for its adapter",
                             Some(payload::LinkWait::Network) => "waiting for the network",
-                            // Unreachable with nothing known missing is
-                            // an outage: not off, and being tried again.
+                            // Unreachable with nothing known missing: an
+                            // outage, or a dial nothing answered.
                             None if tv.automation == payload::Automation::Unreachable => {
                                 "not answering"
                             }

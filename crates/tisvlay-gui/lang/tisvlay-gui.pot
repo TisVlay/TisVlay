@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: tisvlay-gui\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 21:40-0600\n"
+"POT-Creation-Date: 2026-12-09 12:21-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -492,23 +492,21 @@ msgstr ""
 msgid "The TV waits for the network, so the next action can't reach it."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:160
-msgid ""
-"The TV dropped its connection and isn't answering. It is tried again until "
-"it does."
+#: crates/tisvlay-gui-app/src/state.rs:158
+msgid "The TV isn't answering, so the next action can't reach it."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:164
+#: crates/tisvlay-gui-app/src/state.rs:161
 msgid ""
 "A profile's last action on this TV didn't take effect. This clears when the "
 "next action on it does."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:167
+#: crates/tisvlay-gui-app/src/state.rs:164
 msgid "The profiles don't act on this TV. It still takes manual control."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:566
+#: crates/tisvlay-gui-app/src/state.rs:563
 msgid "default"
 msgstr ""
 

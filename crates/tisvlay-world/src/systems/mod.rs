@@ -34,7 +34,8 @@ use crate::components::{
     Outbox, PairVerifying, PairingEnroll, PairingFor, PairingIndex, PairingRef, Parked,
     PendingConnect, PowerEdges, ProfileAction, ProfileBody, ProfileId, ProfileIndex, ProfileIntent,
     Reconnecting, RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending, State, StreamArmed,
-    TransportTraits, TvId, TvIndex, Unresponsive, VendorRef, WakingInPlace, dependency_absent,
+    TransportTraits, TvId, TvIndex, Unanswered, Unresponsive, VendorRef, WakingInPlace,
+    dependency_absent,
 };
 use crate::events::{
     AckReply, AnyReply, BackendCmd, BackendEvent, DialFailureCause, InEvent, PairingUpdate,
@@ -171,6 +172,35 @@ fn action_failed(e: &mut EntityCommands) {
 /// told again.
 fn action_took(e: &mut EntityCommands) {
     e.remove::<Unresponsive>();
+}
+
+/// How a wake ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WakeEnd {
+    /// The TV came on, or at least didn't report an off state.
+    Landed,
+    /// The TV answered and didn't do it: it still reports off, or it
+    /// turned the wake's dial down.
+    StayedOff,
+    /// Nothing answered: the dial never got a link, or the wake waited
+    /// on its network or device until it expired.
+    Unanswered,
+}
+
+/// Conclude a wake. One that landed took effect, and one the TV answered
+/// without waking is a failed action, for its automation to say if a
+/// profile sent it. One nothing answered is neither: the TV can't be
+/// reached, which the outage, the missing dependency or [`Unanswered`]
+/// says, and what was last known of it, that it answered and didn't
+/// comply, no longer holds.
+fn wake_ended(e: &mut EntityCommands, end: WakeEnd) {
+    match end {
+        WakeEnd::Landed => action_took(e),
+        WakeEnd::StayedOff => action_failed(e),
+        WakeEnd::Unanswered => {
+            e.remove::<Unresponsive>();
+        }
+    }
 }
 
 /// Redial a driven TV whose vendor config just changed. Clearing
