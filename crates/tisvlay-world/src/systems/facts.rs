@@ -670,6 +670,7 @@ pub(super) fn apply_pairing_updates(
                                 managed: enroll.managed,
                                 system_profile: None,
                                 primary_input: None,
+                                display_connector: None,
                                 config: config.clone(),
                             };
                             let tv_entity = spawn_tv(&mut commands, &mut outbox, &record);

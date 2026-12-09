@@ -427,6 +427,28 @@ pub(crate) async fn primary_input(
     Ok(())
 }
 
+/// `display-connector`. Unset reads as `primary-input` does: empty plain
+/// output, `null` with `--json`.
+pub(crate) async fn display_connector(
+    caller: &Caller,
+    tv: Uuid,
+    connector: Option<String>,
+    clear: bool,
+    json_out: bool,
+) -> Result<()> {
+    if connector.is_some() || clear {
+        let request = rpc::SetDisplayConnector { connector };
+        return ack::<tv::SetDisplayConnector>(caller, &tv, &request).await;
+    }
+    let set = config(caller, &tv).await?.display_connector;
+    match (&set, json_out) {
+        (_, true) => writeln!(io::stdout(), "{}", json!(set))?,
+        (Some(connector), false) => writeln!(io::stdout(), "{connector}")?,
+        (None, false) => {}
+    }
+    Ok(())
+}
+
 pub(crate) async fn name(
     caller: &Caller,
     tv: Uuid,

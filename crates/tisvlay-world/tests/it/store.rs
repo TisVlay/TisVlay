@@ -92,6 +92,14 @@ async fn each_stored_change_persists_once_and_derived_changes_never() {
             }),
         ),
         (
+            "display connector",
+            Box::new(move |r| Command::SetDisplayConnector {
+                id: tv,
+                connector: Some("card1-HDMI-A-1".into()),
+                reply: Some(Reply::new(r)),
+            }),
+        ),
+        (
             "update config",
             Box::new(move |r| Command::UpdateConfig {
                 id: tv,

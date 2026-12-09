@@ -261,6 +261,7 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
             managed: record.managed,
             system_profile: record.system_profile,
             primary_input: record.primary_input.clone(),
+            display_connector: record.display_connector.clone(),
             // Read-only projection of the resolved profile policy;
             // derive_eligible overwrites it every frame.
             automate_when: tisvlay_core::AutomateWhen::Always,

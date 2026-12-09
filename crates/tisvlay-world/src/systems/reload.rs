@@ -118,6 +118,14 @@ pub(crate) fn reload_store(
             )));
         }
     }
+    let connectors = diff
+        .tvs_added
+        .iter()
+        .chain(diff.tvs_changed.iter().map(|(_, new)| new))
+        .filter_map(|tv| tv.display_connector.as_deref());
+    for name in connectors {
+        commands::check_display_connector(name)?;
+    }
     for tv in &diff.tvs_added {
         if tvs.contains(&tv.id) {
             return Err(WireError::tv_exists(tv.id));
@@ -306,6 +314,9 @@ fn apply_tv_edit(
         if old.primary_input != new.primary_input {
             meta.primary_input = new.primary_input.clone();
         }
+        if old.display_connector != new.display_connector {
+            meta.display_connector = new.display_connector.clone();
+        }
     }
     if old.config == new.config {
         return;
@@ -363,6 +374,7 @@ mod tests {
             managed: true,
             system_profile: None,
             primary_input: None,
+            display_connector: None,
             config: VendorConfig::new(),
         }
     }

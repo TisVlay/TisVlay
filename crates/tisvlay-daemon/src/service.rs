@@ -29,10 +29,11 @@ pub struct Args {
     #[arg(long)]
     seed: Option<PathBuf>,
 
-    /// Watch this DRM connector's DPMS state in addition to the
-    /// EDID-matched ones the daemon watches automatically; its
-    /// transitions dispatch to every eligible TV — the override for
-    /// setups where the EDID match fails (e.g. card1-HDMI-A-1).
+    /// Watch this DRM connector's DPMS state (e.g. card1-HDMI-A-1) in
+    /// addition to the ones the daemon matches to TVs; its transitions
+    /// dispatch to every eligible TV, matched or not. Prefer a TV's
+    /// display connector setting (`tisvlay display-connector`), which
+    /// scopes a connector to its TV and which this flag overrides.
     #[arg(long)]
     dpms_connector: Option<String>,
 

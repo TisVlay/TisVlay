@@ -28,6 +28,7 @@ pub(crate) fn tv_record(id: Uuid, name: &str, config: VendorConfig) -> TvRecord 
         managed: true,
         system_profile: None,
         primary_input: None,
+        display_connector: None,
         config,
     }
 }

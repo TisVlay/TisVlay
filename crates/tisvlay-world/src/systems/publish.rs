@@ -259,6 +259,7 @@ pub(super) fn snapshot_store(
             managed: meta.managed,
             system_profile: meta.system_profile,
             primary_input: meta.primary_input.clone(),
+            display_connector: meta.display_connector.clone(),
             config: vendor.config.clone(),
         })
         .collect();

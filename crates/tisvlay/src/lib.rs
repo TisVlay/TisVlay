@@ -317,6 +317,10 @@ pub struct TvInfo {
     /// The input id (as in `inputs`) a profile action lands the TV on
     /// when it restores the input; empty when none is set.
     pub primary_input: String,
+    /// The PC display connector the user set for the TV, by its DRM name
+    /// (`card1-HDMI-A-1`); empty when unset, which leaves the match to
+    /// the daemon. The match in effect is [`Self::desktop`]'s.
+    pub display_connector: String,
     /// Manufacturer, model and serial as the backend reports them. Each
     /// is `None` until read, and some transports never report one.
     pub hardware_id: HardwareId,
@@ -853,6 +857,19 @@ impl DaemonClient {
     pub async fn set_tv_primary_input(&self, tv: Uuid, input: Option<&str>) -> Result<()> {
         let input = input.map(str::to_string);
         self.tv_call::<tv::SetPrimaryInput>(tv, &rpc::SetPrimaryInput { input })
+            .await
+    }
+
+    /// Set the PC display connector the TV is cabled to, by its DRM name
+    /// (`card1-HDMI-A-1`), or clear it with `None`. Set, the TV mirrors
+    /// that connector's DPMS state whatever the displays' EDIDs say;
+    /// cleared, the daemon matches by EDID. A name no connector has now
+    /// is accepted and matches nothing until one does. Rpc, refused with
+    /// [`ErrorCode::TvNotFound`], or [`ErrorCode::InvalidField`] for a
+    /// value that can't be a connector's name.
+    pub async fn set_tv_display_connector(&self, tv: Uuid, connector: Option<&str>) -> Result<()> {
+        let connector = connector.map(str::to_string);
+        self.tv_call::<tv::SetDisplayConnector>(tv, &rpc::SetDisplayConnector { connector })
             .await
     }
 
@@ -1617,6 +1634,9 @@ mod mirror_row {
             system_profile: meta.and_then(|m| m.system_profile),
             primary_input: meta
                 .and_then(|m| m.primary_input.clone())
+                .unwrap_or_default(),
+            display_connector: meta
+                .and_then(|m| m.display_connector.clone())
                 .unwrap_or_default(),
             hardware_id: HardwareId {
                 manufacturer: identity.and_then(|identity| identity.make.clone()),

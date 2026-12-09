@@ -347,6 +347,17 @@ async fn profiles_configuration_and_catalog_commands_round_trip() {
     rig.silent(&["primary-input", tv, "--clear"]).await;
     assert_eq!(rig.success(&["primary-input", tv]).await, "");
 
+    assert_eq!(rig.success(&["display-connector", tv]).await, "");
+    assert_eq!(rig.json(&["display-connector", tv]).await, Value::Null);
+    rig.silent(&["display-connector", tv, "card1-HDMI-A-1"])
+        .await;
+    assert_eq!(
+        rig.success(&["display-connector", tv]).await,
+        "card1-HDMI-A-1\n"
+    );
+    rig.silent(&["display-connector", tv, "--clear"]).await;
+    assert_eq!(rig.success(&["display-connector", tv]).await, "");
+
     rig.silent(&["screen", tv, "off"]).await;
     rig.silent(&["screen", tv, "on"]).await;
     assert_eq!(rig.success(&["repair", tv]).await.trim(), tv);

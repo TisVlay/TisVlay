@@ -220,6 +220,11 @@ async fn run(cli: Cli) -> Result<()> {
         Command::PrimaryInput { tv, input, clear } => {
             attributes::primary_input(&caller, tv, input, clear, json_out).await
         }
+        Command::DisplayConnector {
+            tv,
+            connector,
+            clear,
+        } => attributes::display_connector(&caller, tv, connector, clear, json_out).await,
         Command::Name { tv, name } => attributes::name(&caller, tv, name, json_out).await,
         Command::Config { tv, patch } => attributes::config_cmd(&caller, tv, patch, json_out).await,
         Command::SystemProfile {

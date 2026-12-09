@@ -399,6 +399,7 @@ impl Bridge {
                 managed: request.managed,
                 system_profile: None,
                 primary_input: None,
+                display_connector: None,
                 config,
             }),
             reply: self.file(responder),
@@ -460,6 +461,11 @@ impl Bridge {
             tv::Incoming::SetPrimaryInput(request, responder) => Command::SetPrimaryInput {
                 id,
                 input: request.input,
+                reply: self.file(responder),
+            },
+            tv::Incoming::SetDisplayConnector(request, responder) => Command::SetDisplayConnector {
+                id,
+                connector: request.connector,
                 reply: self.file(responder),
             },
             tv::Incoming::SwitchInput(request, responder) => Command::SwitchInput {

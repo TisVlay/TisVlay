@@ -33,26 +33,32 @@ struct Wire {
 }
 
 async fn wire() -> Wire {
-    wire_with_store(false).await
+    wire_with(false, None).await
 }
 
 /// [`wire`], persisting to `daemon.toml` in the fixture's directory when
 /// `store` is set.
 async fn wire_with_store(store: bool) -> Wire {
+    wire_with(store, None).await
+}
+
+/// [`wire_with_store`], running the desktop probe over `displays` when given.
+async fn wire_with(store: bool, displays: Option<tisvlay_daemon::Displays>) -> Wire {
     let dir = tisvlay_test::socket_tempdir();
     let socket = dir.path().join("w.sock");
     let store = store.then(|| dir.path().join("daemon.toml"));
     let (connector, discovery, handle) = new_test_parts();
-    let stack = tisvlay_daemon::serve(
-        &socket,
-        "t",
-        vec![
-            tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
-                .with_discovery(Arc::new(discovery)),
-        ],
-        store.as_deref(),
-    )
-    .await
+    let vendors = vec![
+        tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+            .with_discovery(Arc::new(discovery)),
+    ];
+    let stack = match displays {
+        Some(displays) => {
+            tisvlay_daemon::serve_with_displays(&socket, "t", vendors, store.as_deref(), displays)
+                .await
+        }
+        None => tisvlay_daemon::serve(&socket, "t", vendors, store.as_deref()).await,
+    }
     .unwrap();
     let client = zenoh::open(bootstrap::client_config(&socket).unwrap())
         .await
@@ -757,6 +763,132 @@ async fn dpms_transitions_drive_profile_actions_end_to_end() {
         keys::parse_tv_path(&w.site, s.key_expr().as_str())
             .is_some_and(|(tv, path)| tv == id && path == "state/power")
             && payload_json(s)["state"] == "active"
+    })
+    .await;
+}
+
+/// A fake DRM sysfs root whose connectors read connected and on.
+fn fake_displays(connectors: &[&str]) -> (tempfile::TempDir, tisvlay_daemon::Displays) {
+    let sysfs = tempfile::tempdir().unwrap();
+    for connector in connectors {
+        let dir = sysfs.path().join(connector);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("status"), "connected\n").unwrap();
+        std::fs::write(dir.join("dpms"), "On\n").unwrap();
+    }
+    let displays = tisvlay_daemon::Displays {
+        sysfs: sysfs.path().to_path_buf(),
+        probe_period: Duration::from_millis(50),
+        dpms_period: Duration::from_millis(25),
+    };
+    (sysfs, displays)
+}
+
+/// The display connector setting, end to end: two mock TVs, which report no
+/// identity an EDID could match, are each set to a connector; the probe
+/// matches them from the config key, and one connector's DPMS reaches only
+/// its TV. The setting persists, and a name that can't be a connector's is
+/// refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_display_connector_setting_scopes_dpms_to_its_tv() {
+    let (sysfs, displays) = fake_displays(&["card9-HDMI-A-1", "card9-HDMI-A-2"]);
+    let w = wire_with(true, Some(displays)).await;
+    let store = w._dir.path().join("daemon.toml");
+    let mut tvs = Vec::new();
+    for (name, address) in [("Den", "mock://den"), ("Hall", "mock://hall")] {
+        let ok = call::<manager::AddTv>(&w.caller, &(), &add_body(name, address))
+            .await
+            .expect("add-tv ok");
+        tvs.push(ok.id);
+    }
+    let (den, hall) = (tvs[0], tvs[1]);
+
+    let err = call::<tv::SetDisplayConnector>(
+        &w.caller,
+        &den,
+        &body(json!({ "connector": "../card9-HDMI-A-1" })),
+    )
+    .await
+    .expect_err("a path is no connector name");
+    assert_eq!(refusal(&err).code, ErrorCode::InvalidField);
+    let err = call::<tv::UpdateConfig>(&w.caller, &den, &body(json!({ "display_connector": 7 })))
+        .await
+        .expect_err("a number is no connector name");
+    assert_eq!(refusal(&err).code, ErrorCode::BadRequest);
+
+    call::<tv::SetDisplayConnector>(
+        &w.caller,
+        &den,
+        &body(json!({ "connector": "card9-HDMI-A-1" })),
+    )
+    .await
+    .expect("set ok");
+    call::<tv::UpdateConfig>(
+        &w.caller,
+        &hall,
+        &body(json!({ "display_connector": "card9-HDMI-A-2" })),
+    )
+    .await
+    .expect("update-config ok");
+    let view = call::<tv::GetConfig>(&w.caller, &den, &()).await.unwrap();
+    assert_eq!(view.display_connector.as_deref(), Some("card9-HDMI-A-1"));
+    await_store_contains(&store, "display_connector = \"card9-HDMI-A-2\"").await;
+
+    // Both TVs connected and matched, in one drain: the keys arrive in no
+    // order relative to each other.
+    let sub = history_sub(&w.client, keys::tv_all(&w.site)).await;
+    let mut matched = std::collections::HashSet::new();
+    let mut connected = std::collections::HashSet::new();
+    recv_until(&sub, |s| {
+        if let Some((tv, path)) = keys::parse_tv_path(&w.site, s.key_expr().as_str()) {
+            let value = payload_json(s);
+            match path {
+                "meta/identity" if value["connector"].is_string() => {
+                    let expected = if tv == den {
+                        "card9-HDMI-A-1"
+                    } else {
+                        "card9-HDMI-A-2"
+                    };
+                    assert_eq!(value["connector"], expected);
+                    matched.insert(tv);
+                }
+                "state/link" if value["connected"] == true => {
+                    connected.insert(tv);
+                }
+                _ => {}
+            }
+        }
+        matched.len() == 2 && connected.len() == 2
+    })
+    .await;
+    // Let each watcher take its baseline reading before the flip.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    std::fs::write(sysfs.path().join("card9-HDMI-A-2/dpms"), "Off\n").unwrap();
+    let power_of = |s: &Sample, wanted: Uuid| {
+        keys::parse_tv_path(&w.site, s.key_expr().as_str())
+            .is_some_and(|(tv, path)| tv == wanted && path == "state/power")
+            .then(|| payload_json(s)["state"].clone())
+    };
+    let seen = recv_until(&sub, |s| {
+        power_of(s, hall).is_some_and(|state| state == "screenoff")
+    })
+    .await;
+    assert!(
+        seen.iter()
+            .all(|s| power_of(s, den).is_none_or(|state| state != "screenoff")),
+        "the other connector's TV stayed on"
+    );
+
+    // Cleared, the TV has no match again: nothing the mock reports could
+    // match an EDID.
+    call::<tv::SetDisplayConnector>(&w.caller, &hall, &body(json!({})))
+        .await
+        .expect("clear ok");
+    recv_until(&sub, |s| {
+        keys::parse_tv_path(&w.site, s.key_expr().as_str())
+            .is_some_and(|(tv, path)| tv == hall && path == "meta/identity")
+            && payload_json(s).get("connector").is_none()
     })
     .await;
 }

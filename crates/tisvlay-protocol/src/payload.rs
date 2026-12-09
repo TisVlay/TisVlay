@@ -160,7 +160,9 @@ pub struct Identity {
     /// The connected backend's lowercase capability names (`power`,
     /// `volume`, ...); empty until the first connect.
     pub capabilities: Vec<String>,
-    /// DRM connector this TV mirrors, once the desktop probe matches it.
+    /// The DRM connector this TV mirrors: the match in effect, from the
+    /// TV's display connector setting or the desktop probe's EDID
+    /// comparison. Absent while the TV has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connector: Option<String>,
     /// The vendor's primary identifying descriptor (LG: IP; CEC:
@@ -225,6 +227,11 @@ pub struct Meta {
     /// against, an id from `state/input`; absent when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub primary_input: Option<String>,
+    /// The PC display connector the user says the TV is cabled to, by
+    /// its DRM name; absent leaves the match to the daemon's EDID
+    /// comparison. The match in effect is [`Identity::connector`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_connector: Option<String>,
     /// Read-only projection of the resolved profile-chain
     /// `automate_when` policy (assigned profile - default profile -
     /// always); the world's derive pass is the only writer.
@@ -284,13 +291,15 @@ impl Automation {
 }
 
 impl Meta {
-    /// A fresh TV's settings: no profile or primary input assigned,
+    /// A fresh TV's settings: no profile, primary input or display
+    /// connector assigned,
     /// the `always` policy, and eligible exactly when managed.
     pub fn new(managed: bool) -> Self {
         Self {
             managed,
             system_profile: None,
             primary_input: None,
+            display_connector: None,
             automate_when: tisvlay_core::AutomateWhen::Always,
             // `should_automate` gives unknown inputs the benefit of
             // the doubt, so a fresh managed TV starts eligible.

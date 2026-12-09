@@ -882,6 +882,7 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
                     managed: tv.managed,
                     system_profile: None,
                     primary_input: None,
+                    display_connector: None,
                     config: tv.config,
                 }),
                 reply: None,

@@ -320,6 +320,9 @@ pub mod tv {
             /// Set (or clear) the input a power-on or screen-on with
             /// `restore_input` lands the TV on.
             SetPrimaryInput = "set-primary-input" (rpc::SetPrimaryInput) -> rpc::Ack, write;
+            /// Set (or clear) the display connector the TV is cabled to, which
+            /// then wins over the daemon's EDID match.
+            SetDisplayConnector = "set-display-connector" (rpc::SetDisplayConnector) -> rpc::Ack, write;
             /// Switch the TV's input, cancelling any pending input restore;
             /// acked once the TV completes it.
             SwitchInput = "switch-input" (rpc::SwitchInput) -> rpc::Ack, write;

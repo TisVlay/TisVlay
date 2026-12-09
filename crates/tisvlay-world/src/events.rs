@@ -338,6 +338,11 @@ pub enum Command {
         input: Option<String>,
         reply: Option<Reply<tv::SetPrimaryInput>>,
     },
+    SetDisplayConnector {
+        id: Uuid,
+        connector: Option<String>,
+        reply: Option<Reply<tv::SetDisplayConnector>>,
+    },
     SetVolume {
         id: Uuid,
         level: u8,
@@ -720,6 +725,14 @@ impl Drained {
     }
 }
 
+/// Whether `name` can be a display connector's name: the shape of a DRM
+/// connector directory (`card1-HDMI-A-1`), one path component. The daemon
+/// joins a TV's display connector setting onto its sysfs root, so nothing
+/// else may reach it.
+pub fn is_display_connector_name(name: &str) -> bool {
+    name.starts_with("card") && name.contains('-') && !name.contains(['/', '\0'])
+}
+
 /// One TV's persistable state — the store row, snapshotted from the world
 /// whenever config-shaped components change.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -732,6 +745,10 @@ pub struct TvRecord {
     pub system_profile: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_input: Option<String>,
+    /// The display connector the TV is cabled to, where the user set it;
+    /// unset leaves the match to the desktop probe's EDID comparison.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_connector: Option<String>,
     /// Vendor config verbatim, credentials included — disk only, never
     /// the wire.
     pub config: VendorConfig,

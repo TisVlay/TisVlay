@@ -1,7 +1,9 @@
-//! Desktop identity probe: read each DRM connector's EDID into a
-//! `HardwareId`, match the connected displays against TV identities
-//! (consumed from our own wire, the identity keys) and feed the matches
-//! into the world, where they scope DPMS events per TV.
+//! Desktop identity probe: decide which DRM connector each TV mirrors, from
+//! the TV's display connector setting or, without one, by comparing each
+//! connected display's EDID with the TV's reported identity. Settings and
+//! identities are consumed from our own wire (the config and identity
+//! keys), and the matches feed back into the world, where they scope DPMS
+//! events per TV.
 //!
 //! Connector names use the full sysfs directory name (`card1-HDMI-A-1`),
 //! matching what the DPMS watcher is configured with.
@@ -17,14 +19,14 @@
 )]
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tisvlay_core::HardwareId;
 use tisvlay_protocol::keys;
 use tisvlay_protocol::payload::{self, StatePayload};
-use tisvlay_world::{InEvent, WorldClient};
+use tisvlay_world::{InEvent, WorldClient, is_display_connector_name};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 use zenoh::Session;
@@ -60,8 +62,7 @@ pub(crate) fn scan(root: &Path) -> Option<Vec<Display>> {
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        // DRM connector dirs look like `card1-HDMI-A-1`.
-        if !name.starts_with("card") || !name.contains('-') {
+        if !is_display_connector_name(&name) {
             continue;
         }
         let dir = entry.path();
@@ -136,29 +137,65 @@ fn match_score(tv: &HardwareId, edid: &HardwareId) -> u32 {
     score
 }
 
-/// A TV's standing match: the connector, the display identity it was
-/// matched on and how well that scored.
+/// What the probe knows of a TV, from either of its keys.
+#[derive(Debug, Default)]
+struct Tv {
+    /// Its reported identity, once one named a manufacturer.
+    identity: Option<HardwareId>,
+    /// Its display connector setting.
+    setting: Option<String>,
+}
+
+/// A TV's standing match.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Match {
     connector: String,
-    display: HardwareId,
-    score: u32,
+    basis: Basis,
+}
+
+/// What a match rests on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Basis {
+    /// The TV's display connector setting.
+    Setting,
+    /// The EDID comparison: the display identity it matched and how well
+    /// that scored.
+    Edid { display: HardwareId, score: u32 },
+}
+
+impl Match {
+    fn edid_score(&self) -> Option<u32> {
+        match self.basis {
+            Basis::Setting => None,
+            Basis::Edid { score, .. } => Some(score),
+        }
+    }
 }
 
 /// A TV gaining, changing or (`None`) losing its connector.
 type Change = (Uuid, Option<String>);
 
-/// Which TV mirrors which connector. A match is sticky: a pass leaves a
-/// standing match alone, through its display reading `disconnected` (a
-/// powered-off TV drops its EDID link), and assigns only unmatched TVs to
-/// unclaimed connected displays. A match ends when its TV is removed, the
-/// TV's manufacturer no longer equals the display's, the connector's
-/// display now contradicts it, the connector's directory is gone, or a
-/// display that scores strictly higher for the TV turns up.
+/// Which TV mirrors which connector.
+///
+/// A TV with a display connector setting is matched to that connector
+/// while its directory exists, whatever any EDID says and with or without
+/// a reported identity, and the connector isn't offered to other TVs.
+///
+/// The rest are matched by EDID, and such a match is sticky: a pass leaves
+/// it alone, through its display reading `disconnected` (a powered-off TV
+/// drops its EDID link), and assigns only unmatched TVs to unclaimed
+/// connected displays. It ends when its TV is removed, the TV's
+/// manufacturer no longer equals the display's, the connector's display
+/// now contradicts it, the connector's directory is gone, a display that
+/// scores strictly higher for the TV turns up, or a setting takes the TV
+/// or the connector.
 #[derive(Debug, Default)]
 pub(crate) struct Matcher {
-    tvs: BTreeMap<Uuid, HardwareId>,
+    tvs: BTreeMap<Uuid, Tv>,
     matches: BTreeMap<Uuid, Match>,
+    /// TVs whose setting names no connector, as of the last pass: the
+    /// warning is logged when one joins.
+    unmet: BTreeSet<Uuid>,
 }
 
 impl Matcher {
@@ -166,14 +203,30 @@ impl Matcher {
     /// match and is ignored, so a connect that reports less than the last
     /// one doesn't unseat the TV.
     pub(crate) fn set_identity(&mut self, tv: Uuid, identity: HardwareId) {
+        let known = self.tvs.entry(tv).or_default();
         if identity.manufacturer.is_some() {
-            self.tvs.insert(tv, identity);
+            known.identity = Some(identity);
         }
+    }
+
+    /// A TV's display connector setting. One that can't name a connector
+    /// (a hand edit of the store; the rpcs refuse it) is left out, since
+    /// the name is joined onto the sysfs root.
+    pub(crate) fn set_setting(&mut self, tv: Uuid, setting: Option<String>) {
+        let setting = setting.filter(|name| {
+            let usable = is_display_connector_name(name);
+            if !usable {
+                warn!(%tv, setting = %name, "ignoring a display connector setting that can't name a connector");
+            }
+            usable
+        });
+        self.tvs.entry(tv).or_default().setting = setting;
     }
 
     pub(crate) fn remove(&mut self, tv: &Uuid) {
         self.tvs.remove(tv);
         self.matches.remove(tv);
+        self.unmet.remove(tv);
     }
 
     /// The connectors some TV is matched to.
@@ -188,9 +241,10 @@ impl Matcher {
             .iter()
             .map(|(tv, m)| (*tv, m.connector.clone()))
             .collect();
+        let reserved = self.apply_settings(displays);
         self.end_stale(displays);
-        self.yield_to_better(displays);
-        self.assign(displays);
+        self.yield_to_better(displays, &reserved);
+        self.assign(displays, &reserved);
         self.tvs
             .keys()
             .filter_map(|tv| {
@@ -200,19 +254,62 @@ impl Matcher {
             .collect()
     }
 
-    /// End the matches the TV's identity or the connector's display no
-    /// longer bears out, and re-score the rest against both.
+    /// Match each TV with a setting to its connector while that exists,
+    /// end the matches a setting no longer backs, and take the named
+    /// connectors from any TV matched to them by EDID. Returns those
+    /// connectors, which EDID matching leaves alone.
+    fn apply_settings(&mut self, displays: &[Display]) -> HashSet<String> {
+        let mut reserved = HashSet::new();
+        for (tv, known) in &self.tvs {
+            let Some(setting) = &known.setting else {
+                self.unmet.remove(tv);
+                if self
+                    .matches
+                    .get(tv)
+                    .is_some_and(|m| m.basis == Basis::Setting)
+                {
+                    self.matches.remove(tv);
+                }
+                continue;
+            };
+            reserved.insert(setting.clone());
+            if displays.iter().any(|d| d.connector == *setting) {
+                self.unmet.remove(tv);
+                self.matches.insert(
+                    *tv,
+                    Match {
+                        connector: setting.clone(),
+                        basis: Basis::Setting,
+                    },
+                );
+            } else {
+                if self.unmet.insert(*tv) {
+                    warn!(%tv, %setting, "the TV's display connector isn't on this PC now, so it mirrors none");
+                }
+                self.matches.remove(tv);
+            }
+        }
+        self.matches
+            .retain(|_, held| held.basis == Basis::Setting || !reserved.contains(&held.connector));
+        reserved
+    }
+
+    /// End the EDID matches the TV's identity or the connector's display
+    /// no longer bears out, and re-score the rest against both.
     fn end_stale(&mut self, displays: &[Display]) {
         let tvs = &self.tvs;
         self.matches.retain(|tv, held| {
-            let Some(identity) = tvs.get(tv) else {
+            let Basis::Edid { display: matched, score: held_score } = &mut held.basis else {
+                return true;
+            };
+            let Some(identity) = tvs.get(tv).and_then(|known| known.identity.as_ref()) else {
                 return false;
             };
-            if !identity_matches(identity, &held.display) {
+            if !identity_matches(identity, matched) {
                 info!(%tv, connector = %held.connector, "match ended: the TV reports another manufacturer");
                 return false;
             }
-            held.score = match_score(identity, &held.display);
+            *held_score = match_score(identity, matched);
             let Some(display) = displays.iter().find(|d| d.connector == held.connector) else {
                 info!(%tv, connector = %held.connector, "match ended: the connector is gone");
                 return false;
@@ -222,12 +319,12 @@ impl Matcher {
             let Some(seen) = &display.hardware_id else {
                 return true;
             };
-            if !identity_matches(identity, seen) || match_score(identity, seen) < held.score {
+            if !identity_matches(identity, seen) || match_score(identity, seen) < *held_score {
                 info!(%tv, connector = %held.connector, "match ended: another display is on the connector");
                 return false;
             }
-            held.display = seen.clone();
-            held.score = match_score(identity, seen);
+            *matched = seen.clone();
+            *held_score = match_score(identity, seen);
             true
         });
     }
@@ -236,17 +333,23 @@ impl Matcher {
     /// outright, along with that display's holder when the TV outscores
     /// it there. Displays the EDID can't tell apart never score higher
     /// than each other, so this never moves a tie.
-    fn yield_to_better(&mut self, displays: &[Display]) {
+    fn yield_to_better(&mut self, displays: &[Display], reserved: &HashSet<String>) {
         let mut released: Vec<Uuid> = Vec::new();
         for (tv, held) in &self.matches {
-            let Some(identity) = self.tvs.get(tv) else {
+            let Some(held_score) = held.edid_score() else {
+                continue;
+            };
+            let Some(identity) = self.tvs.get(tv).and_then(|known| known.identity.as_ref()) else {
                 continue;
             };
             for display in displays {
                 let Some(seen) = &display.hardware_id else {
                     continue;
                 };
-                if display.connector == held.connector || !identity_matches(identity, seen) {
+                if display.connector == held.connector
+                    || reserved.contains(&display.connector)
+                    || !identity_matches(identity, seen)
+                {
                     continue;
                 }
                 let score = match_score(identity, seen);
@@ -254,7 +357,9 @@ impl Matcher {
                     .matches
                     .iter()
                     .find(|(_, other)| other.connector == display.connector);
-                if score > held.score && holder.is_none_or(|(_, other)| other.score < score) {
+                if score > held_score
+                    && holder.is_none_or(|(_, other)| other.edid_score().is_some_and(|s| s < score))
+                {
                     let to = &display.connector;
                     info!(%tv, from = %held.connector, %to, "a better-matching display turned up");
                     released.push(*tv);
@@ -271,16 +376,20 @@ impl Matcher {
     /// Give unmatched TVs the unclaimed connected displays: best score
     /// first, then lowest TV id, then connector name, so the same TVs and
     /// displays always match the same way.
-    fn assign(&mut self, displays: &[Display]) {
+    fn assign(&mut self, displays: &[Display], reserved: &HashSet<String>) {
         let mut claimed: HashSet<String> = self.connectors().into_iter().cloned().collect();
         let mut pairs: Vec<(u32, Uuid, &Display, &HardwareId)> = Vec::new();
-        for (tv, identity) in &self.tvs {
-            if self.matches.contains_key(tv) {
+        for (tv, known) in &self.tvs {
+            let Some(identity) = &known.identity else {
+                continue;
+            };
+            if known.setting.is_some() || self.matches.contains_key(tv) {
                 continue;
             }
             for display in displays {
                 if let Some(seen) = &display.hardware_id
                     && !claimed.contains(&display.connector)
+                    && !reserved.contains(&display.connector)
                     && identity_matches(identity, seen)
                 {
                     pairs.push((match_score(identity, seen), *tv, display, seen));
@@ -302,22 +411,24 @@ impl Matcher {
             });
             if tied {
                 let connector = &display.connector;
-                info!(%tv, %connector, "matched on a tie: the EDIDs can't tell this TV's display from another");
+                info!(%tv, %connector, "matched on a tie: the EDIDs can't tell this TV's display from another, so set its display connector if this one is wrong");
             }
             claimed.insert(display.connector.clone());
             self.matches.insert(
                 *tv,
                 Match {
                     connector: display.connector.clone(),
-                    display: (*seen).clone(),
-                    score: *score,
+                    basis: Basis::Edid {
+                        display: (*seen).clone(),
+                        score: *score,
+                    },
                 },
             );
         }
     }
 }
 
-/// Consume identity keys from our own wire, scan sysfs, feed matches
+/// Consume identity and config keys from our own wire, scan sysfs, feed matches
 /// into the world, and keep one DPMS watcher per matched connector.
 /// The periodic pass catches displays plugged in later.
 ///
@@ -334,6 +445,17 @@ pub(crate) async fn probe_task(
 ) {
     let subscriber = match session
         .declare_subscriber(keys::tv_path_wild(&site, payload::Identity::PATH))
+        .history(HistoryConfig::default().detect_late_publishers())
+        .await
+    {
+        Ok(subscriber) => subscriber,
+        Err(e) => {
+            warn!(%e, "desktop probe could not subscribe, exiting");
+            return;
+        }
+    };
+    let settings = match session
+        .declare_subscriber(keys::tv_path_wild(&site, payload::Meta::PATH))
         .history(HistoryConfig::default().detect_late_publishers())
         .await
     {
@@ -373,6 +495,28 @@ pub(crate) async fn probe_task(
                             model: identity.model,
                             serial: identity.serial,
                         });
+                    }
+                }
+            }
+            // The two keys arrive in no order relative to each other, so
+            // each sample only updates what it carries and the pass below
+            // works from the latest of both.
+            sample = settings.recv_async() => {
+                let Ok(sample) = sample else { break };
+                let Some((tv, _)) = keys::parse_tv_path(&site, sample.key_expr().as_str())
+                else {
+                    continue;
+                };
+                match sample.kind() {
+                    SampleKind::Delete => matcher.remove(&tv),
+                    SampleKind::Put => {
+                        match serde_json::from_slice::<payload::Meta>(&sample.payload().to_bytes()) {
+                            Ok(meta) => matcher.set_setting(tv, meta.display_connector),
+                            Err(e) => {
+                                warn!(%tv, %e, "undecodable config sample");
+                                continue;
+                            }
+                        }
                     }
                 }
             }
@@ -640,6 +784,116 @@ mod tests {
         matcher.remove(&a);
         assert_eq!(matcher.pass(&tree.scan()), []);
         assert_eq!(matcher.connectors().len(), 1);
+    }
+
+    /// The setting wins over the EDID: the twins' guessed order is
+    /// reversed by one TV's setting, which takes the connector from the
+    /// TV matched to it and leaves that TV the other.
+    #[test]
+    fn a_setting_wins_and_reserves_its_connector() {
+        let (tree, mut matcher, a, b) = twins();
+        matcher.set_setting(a, Some(HDMI_2.into()));
+        assert_eq!(
+            matcher.pass(&tree.scan()),
+            [(a, Some(HDMI_2.into())), (b, Some(HDMI_1.into()))]
+        );
+        // Clearing it puts the TV back to EDID matching, on what is free:
+        // the connector it had.
+        matcher.set_setting(a, None);
+        assert_eq!(matcher.pass(&tree.scan()), []);
+        assert!(matches!(matcher.matches[&a].basis, Basis::Edid { .. }));
+    }
+
+    /// A TV that never reported an identity (off since the daemon
+    /// started) is matched by its setting alone, to a display that is off
+    /// or another make's.
+    #[test]
+    fn a_setting_needs_no_identity_and_no_edid() {
+        let tree = Tree::new();
+        tree.disconnect(HDMI_1);
+        tree.connect(HDMI_2, &edid("SAM", "Odyssey", 0));
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut matcher = Matcher::default();
+        matcher.set_setting(a, Some(HDMI_1.into()));
+        matcher.set_setting(b, Some(HDMI_2.into()));
+        assert_eq!(
+            matcher.pass(&tree.scan()),
+            [(a, Some(HDMI_1.into())), (b, Some(HDMI_2.into()))]
+        );
+    }
+
+    /// A setting naming a connector this PC doesn't have matches nothing,
+    /// not even by EDID, until the connector appears; and it goes again
+    /// with the connector.
+    #[test]
+    fn a_setting_for_a_missing_connector_matches_nothing() {
+        let (tree, mut matcher, a, _) = twins();
+        matcher.set_setting(a, Some("card2-DP-5".into()));
+        assert_eq!(matcher.pass(&tree.scan()), [(a, None)]);
+        tree.disconnect("card2-DP-5");
+        assert_eq!(matcher.pass(&tree.scan()), [(a, Some("card2-DP-5".into()))]);
+        tree.remove("card2-DP-5");
+        assert_eq!(matcher.pass(&tree.scan()), [(a, None)]);
+    }
+
+    /// The two keys arrive in either order: an identity first lets the EDID
+    /// match stand for a moment, and the setting then replaces it with the
+    /// same result as the setting arriving first.
+    #[test]
+    fn identity_and_setting_converge_in_either_order() {
+        let tree = Tree::new();
+        tree.connect(HDMI_1, &edid("GSM", "LG TV SSCR2", 0));
+        tree.connect(HDMI_2, &edid("GSM", "LG TV SSCR2", 0));
+        let tv = Uuid::from_u128(1);
+        let identity = hw("GSM", "OLED42C3PUA", None);
+
+        let mut identity_first = Matcher::default();
+        identity_first.set_identity(tv, identity.clone());
+        assert_eq!(
+            identity_first.pass(&tree.scan()),
+            [(tv, Some(HDMI_1.into()))]
+        );
+        identity_first.set_setting(tv, Some(HDMI_2.into()));
+        assert_eq!(
+            identity_first.pass(&tree.scan()),
+            [(tv, Some(HDMI_2.into()))]
+        );
+
+        let mut setting_first = Matcher::default();
+        setting_first.set_setting(tv, Some(HDMI_2.into()));
+        assert_eq!(
+            setting_first.pass(&tree.scan()),
+            [(tv, Some(HDMI_2.into()))]
+        );
+        setting_first.set_identity(tv, identity);
+        assert_eq!(setting_first.pass(&tree.scan()), []);
+        assert_eq!(setting_first.matches, identity_first.matches);
+    }
+
+    /// Two TVs behind a splitter name one connector, and both mirror it.
+    #[test]
+    fn two_tvs_may_name_one_connector() {
+        let tree = Tree::new();
+        tree.disconnect(HDMI_1);
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut matcher = Matcher::default();
+        matcher.set_setting(a, Some(HDMI_1.into()));
+        matcher.set_setting(b, Some(HDMI_1.into()));
+        assert_eq!(
+            matcher.pass(&tree.scan()),
+            [(a, Some(HDMI_1.into())), (b, Some(HDMI_1.into()))]
+        );
+        assert_eq!(matcher.connectors().len(), 1);
+    }
+
+    /// The name is joined onto the sysfs root, so one that could leave it
+    /// is dropped.
+    #[test]
+    fn a_setting_that_cant_name_a_connector_is_ignored() {
+        let (tree, mut matcher, a, _) = twins();
+        matcher.set_setting(a, Some("card1-../../etc".into()));
+        assert_eq!(matcher.pass(&tree.scan()), []);
+        assert_eq!(matcher.matches[&a].connector, HDMI_1);
     }
 
     /// A root that can't be listed says nothing about the connectors.

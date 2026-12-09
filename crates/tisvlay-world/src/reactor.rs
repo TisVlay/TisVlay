@@ -464,6 +464,14 @@ impl Reactor {
                 let result = self.run_handler(handle::set_primary_input, (id, input));
                 self.answer(reply, result);
             }
+            Command::SetDisplayConnector {
+                id,
+                connector,
+                reply,
+            } => {
+                let result = self.run_handler(handle::set_display_connector, (id, connector));
+                self.answer(reply, result);
+            }
             Command::SetVolume { id, level, reply } => {
                 let ack = reply.map(AckReply::from);
                 let result = self.run_handler(
@@ -737,6 +745,7 @@ fn redacted_config(
         managed: record.managed,
         system_profile: record.system_profile,
         primary_input: record.primary_input,
+        display_connector: record.display_connector,
         config,
     }
 }
@@ -858,6 +867,7 @@ mod tests {
             managed: true,
             system_profile: None,
             primary_input: None,
+            display_connector: None,
             config: table,
         };
         let view = redacted_config(&connectors, record);
