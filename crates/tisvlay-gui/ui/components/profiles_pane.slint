@@ -908,6 +908,8 @@ component ProfileDetailHeader inherits Rectangle {
     /// `state.rs::display_profile_name`.
     in property <string> display-name;
     in property <ProfileKind> kind;
+    /// The profile's id: with `kind`, which profile this header shows.
+    in property <string> uuid;
     in property <[ProfileTvRef]> referenced-by;
     // Two rows for the arrows: the title row's buttons (or the rename
     // field with its two), and the Used-by links.
@@ -989,6 +991,18 @@ component ProfileDetailHeader inherits Rectangle {
     function cancel-rename() {
         root.editing-name = false;
         root.pending-name = "";
+    }
+
+    // The header stays while the selection moves from one profile to
+    // another, and a commit renames whichever is selected by then: a
+    // rename left open is cancelled with the profile it was opened for.
+    // The same profile under a new name (another client renamed it)
+    // keeps the field.
+    changed uuid => {
+        root.cancel-rename();
+    }
+    changed kind => {
+        root.cancel-rename();
     }
 
     height: header-layout.preferred-height;
@@ -1242,6 +1256,7 @@ component ProfileDetail inherits Rectangle {
     /// the header's read-only Text).
     in property <string> display-name;
     in property <ProfileKind> kind;
+    in property <string> uuid;
     in property <[ProfileTvRef]> referenced-by;
     in property <bool> active;
     in property <bool> can-delete: true;
@@ -1294,6 +1309,7 @@ component ProfileDetail inherits Rectangle {
             name: root.name;
             display-name: root.display-name;
             kind: root.kind;
+            uuid: root.uuid;
             referenced-by: root.referenced-by;
             active: root.active;
             can-delete: root.can-delete;
@@ -1758,6 +1774,7 @@ export component ProfilesPane {
                     name: Profiles.selected-row.name;
                     display-name: Profiles.selected-row.display-name;
                     kind: Profiles.selected-kind;
+                    uuid: Profiles.selected-uuid;
                     referenced-by: Profiles.selected-row.referenced-by;
                     active: Profiles.selected-row.active;
                     can-delete: !Profiles.selected-row.is-default;

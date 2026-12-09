@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: tisvlay-gui\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09 16:47-0600\n"
+"POT-Creation-Date: 2026-12-09 16:44-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1758,103 +1758,103 @@ msgctxt "ProfileRowTrailing"
 msgid "Reset field"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1053
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1067
 msgctxt "ProfileDetailHeader"
 msgid "{}, default profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1072
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1072
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1086
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1086
 msgctxt "ProfileDetailHeader"
 msgid "Profile name"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1103
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1103
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1117
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1117
 msgctxt "ProfileDetailHeader"
 msgid "Rename profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1120
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1120
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1134
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1134
 msgctxt "ProfileDetailHeader"
 msgid "Delete profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1132
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1146
 msgctxt "ProfileDetailHeader"
 msgid "Save rename"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1144
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1158
 msgctxt "ProfileDetailHeader"
 msgid "Cancel rename"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1171
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1185
 msgctxt "ProfileDetailHeader"
 msgid "Used by:"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1204
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1218
 msgctxt "ProfileDetailHeader"
 msgid "Edit {} config"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1222
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1236
 msgctxt "ProfileDetailHeader"
 msgid "Assigned"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1223
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1237
 msgctxt "ProfileDetailHeader"
 msgid "Unassigned"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1230
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1244
 msgctxt "ProfileDetailHeader"
 msgid "Active"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1230
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1244
 msgctxt "ProfileDetailHeader"
 msgid "Inactive"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1346
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1362
 msgctxt "ProfileDetail"
 msgid "USER PROFILE"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1347
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1363
 msgctxt "ProfileDetail"
 msgid "SYSTEM PROFILE"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1359
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1375
 msgctxt "ProfileDetail"
 msgid ""
 "Profile automation maps events to actions. Unset fields inherit from default."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1368
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1368
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1384
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1384
 msgctxt "ProfileDetail"
 msgid "Duplicate profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1379
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1379
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1395
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1395
 msgctxt "ProfileDetail"
 msgid "Reset profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1447
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1463
 msgctxt "ProfileDetail"
 msgid "FROM THE TV"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1459
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1475
 msgctxt "ProfileDetail"
 msgid ""
 "What this PC does when the TV powers off by itself, or when the TV's remote "
@@ -1864,12 +1864,12 @@ msgid ""
 "its connection supports."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1504
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1520
 msgctxt "ProfileDetail"
 msgid "STREAMING"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1516
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1532
 msgctxt "ProfileDetail"
 msgid ""
 "What counts as a stream, so events can be suppressed for an empty room. "
@@ -1877,108 +1877,108 @@ msgid ""
 "above."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1554
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1570
 msgctxt "ProfileDetail"
 msgid "Streaming apps, hooks and remote logins always arm."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1560
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1576
 msgctxt "ProfileDetail"
 msgid "On: any screen capture (OBS, browser tab-share) also arms."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1587
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1603
 msgctxt "ProfileDetailEmpty"
 msgid "Select a profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1596
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1612
 msgctxt "ProfileDetailEmpty"
 msgid "Pick a profile from the list, or create one with the + button."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1675
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1691
 msgctxt "ProfilesPane"
 msgid "'default' is reserved."
 msgstr ""
 
 #. committing; the daemon enforces uniqueness server-side.
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1711
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1727
 msgctxt "ProfilesPane"
 msgid "{} (copy)"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1782
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1799
 msgctxt "ProfilesPane"
 msgid "Delete profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1784
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1801
 msgctxt "ProfilesPane"
 msgid ""
 "Cannot delete '{}': still used by {}. Remove or reassign these TVs first."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1787
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1804
 msgctxt "ProfilesPane"
 msgid "Delete '{}'? This action cannot be undone."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1788
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1805
 msgctxt "ProfilesPane"
 msgid "Delete"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1803
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1820
 msgctxt "ProfilesPane"
 msgid "New system profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1804
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1821
 msgctxt "ProfilesPane"
 msgid "New user profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1805
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1805
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1822
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1822
 msgctxt "ProfilesPane"
 msgid "Enter a name for the new profile."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1806
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1806
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1823
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1823
 msgctxt "ProfilesPane"
 msgid "guest"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1807
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1824
 msgctxt "ProfilesPane"
 msgid "Create"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1826
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1843
 msgctxt "ProfilesPane"
 msgid "Duplicate profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1829
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1846
 msgctxt "ProfilesPane"
 msgid "Duplicate"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1851
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1868
 msgctxt "ProfilesPane"
 msgid "Reset all fields"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1852
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1869
 msgctxt "ProfilesPane"
 msgid ""
 "Clear every locally-set field on '{}'? Inheriting values resume from the "
 "default profile."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1854
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1871
 msgctxt "ProfilesPane"
 msgid "Reset all"
 msgstr ""

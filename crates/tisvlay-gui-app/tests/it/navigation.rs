@@ -1381,6 +1381,56 @@ fn a_rename_focuses_its_field_and_ends_back_on_the_rename_button() {
 }
 
 #[test]
+fn selecting_another_profile_cancels_an_open_rename() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_profile_selected();
+    bind_key_router(&app);
+    let profiles = app.global::<Profiles>();
+    let gaming = profiles.get_selected_row();
+    let movies = ProfileRow {
+        uuid: SharedString::from("p-2"),
+        name: SharedString::from("Movies"),
+        display_name: SharedString::from("Movies"),
+        ..ProfileRow::default()
+    };
+    profiles.set_system(ModelRc::new(VecModel::from(vec![
+        gaming.clone(),
+        movies.clone(),
+    ])));
+    let renamed = Rc::new(RefCell::new(Vec::new()));
+    let sink = renamed.clone();
+    profiles.on_rename_selected(move |name| sink.borrow_mut().push(name.to_string()));
+    let field_shows = || find_by_accessible_id(&app, "profile-rename-field").is_some();
+
+    assert!(tab_to(&app, "profile-rename-button"));
+    press(&app, Key::Return);
+    press_text(&app, SharedString::from("x"));
+    assert!(field_shows());
+
+    // Another client renames the profile: the same profile under a new
+    // name, and the rename stays open.
+    profiles.set_selected_row(ProfileRow {
+        name: SharedString::from("Games"),
+        display_name: SharedString::from("Games"),
+        ..gaming
+    });
+    settle();
+    assert!(field_shows(), "the profile's own new name keeps the field");
+
+    // The list selects another profile. The header stays, and a commit
+    // would give the typed name to the profile selected now.
+    profiles.set_selected_uuid(SharedString::from("p-2"));
+    profiles.set_selected_row(movies);
+    settle();
+    assert!(!field_shows(), "the rename went with its profile");
+    press(&app, Key::Return);
+    assert!(
+        renamed.borrow().is_empty(),
+        "nothing renames the profile selected now"
+    );
+}
+
+#[test]
 fn entering_a_tv_edit_by_key_focuses_its_name_field() {
     i_slint_backend_testing::init_no_event_loop();
     let app = boot_tvs(&["tv-1"]);
