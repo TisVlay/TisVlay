@@ -275,6 +275,29 @@ i18n-update: i18n-extract
         done; \
     done
 
+# Where the compiled catalogs go: `share/locale` beside the build's
+# profile directories, which is where a binary under `target/` looks for
+# them (its prefix's `share/locale`), and what nfpm ships as
+# /usr/share/locale.
+_locale_dir := "target/share/locale"
+
+# Starts from nothing each time, so a language that left the tree leaves
+# the directory too; a catalog that doesn't pass `msgfmt --check` fails it.
+#
+# Compile the tray's .po files into the catalogs a dev tray and the packages read
+[group('check')]
+i18n-compile:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rm -rf "{{ _locale_dir }}"
+    mkdir -p "{{ _locale_dir }}"
+    for po in {{ tray_lang_dir }}/*/LC_MESSAGES/tisvlay-tray.po; do
+        [ -f "$po" ] || continue
+        messages="{{ _locale_dir }}/$(basename "$(dirname "$(dirname "$po")")")/LC_MESSAGES"
+        mkdir -p "$messages"
+        msgfmt --check -o "$messages/tisvlay-tray.mo" "$po"
+    done
+
 # --- Documentation site (mdBook → Read the Docs) ------------------------
 #
 # User-facing docs live in docs/book/ (book.toml + src/), separate from
@@ -502,7 +525,7 @@ greeter-start:
 
 # Start the tray (user profiles appear when session-start is up).
 [group('dev')]
-tray-start:
+tray-start: i18n-compile
     RUST_LOG="{{ _tray_log }}" \
         cargo run --profile {{ _dev_profile }} --bin tisvlay -- service tray \
             --socket "{{ socket }}" --user-socket "{{ user_socket }}" \
@@ -517,7 +540,7 @@ tray-start:
 #
 # Stage a mock TV with its automation in a given state, for a look at the tray's icon
 [group('dev')]
-tray-stage automation="automated":
+tray-stage automation="automated": i18n-compile
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{ automation }}" in
@@ -686,17 +709,17 @@ completions:
 
 # Build .deb package
 [group('package')]
-package-deb: licenses-html completions package-build
+package-deb: licenses-html completions i18n-compile package-build
     cargo nfpm package -p tisvlay-cli --no-build --profile dist --target {{ _package_triple }} -f deb
 
 # Build .rpm package
 [group('package')]
-package-rpm: licenses-html completions package-build
+package-rpm: licenses-html completions i18n-compile package-build
     cargo nfpm package -p tisvlay-cli --no-build --profile dist --target {{ _package_triple }} -f rpm
 
 # Build Arch Linux package
 [group('package')]
-package-archlinux: licenses-html completions package-build
+package-archlinux: licenses-html completions i18n-compile package-build
     cargo nfpm package -p tisvlay-cli --no-build --profile dist --target {{ _package_triple }} -f archlinux
 
 # Build all package formats

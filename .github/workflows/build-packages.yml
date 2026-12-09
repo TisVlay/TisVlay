@@ -43,12 +43,13 @@ jobs:
           persist-credentials: false
 
       # uuid-runtime is Debian's home for uuidgen, which `just sbom` uses
-      # for each SBOM's serial number.
+      # for each SBOM's serial number. gettext's msgfmt compiles the tray's
+      # translations (`just i18n-compile`).
       - name: Libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libfontconfig1-dev uuid-runtime
+            libfontconfig1-dev uuid-runtime gettext
 
       - name: Toolchain
         run: rustup show
