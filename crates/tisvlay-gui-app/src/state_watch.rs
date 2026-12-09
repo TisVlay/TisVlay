@@ -269,7 +269,8 @@ impl View {
     /// banner and the tray's switches. Writing them all from one read
     /// keeps the footer, the panes, the About rows and the banner from
     /// ever disagreeing. A config edit whose TV left the list ends here
-    /// too. Mirror reads only; see the module docs.
+    /// too, and the startup access warning comes down once the daemon
+    /// answers. Mirror reads only; see the module docs.
     async fn render(&mut self) {
         let session = self.session.read().await;
         let tray = self.tray.read().await;
@@ -331,6 +332,9 @@ impl View {
             // arriving is only not yet known.
             if daemon_up && !daemon_loading {
                 end_edit_of_a_removed_tv(&app);
+            }
+            if daemon_up {
+                crate::clear_access_warning(&app);
             }
             app.set_daemon_available(daemon_up);
             app.set_daemon_loading(daemon_loading);

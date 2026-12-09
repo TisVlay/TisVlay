@@ -149,6 +149,34 @@ fn push_tvs_error(app_weak: &slint::Weak<AppWindow>, title: String, message: Str
     });
 }
 
+/// The app-level banner for a user the daemon's socket turns away when
+/// the window starts. [`clear_access_warning`] takes it down.
+fn access_warning() -> ErrorState {
+    ErrorState {
+        kind: SharedString::from("no-access"),
+        tone: SharedString::from("warn"),
+        title: SharedString::from(gettext("TV control access needed")),
+        message: SharedString::from(gettext(
+            "You're not in the group that controls the TVs, so the app can't reach them. Grant access, then log out and back in.",
+        )),
+        action_label: SharedString::from(gettext("Enable TV control")),
+    }
+}
+
+/// Take the startup [`access_warning`] down, for a daemon that answers:
+/// its liveliness arrived over the socket, so the user reaches it. The
+/// startup probe can't tell that with no socket to try (a daemon not yet
+/// up) and judges by group membership, which a user the daemon admits by
+/// seat doesn't have. What the enroll action shows (its progress, its
+/// result, its failure) stays.
+pub(crate) fn clear_access_warning(app: &AppWindow) {
+    let errors = app.global::<Errors>();
+    let access = errors.get_access();
+    if access.kind == "no-access" && access.tone == "warn" {
+        errors.set_access(ErrorState::default());
+    }
+}
+
 /// One service's part of a sidebar Reload.
 struct ReloadOutcome {
     /// The service's state file by name (`tray.toml`), or the service's
@@ -1282,22 +1310,16 @@ fn register_callbacks(
     // `tisvlay` group + daemon-applied ACLs), so the window would
     // otherwise sit empty with no explanation. `has_access` is a cheap
     // nonblocking connect probe — a seat-granted console user reads as
-    // having access, so the banner never nags a working setup; the
-    // enroll blocks on the polkit prompt, so it runs off the UI thread
-    // and posts its outcome back.
+    // having access, so the banner never nags a working setup. With no
+    // socket to probe it judges by group membership, so the render takes
+    // the warning down once the daemon answers. The enroll blocks on the
+    // polkit prompt, so it runs off the UI thread and posts its outcome
+    // back.
     {
         use tisvlay_runtime::access;
         let socket = endpoints().system_socket.clone();
         if !access::has_access(&socket) {
-            errors_global.set_access(ErrorState {
-                kind: SharedString::from("no-access"),
-                tone: SharedString::from("warn"),
-                title: SharedString::from(gettext("TV control access needed")),
-                message: SharedString::from(gettext(
-                    "You're not in the group that controls the TVs, so the app can't reach them. Grant access, then log out and back in.",
-                )),
-                action_label: SharedString::from(gettext("Enable TV control")),
-            });
+            errors_global.set_access(access_warning());
         }
         let app_weak = app.as_weak();
         errors_global.on_access_action(move || {
@@ -4710,8 +4732,8 @@ mod tests {
         tv: uuid::Uuid,
     }
 
-    async fn tv_bench(address: &str) -> TvBench {
-        let window = window_bench().await;
+    /// Start the window's watch loop, which renders the clients' mirrors.
+    fn spawn_watch(window: &WindowBench) {
         tokio::spawn(state_watch::watch(
             window.daemon.clone(),
             window.session.clone(),
@@ -4721,6 +4743,11 @@ mod tests {
             Arc::new(std::sync::RwLock::new(Vec::new())),
             window.editor.clone(),
         ));
+    }
+
+    async fn tv_bench(address: &str) -> TvBench {
+        let window = window_bench().await;
+        spawn_watch(&window);
         let tv = window
             .daemon
             .pair_tv(
@@ -4872,6 +4899,45 @@ mod tests {
             assert!(edit.get_tv_uuid().is_empty(), "no form opened");
             assert!(edit.get_error().is_empty());
         }
+    }
+
+    /// The startup access warning comes down once the daemon answers. A
+    /// window started before the daemon, by a user the daemon admits by
+    /// seat alone, would otherwise go on offering an enrollment over a
+    /// list of working TVs. What the enroll action reports stays up.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_access_warning_goes_once_the_daemon_answers() {
+        let bench = window_bench().await;
+        let app = &bench.app;
+        let errors = app.global::<Errors>();
+        errors.set_access(access_warning());
+        spawn_watch(&bench);
+        wait_for_ui(app, |app| {
+            app.get_daemon_available() && app.global::<Errors>().get_access().title.is_empty()
+        });
+
+        errors.set_access(ErrorState {
+            kind: "no-access".into(),
+            tone: "error".into(),
+            title: "Couldn't enable access".into(),
+            ..Default::default()
+        });
+        // A TV to show brings a render with the daemon up.
+        bench
+            .daemon
+            .pair_tv(
+                "Den",
+                "mock",
+                serde_json::from_value(
+                    serde_json::json!({"address": "mock://den", "pairing": "accept"}),
+                )
+                .unwrap(),
+                false,
+            )
+            .await
+            .unwrap();
+        wait_for_ui(app, |app| app.get_tvs().row_count() == 1);
+        assert_eq!(errors.get_access().title, "Couldn't enable access");
     }
 
     /// Next on a discovered TV while a manual entry's lookup is still out
