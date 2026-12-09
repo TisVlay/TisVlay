@@ -681,16 +681,33 @@ pub fn run() -> Result<()> {
 
         // Built unconditionally: the link dials in the background and
         // liveliness events drive availability, so no start order is
-        // assumed (root parity via NameOwnerChanged-equivalent).
+        // assumed (root parity via NameOwnerChanged-equivalent). A
+        // connect fails only when the client itself can't be set up, and
+        // the window then runs without it to the end, looking as it does
+        // with the service stopped: the log is what tells the two apart.
         let session: Arc<RwLock<Option<SessionClient>>> = Arc::new(RwLock::new(
             SessionClient::connect(&endpoints.user_socket, &endpoints.site)
                 .await
+                .inspect_err(|error| {
+                    warn!(
+                        error = %error_text(error),
+                        socket = %endpoints.user_socket.display(),
+                        "no session client for this run"
+                    );
+                })
                 .ok(),
         ));
 
         let tray: Arc<RwLock<Option<TrayClient>>> = Arc::new(RwLock::new(
             TrayClient::connect(&endpoints.user_socket, &endpoints.site)
                 .await
+                .inspect_err(|error| {
+                    warn!(
+                        error = %error_text(error),
+                        socket = %endpoints.user_socket.display(),
+                        "no tray client for this run"
+                    );
+                })
                 .ok(),
         ));
 
