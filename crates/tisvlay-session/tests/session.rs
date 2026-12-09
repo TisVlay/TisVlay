@@ -2467,6 +2467,11 @@ async fn a_tv_first_seen_lit_while_idle_is_reblanked() {
         .store(true, std::sync::atomic::Ordering::SeqCst);
     drive_until(&rig, &sub, SessionEvent::IdleTimeout, tv, "screenoff").await;
 
+    // Let the daemon finish checking the idle action's own screen-off, so
+    // what follows is a panel lit afterwards and not a blank that didn't
+    // land, which the daemon would repeat by itself.
+    tokio::time::sleep(Duration::from_millis(800)).await;
+
     // The session's link drops and it forgets the fleet; the daemon and
     // its TV carry on, and someone lights the panel.
     relay.cut();
