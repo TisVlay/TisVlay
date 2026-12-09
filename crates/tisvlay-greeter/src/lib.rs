@@ -73,8 +73,11 @@ where
     // no socket ACL — a daemon run without --greeter-access, or a greeter
     // group outside its known set — can never reach the 0660 socket.
     // Bow out cleanly so `Restart=on-failure` doesn't loop for the whole
-    // login screen. Other connect errors (daemon still coming up) fall
-    // through to zenoh, whose failure keeps the supervised-restart retry.
+    // login screen. A daemon still coming up isn't a denial: it grants its
+    // runtime directory before it binds and the socket as it binds, so
+    // until then there is no socket to find. That and the other connect
+    // errors fall through to zenoh, whose failure keeps the
+    // supervised-restart retry.
     if let Err(e) = UnixStream::connect(socket)
         && e.kind() == std::io::ErrorKind::PermissionDenied
     {
