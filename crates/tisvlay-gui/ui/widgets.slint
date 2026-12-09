@@ -1495,6 +1495,9 @@ export component InlineError inherits Rectangle {
 //     writer per direction, no loop hazard).
 //   - User input fires `committed(int)`; the consumer is expected to
 //     dispatch through its `Reconciler` + daemon write path.
+//   - A write that fails leaves `model-value` as it was, so that
+//     handler has nothing to fire on: the consumer counts its failed
+//     writes in `failed-writes`, and each count re-syncs `display`.
 //
 // Use for any value mirrored on the daemon as a numeric property and
 // driven via a "live preview" slider thumb (volume, backlight,
@@ -1518,6 +1521,10 @@ export component OptimisticSlider {
     /// Readout shows the numeric value (else "—") and uses normal vs
     /// faint text color.
     in property <bool> value-visible: true;
+    /// The consumer's count of writes that failed. A failed write
+    /// changes no `model-value`, so a change here is what sends the
+    /// thumb back to it.
+    in property <int> failed-writes;
     /// Fired when the user changes the value, rounded to int. The
     /// consumer is expected to dispatch the write through its
     /// reconciler + daemon write path.
@@ -1529,9 +1536,11 @@ export component OptimisticSlider {
     // Local display value bound two-way to the Slider so user drag
     // updates the thumb. Re-synced from `model-value` whenever Rust
     // pushes a new value (the user-side `<=>` write breaks the
-    // initial-value binding; this restores it).
+    // initial-value binding; this restores it), and whenever a write
+    // fails.
     in-out property <float> display: model-value;
     changed model-value => { display = model-value; }
+    changed failed-writes => { display = model-value; }
 
     // Couch mode: the focused slider is its row's stop first, Left and
     // Right walking the row (the shell takes them while `Nav.value-idle`),

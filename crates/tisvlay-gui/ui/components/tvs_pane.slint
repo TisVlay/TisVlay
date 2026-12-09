@@ -1170,6 +1170,7 @@ component TvDetail inherits Rectangle {
                             label: backlight-row.label;
                             nav-row: backlight-row.row-id;
                             model-value: root.tv.backlight;
+                            failed-writes: Daemon.level-write-failures;
                             enabled: root.tv.connected;
                             value-visible: root.tv.connected;
                             committed(v) => { Daemon.set-backlight(root.tv.uuid, v); }
@@ -1210,6 +1211,7 @@ component TvDetail inherits Rectangle {
                             label: volume-row.label;
                             nav-row: volume-row.row-id;
                             model-value: root.tv.volume;
+                            failed-writes: Daemon.level-write-failures;
                             enabled: root.tv.connected && !root.tv.muted;
                             value-visible: root.tv.connected;
                             committed(v) => { Daemon.set-volume(root.tv.uuid, v); }

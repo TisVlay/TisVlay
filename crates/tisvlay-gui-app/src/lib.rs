@@ -76,7 +76,7 @@ use tisvlay::{
 };
 use tisvlay_core::DEFAULT_SYSTEM_PROFILE_UUID;
 use tisvlay_runtime::client::{Coalescer, ReconcilerMap};
-use tokio::sync::RwLock;
+use tokio::sync::{Notify, RwLock};
 use tracing::{debug, info, warn};
 
 use crate::state::StateSnapshot;
@@ -354,9 +354,34 @@ impl ProfileEditCtx {
 pub(crate) struct Reconcilers {
     pub(crate) volume: ReconcilerMap<String, u8>,
     pub(crate) backlight: ReconcilerMap<String, u8>,
+    /// Woken when a level is let go after its write failed, for the
+    /// watch loop to render: no event follows a write that changed
+    /// nothing, and the row may hold the level that was never set.
+    pub(crate) released: Arc<Notify>,
 }
 
 impl Reconcilers {
+    /// Let go of the level a slider asked for in `levels`, once its
+    /// write has failed. The level's gate opens only on a report of that
+    /// level, and a write that failed has none coming: left shut, it
+    /// would drop every level the TV reports afterward and keep the row
+    /// at the one that was never set. The render asked for here puts the
+    /// TV's own level back in the row, and the count sends the thumb
+    /// back to a row the write never changed.
+    fn level_write_failed(
+        &self,
+        levels: &ReconcilerMap<String, u8>,
+        tv: &String,
+        app_weak: &slint::Weak<AppWindow>,
+    ) {
+        levels.release(tv);
+        self.released.notify_one();
+        on_ui(app_weak, |app| {
+            let daemon = app.global::<Daemon>();
+            daemon.set_level_write_failures(daemon.get_level_write_failures().wrapping_add(1));
+        });
+    }
+
     /// Route every TV's volume + backlight in a freshly-fetched
     /// snapshot through the reconcilers' `observe` calls, mutating
     /// the snapshot in place so `push_snapshot` sees gated values.
@@ -1648,7 +1673,7 @@ fn register_callbacks(
     // per (tv_id, property) regardless of drag rate. Each apply
     // dispatches through the reconciler BEFORE the daemon write so
     // mid-ramp echoes arriving during the round-trip are correctly
-    // gated.
+    // gated, and lets the level go again when the write fails.
     let volume_coalescer: Coalescer<String, u8> = Coalescer::new(|_, new| new, {
         let d = daemon.clone();
         let recs = reconcilers.clone();
@@ -1660,6 +1685,7 @@ fn register_callbacks(
             async move {
                 recs.volume.dispatch(&id, v);
                 if let Err(e) = with_id(&id, |tv| d.set_volume(tv, v)).await {
+                    recs.level_write_failed(&recs.volume, &id, &app_weak);
                     let msg = error_text(&*e);
                     warn!(tv_id = %id, error = %msg, "set_volume failed");
                     push_tvs_error(&app_weak, gettext("Couldn't change volume"), msg);
@@ -1678,6 +1704,7 @@ fn register_callbacks(
             async move {
                 recs.backlight.dispatch(&id, v);
                 if let Err(e) = with_id(&id, |tv| d.set_backlight(tv, v)).await {
+                    recs.level_write_failed(&recs.backlight, &id, &app_weak);
                     let msg = error_text(&*e);
                     warn!(tv_id = %id, error = %msg, "set_backlight failed");
                     push_tvs_error(&app_weak, gettext("Couldn't change backlight"), msg);
@@ -4398,6 +4425,183 @@ mod tests {
         )
         .await;
         wait_for_ui(&bench.app, |app| shows_copied_field(app, ProfileKind::User));
+    }
+
+    /// A window over a daemon with one connected mock TV: the window's
+    /// callbacks and its watch loop, sharing their reconcilers as the
+    /// window's start wires them.
+    struct TvBench {
+        daemon: Arc<DaemonClient>,
+        app: AppWindow,
+        mock: tisvlay_mock::MockHandle,
+        tv: uuid::Uuid,
+        _nav: nav::NavHandles,
+        _stack: tisvlay_daemon::Stack,
+        _directory: tempfile::TempDir,
+    }
+
+    async fn tv_bench(address: &str) -> TvBench {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let (connector, discovery, mock) = tisvlay_mock::new_test_parts();
+        let stack = tisvlay_daemon::serve(
+            &socket,
+            "main",
+            vec![
+                tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                    .with_discovery(Arc::new(discovery)),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        ENDPOINTS.get_or_init(|| Endpoints {
+            system_socket: socket.clone(),
+            user_socket: directory.path().join("session.sock"),
+            site: "main".into(),
+        });
+        let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
+        let mut watcher = tisvlay::StateWatcher::new(&daemon, None, None, Default::default());
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !daemon.is_available() {
+                watcher.next().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        let session = Arc::new(RwLock::new(None));
+        let tray = Arc::new(RwLock::new(None));
+        let editor = new_editor();
+        let app = AppWindow::new().unwrap();
+        let nav = nav::wire(&app, daemon.clone(), session.clone(), editor.clone());
+        let reconcilers = Reconcilers::default();
+        register_callbacks(
+            &app,
+            daemon.clone(),
+            session.clone(),
+            tray.clone(),
+            reconcilers.clone(),
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(None)),
+            editor.clone(),
+            &nav,
+        );
+        tokio::spawn(state_watch::watch(
+            daemon.clone(),
+            session,
+            tray,
+            reconcilers,
+            app.as_weak(),
+            Arc::new(std::sync::RwLock::new(Vec::new())),
+            editor,
+        ));
+        let tv = daemon
+            .pair_tv(
+                "Den",
+                "mock",
+                serde_json::from_value(
+                    serde_json::json!({"address": address, "pairing": "accept"}),
+                )
+                .unwrap(),
+                false,
+            )
+            .await
+            .unwrap()
+            .id;
+        wait_for_ui(&app, |app| app.get_tvs().iter().any(|row| row.connected));
+        app.set_active_pane(Pane::Tvs);
+        app.set_selected_tv_index(0);
+        // Room for the whole detail: a window of no size builds none of
+        // it.
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 3000.0));
+        TvBench {
+            daemon,
+            app,
+            mock,
+            tv,
+            _nav: nav,
+            _stack: stack,
+            _directory: directory,
+        }
+    }
+
+    /// Where the thumb of the selected TV's volume slider sits.
+    fn volume_thumb(app: &AppWindow) -> Option<i32> {
+        let slider = volume_slider(app)?;
+        slider
+            .accessible_value()?
+            .parse::<f32>()
+            .ok()
+            .map(|at| at.round() as i32)
+    }
+
+    fn volume_slider(app: &AppWindow) -> Option<i_slint_backend_testing::ElementHandle> {
+        i_slint_backend_testing::ElementQuery::from_root(app)
+            .match_descendants()
+            .match_accessible_role(i_slint_backend_testing::AccessibleRole::Slider)
+            .match_predicate(|e| e.accessible_label().as_deref() == Some("Volume"))
+            .find_first()
+    }
+
+    /// A slider write the daemon refuses gives the level back to the TV:
+    /// the thumb and the row return to the level the TV reports, where a
+    /// level still held would be written back by every render.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_slider_write_gives_the_level_back_to_the_tv() {
+        let bench = tv_bench("mock://slider").await;
+        let (app, tv) = (&bench.app, bench.tv.to_string());
+        bench.daemon.set_volume(bench.tv, 30).await.unwrap();
+        // The link drops: the daemon refuses every level from here on.
+        bench.mock.set_unreachable("mock://slider", true);
+        bench.mock.cut_link("mock://slider");
+        wait_for_ui(app, |app| {
+            app.get_tvs()
+                .iter()
+                .any(|row| !row.connected && row.volume == 30)
+                && volume_thumb(app) == Some(30)
+        });
+        let edit_row = |edit: fn(&mut TvViewModel)| {
+            let tvs = app.get_tvs();
+            let mut row = tvs.row_data(0).unwrap();
+            edit(&mut row);
+            tvs.set_row_data(0, row);
+        };
+
+        // The row as it stood under a drag that began before the drop:
+        // connected, so the slider takes the drag. No render runs between
+        // this write and its failure, so the row never leaves 30 and has
+        // no change for the thumb to follow back.
+        edit_row(|row| row.connected = true);
+        expect_tv_error(
+            app,
+            || {
+                volume_slider(app)
+                    .expect("the selected TV's volume slider")
+                    .set_accessible_value("80");
+            },
+            "Couldn't change volume",
+        );
+        wait_for_ui(app, |app| {
+            volume_thumb(app) == Some(30) && app.get_tvs().iter().any(|row| row.volume == 30)
+        });
+
+        // The row as a render between a write and its failure leaves it,
+        // at the level asked for. Nothing changes on the wire when the
+        // write fails, so the failure itself has to bring the render that
+        // puts the TV's level back.
+        edit_row(|row| row.volume = 80);
+        expect_tv_error(
+            app,
+            || app.global::<Daemon>().invoke_set_volume(tv.into(), 80),
+            "Couldn't change volume",
+        );
+        wait_for_ui(app, |app| {
+            volume_thumb(app) == Some(30) && app.get_tvs().iter().any(|row| row.volume == 30)
+        });
     }
 
     fn outcome(

@@ -105,7 +105,8 @@ struct Appeared {
 }
 
 /// Run the reconciler for the window's lifetime: render once, then once
-/// per drained burst of events, beside the lifetime fetches.
+/// per drained burst of events and once per level a slider let go,
+/// beside the lifetime fetches.
 pub(crate) async fn watch(
     daemon: Arc<DaemonClient>,
     session: Arc<RwLock<Option<SessionClient>>>,
@@ -128,6 +129,7 @@ pub(crate) async fn watch(
     );
     profiles::seed_layers(&daemon, session.read().await.as_ref(), &editor).await;
     let appeared = Appeared::default();
+    let released = reconcilers.released.clone();
     let mut view = View {
         daemon: daemon.clone(),
         session: session.clone(),
@@ -141,11 +143,21 @@ pub(crate) async fn watch(
     };
     view.render().await;
     let events = async {
-        while let Some(event) = watcher.next().await {
-            let mut next = Some(event);
-            while let Some(event) = next {
-                apply(event, &daemon, &session, &editor, &app_weak, &appeared).await;
-                next = watcher.try_next();
+        loop {
+            tokio::select! {
+                event = watcher.next() => {
+                    let mut next = event;
+                    if next.is_none() {
+                        break;
+                    }
+                    while let Some(event) = next {
+                        apply(event, &daemon, &session, &editor, &app_weak, &appeared).await;
+                        next = watcher.try_next();
+                    }
+                }
+                // A slider's write failed and its level was let go. No
+                // event says so, and the row may hold that level still.
+                () = released.notified() => {}
             }
             view.render().await;
         }
