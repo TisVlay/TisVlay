@@ -10,6 +10,7 @@
 //! rpc tells, and a service fixes for its lifetime (the vendor catalog,
 //! the profile floors), is fetched on a second task.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gettextrs::gettext;
@@ -524,10 +525,22 @@ fn settings_to_slint(settings: &NotificationSettings) -> TrayNotificationSetting
 /// AppWindow. Must run on the Slint event-loop thread (it builds
 /// `ModelRc` instances which are `!Send`).
 pub(crate) fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
+    // A wake's phase is GUI-side state only the power-on task writes, and
+    // the wake's own state changes render: each row takes its TV's phase
+    // across the refresh. By id, since the list is sorted by name and a
+    // rename, pair or removal moves the rows under a wake.
+    let phases: HashMap<SharedString, SharedString> = app
+        .get_tvs()
+        .iter()
+        .filter(|row| !row.power_cycle_phase.is_empty())
+        .map(|row| (row.uuid, row.power_cycle_phase))
+        .collect();
     let tvs: Vec<TvViewModel> = snapshot
         .tvs
         .into_iter()
         .map(|raw| TvViewModel {
+            // Looked up before `uuid` takes the id.
+            power_cycle_phase: phases.get(&raw.uuid).cloned().unwrap_or_default(),
             uuid: raw.uuid,
             name: raw.name,
             vendor: raw.vendor,
@@ -583,9 +596,6 @@ pub(crate) fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
                     })
                     .collect::<Vec<_>>(),
             )),
-            // GUI-side state the power-on task owns: the merge below
-            // carries it over, since a wake's own state changes render.
-            power_cycle_phase: SharedString::default(),
         })
         .collect();
     // Aggregate `tv.connected` here — Slint can't fold over a model
@@ -620,9 +630,6 @@ pub(crate) fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
             sync_nested(&old.available_input_ids, &mut new.available_input_ids);
             sync_nested(&old.vendor_config, &mut new.vendor_config);
             sync_nested(&old.vendor_info, &mut new.vendor_info);
-            if old.uuid == new.uuid {
-                new.power_cycle_phase = old.power_cycle_phase.clone();
-            }
             new
         },
         |m| app.set_tvs(m),
@@ -845,8 +852,8 @@ mod focus_tests {
 
     /// A refresh that re-sorts the list (another TV renamed to sort
     /// first) keeps the selection on the same TV, and a wake's phase,
-    /// which only the power-on task writes, survives the refresh its
-    /// own state changes cause.
+    /// which only the power-on task writes, follows its TV to its new
+    /// row through the refreshes the wake's own state changes cause.
     #[test]
     fn a_refresh_keeps_the_selected_tv_and_its_wake_phase() {
         i_slint_backend_testing::init_no_event_loop();
@@ -862,6 +869,11 @@ mod focus_tests {
         };
         push_snapshot(&app, before());
         app.set_selected_tv_index(1);
+        // The selected TV is waking when the rename moves it up a row.
+        let tvs = app.get_tvs();
+        let mut row = tvs.row_data(1).expect("the selected TV");
+        row.power_cycle_phase = "connecting".into();
+        tvs.set_row_data(1, row);
 
         push_snapshot(&app, renamed());
         assert_eq!(
@@ -869,14 +881,21 @@ mod focus_tests {
             0,
             "the selection follows the TV"
         );
+        let phases = || {
+            app.get_tvs()
+                .iter()
+                .map(|row| (row.uuid.to_string(), row.power_cycle_phase.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let waking = [
+            ("tv-2".to_string(), "connecting".to_string()),
+            ("tv-1".to_string(), String::new()),
+        ];
+        assert_eq!(phases(), waking, "the phase follows the TV");
 
-        let tvs = app.get_tvs();
-        let mut row = tvs.row_data(0).expect("the selected TV");
-        row.power_cycle_phase = "connecting".into();
-        tvs.set_row_data(0, row);
+        // A refresh that moves nothing keeps it too.
         push_snapshot(&app, renamed());
-        let row = app.get_tvs().row_data(0).expect("the selected TV");
-        assert_eq!(row.power_cycle_phase, "connecting");
+        assert_eq!(phases(), waking);
     }
 
     fn press(app: &AppWindow, key: Key) {
