@@ -867,8 +867,8 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
     // race where a stale-or-absent armed set let a boot wake fire into an
     // empty room under a stream; it also subsumes the fleet-replay grace
     // (transport facts ride one batch behind each dial spawn). The profile's stock
-    // `on_startup: power_on` then upgrades the plain boot dial to a wake for
-    // every eligible, unarmed TV.
+    // `on_startup: power_on` then wakes every eligible, unarmed TV wherever
+    // its plain boot dial stands: backing off, in flight or connected.
     {
         let world = stack.world.clone();
         let ready = Arc::clone(&stack.startup_ready);
