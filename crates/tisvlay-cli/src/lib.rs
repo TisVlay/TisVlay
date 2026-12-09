@@ -683,7 +683,7 @@ async fn collect_vendor_candidates(socket: &Path) -> Option<Vec<CompletionCandid
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use clap::{Parser, ValueEnum};
 
@@ -766,16 +766,24 @@ mod tests {
     }
 
     /// A socket that can never connect stands in for "no daemon": the
-    /// client link fails fast, so completion yields nothing without
-    /// approaching the budget — the prompt is never held hostage.
-    #[test]
-    fn tv_candidates_are_empty_and_prompt_without_a_daemon() {
+    /// client link's open fails instead of dialing in the background, so
+    /// a completion ends there with nothing, before its budget is what
+    /// ends it. The query runs without the budget, since a query the
+    /// budget cut short would read as empty too. `None` is the failed
+    /// open: over a link still dialing, the query would wait out the
+    /// quiet window on an empty cache and answer `Some`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn tv_candidates_are_empty_and_prompt_without_a_daemon() {
         let dead = std::path::Path::new("/nonexistent/tisvlay/completion.sock");
-        let start = Instant::now();
-        assert!(super::blocking_candidates(super::collect_tv_candidates(dead)).is_empty());
+        let candidates = tokio::time::timeout(
+            super::COMPLETION_BUDGET + Duration::from_secs(1),
+            super::collect_tv_candidates(dead),
+        )
+        .await
+        .expect("the open should fail at once on an unreachable daemon");
         assert!(
-            start.elapsed() < super::COMPLETION_BUDGET + Duration::from_secs(1),
-            "completion should fail fast on an unreachable daemon"
+            candidates.is_none(),
+            "the open should fail, not leave the query to drain an empty cache"
         );
     }
 }
