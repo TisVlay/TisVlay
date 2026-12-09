@@ -1325,11 +1325,17 @@ component TvDetail inherits Rectangle {
                             // Leaving edit mode destroys the Cancel and
                             // Save buttons with focus on one of them;
                             // this button, created in their place,
-                            // takes it.
+                            // takes it. Only in the detail shown: a
+                            // save's rename can move the TV to another
+                            // row before the edit ends, which leaves
+                            // edit mode here, in a detail now hidden
+                            // and showing another TV.
                             init => {
                                 if (root.focus-edit-when-shown) {
                                     root.focus-edit-when-shown = false;
-                                    self.focus();
+                                    if (root.visible) {
+                                        self.focus();
+                                    }
                                 }
                             }
                         }
@@ -1560,11 +1566,23 @@ export component TvsPane {
             Nav.request-column(1);
         }
     }
-    // The TV under the selection changed without the selection moving
-    // (a TV before it was removed): the detail under focus is gone too.
+    // Another TV is under the selection: the detail under focus is gone
+    // too.
     property <string> selected-uuid: root.has-selection ? root.tvs[root.selected-index].uuid : "";
     changed selected-uuid => {
         if (root.has-selection && Nav.column == 2) {
+            Nav.request-column(1);
+        }
+    }
+    // The selected TV moved in the list and the selection followed it
+    // (a TV sorted before it was removed or paired, or a rename
+    // re-sorted the list): a detail exists per row, so the one under
+    // focus is hidden or gone all the same. Not while the wizard has
+    // the pane, nor under one of the pane's dialogs: their stops report
+    // the detail's column, and the focus is theirs to keep.
+    changed selected-index => {
+        if (root.has-selection && Nav.column == 2 && !PairingWizard.active
+            && root.pending-remove-id == "" && root.pending-re-pair-id == "" && !root.pending-discard) {
             Nav.request-column(1);
         }
     }

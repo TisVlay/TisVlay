@@ -70,7 +70,7 @@ Every transition names where focus lands:
 | Transition | Focus lands on |
 |---|---|
 | Dialog closes | Its opener; the selected list row or active sidebar item if the opener is gone (Remove TV) |
-| Edit saved or cancelled | The Edit button |
+| Edit saved or cancelled | The Edit button; the TV's list row when the save renamed it to another place in the list |
 | Rename ended by key | The Rename button that replaces the field |
 | Field reset | That row's control |
 | Wizard exits | The new TV's row, or the TVs "+" |
@@ -78,7 +78,7 @@ Every transition names where focus lands:
 | Return or Right on a list row | The detail's first stop |
 | A click-through (pencil, "used by") | The new pane's detail |
 | History back | The stop that triggered the forward move, else that page's column; a page left through the sidebar keeps no stop, since the item focused by then is the destination's and would navigate forward again |
-| A detail gone under focus (its profile deleted, its TV removed, a TV before it removed) | Its list, through `has-selection` and selected-uuid change handlers |
+| A detail gone under focus (its profile deleted, its TV removed, its TV moved to another row by a refresh) | Its list, through the `has-selection`, selected-uuid and `selected-index` change handlers |
 
 Slint can't hold an element reference, so a landing is an **anchor**: every stop's focus-in bumps `Nav.focus-seq`, and a focusable keeps the count as its anchor, with its `accessible-id`. A dialog records anchor, id and column at open and asks for them back on close through `Nav.request-anchor(seq, id, column)`. The focusable holding the count (a living instance, a dialog's opener) or the id (one re-created with its pane, which is what history back needs: the count named an instance the pane switch destroyed) focuses itself and marks the request served, and the shell's 1 ms fallback requests the column when none does. A focusable also takes its anchor on activation, which may open a dialog with no focus change; `focus-gained` being synchronous, a control created and focused in one pass reports too, and its `init` runs the `focus-in` callback the deferred handler would miss. Every stop records its anchor as it takes focus; a request is answered only by a stop that can take focus (enabled and focusable, `Nav.anchor-matches` deciding the match), and a dialog is disabled while closed: a programmatic `focus()` on an item that refuses walks on to the next item that accepts, hidden ones included. The TV detail's ids carry the TV's uuid (the "i" through `FormRow.id-prefix`), since a detail exists for every TV, hidden when not selected, and an anchor found by id must name the one shown. History entries (`nav.rs`'s `NavEntry`) store the anchor, the id, the column and whether the page was a click-through; a return runs a tick after the pane switch (a zero `slint::Timer`) so the new stops can answer.
 

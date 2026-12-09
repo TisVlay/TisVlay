@@ -836,7 +836,7 @@ mod focus_tests {
 
     use super::version_banner_tests::raw_tv;
     use super::*;
-    use crate::Pane;
+    use crate::{Nav, Pane};
 
     fn snapshot() -> StateSnapshot {
         StateSnapshot {
@@ -951,6 +951,198 @@ mod focus_tests {
             copy_button_focused(&app),
             Some(true),
             "focus survived the refresh"
+        );
+    }
+
+    /// Run what a refresh queued: the deferred change handlers, and the
+    /// list answering a column request a frame after it.
+    fn settle() {
+        for _ in 0..2 {
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(16));
+            slint::platform::update_timers_and_animations();
+        }
+    }
+
+    /// Whether the control with this `accessible-id` draws its focus ring.
+    fn ring_on(app: &AppWindow, id: &str) -> bool {
+        let id = id.to_string();
+        ElementQuery::from_root(app)
+            .match_descendants()
+            .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
+            .find_first()
+            .and_then(|control| {
+                control
+                    .query_descendants()
+                    .match_predicate(|e| e.id().as_deref().is_some_and(|id| id.ends_with("::ring")))
+                    .find_first()
+            })
+            .is_some_and(|ring| ring.computed_opacity() > 0.5)
+    }
+
+    /// A snapshot of these TVs, uuid and name, in the order given
+    /// (snapshots arrive sorted by name).
+    fn tvs(rows: &[(&str, &str)]) -> StateSnapshot {
+        StateSnapshot {
+            tvs: rows
+                .iter()
+                .map(|(uuid, name)| raw_tv(uuid, name, true))
+                .collect(),
+            ..snapshot()
+        }
+    }
+
+    /// Den and Office, Office selected, with focus on its detail's
+    /// Remove button.
+    fn boot_on_the_selected_tvs_remove_button() -> AppWindow {
+        let app = AppWindow::new().expect("AppWindow::new");
+        app.set_daemon_available(true);
+        app.set_active_pane(Pane::Tvs);
+        push_snapshot(&app, tvs(&[("tv-1", "Den"), ("tv-2", "Office")]));
+        app.set_selected_tv_index(1);
+        // A tall window, so the whole detail is in view for the query.
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 3000.0));
+        let mut reached = false;
+        for _ in 0..60 {
+            press(&app, Key::Tab);
+            if ring_on(&app, "tv-detail-tv-2-remove-button") {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "Tab reaches the selected TV's Remove button");
+        app
+    }
+
+    /// A refresh that moves the selected TV to another row moves the
+    /// selection with it, and a detail exists per row: the one that had
+    /// focus is hidden or gone. The list takes focus, on the TV still
+    /// selected, so the next key isn't spent on finding focus again.
+    #[test]
+    fn a_refresh_that_moves_the_selected_tv_lands_focus_on_its_row() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = boot_on_the_selected_tvs_remove_button();
+        let in_detail = || app.global::<Nav>().get_column() == 2;
+
+        // Renamed, the selected TV sorts first.
+        push_snapshot(&app, tvs(&[("tv-2", "Attic"), ("tv-1", "Den")]));
+        settle();
+        assert_eq!(app.get_selected_tv_index(), 0);
+        assert!(ring_on(&app, "tvs-row-tv-2"), "a rename re-sorted the list");
+
+        // Back in its detail when a TV that sorts before it is paired.
+        press(&app, Key::RightArrow);
+        assert!(in_detail());
+        push_snapshot(
+            &app,
+            tvs(&[("tv-3", "Annex"), ("tv-2", "Attic"), ("tv-1", "Den")]),
+        );
+        settle();
+        assert_eq!(app.get_selected_tv_index(), 1);
+        assert!(ring_on(&app, "tvs-row-tv-2"), "a TV was paired before it");
+
+        // And again when that TV is removed.
+        press(&app, Key::RightArrow);
+        assert!(in_detail());
+        push_snapshot(&app, tvs(&[("tv-2", "Attic"), ("tv-1", "Den")]));
+        settle();
+        assert_eq!(app.get_selected_tv_index(), 0);
+        assert!(ring_on(&app, "tvs-row-tv-2"), "a TV before it was removed");
+    }
+
+    /// The user's own Save is such a refresh when it renames the TV to
+    /// another place in the list. The save's reply, which ends the edit,
+    /// and the renamed TV's state arrive in either order, and both end on
+    /// the TV's row: the Edit button that takes focus as an edit ends
+    /// must not take it in the detail the TV has left.
+    #[test]
+    fn a_save_whose_rename_moves_the_tv_lands_focus_on_its_row() {
+        i_slint_backend_testing::init_no_event_loop();
+        for reply_first in [true, false] {
+            let app = boot_on_the_selected_tvs_remove_button();
+            let edit = app.global::<EditPane>();
+            edit.set_name(SharedString::from("Attic"));
+            edit.set_valid(true);
+            edit.set_tv_uuid(SharedString::from("tv-2"));
+            settle();
+            let mut reached = false;
+            for _ in 0..80 {
+                press(&app, Key::Tab);
+                if ring_on(&app, "tv-detail-tv-2-save-button") {
+                    reached = true;
+                    break;
+                }
+            }
+            assert!(reached, "Tab reaches the edit's Save button");
+            press(&app, Key::Return);
+
+            let renamed = || tvs(&[("tv-2", "Attic"), ("tv-1", "Den")]);
+            if reply_first {
+                edit.set_tv_uuid(SharedString::default());
+                settle();
+                assert!(
+                    ring_on(&app, "tv-detail-tv-2-edit-button"),
+                    "the edit ended onto the Edit button"
+                );
+                push_snapshot(&app, renamed());
+            } else {
+                push_snapshot(&app, renamed());
+                settle();
+                edit.set_tv_uuid(SharedString::default());
+            }
+            settle();
+            assert_eq!(app.get_selected_tv_index(), 0);
+            assert!(
+                ring_on(&app, "tvs-row-tv-2"),
+                "focus is on the TV's row (the reply first: {reply_first})"
+            );
+        }
+    }
+
+    /// The pane's dialogs hold the focus themselves, their buttons
+    /// reporting the detail's column: a refresh that moves the selected
+    /// TV under an open one leaves the focus on it.
+    #[test]
+    fn a_refresh_that_moves_the_selected_tv_leaves_an_open_dialog_its_focus() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = boot_on_the_selected_tvs_remove_button();
+        press(&app, Key::Return);
+        assert!(ring_on(&app, "dialog-cancel"), "Remove asks first");
+
+        push_snapshot(&app, tvs(&[("tv-2", "Attic"), ("tv-1", "Den")]));
+        settle();
+        assert_eq!(app.get_selected_tv_index(), 0);
+        assert!(ring_on(&app, "dialog-cancel"), "the dialog kept the focus");
+    }
+
+    /// So does the wizard, which has the pane while it is open and
+    /// answers a column request with its footer's first choice: a
+    /// refresh that moves the selected TV behind it leaves the focus on
+    /// the button it was on.
+    #[test]
+    fn a_refresh_that_moves_the_selected_tv_leaves_the_wizard_its_focus() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = boot_on_the_selected_tvs_remove_button();
+        let wizard = app.global::<PairingWizard>();
+        wizard.set_step(3);
+        wizard.set_pair_phase(SharedString::from("awaiting_tv"));
+        wizard.set_active(true);
+        settle();
+        // Mid-handshake Cancel is the footer's enabled button, and keeps
+        // the focus when the handshake completes and enables Next.
+        app.global::<Nav>().invoke_request_column(2);
+        settle();
+        assert!(ring_on(&app, "wizard-cancel-button"));
+        wizard.set_pair_phase(SharedString::from("complete"));
+        settle();
+        assert!(ring_on(&app, "wizard-cancel-button"));
+
+        push_snapshot(&app, tvs(&[("tv-2", "Attic"), ("tv-1", "Den")]));
+        settle();
+        assert_eq!(app.get_selected_tv_index(), 0);
+        assert!(
+            ring_on(&app, "wizard-cancel-button"),
+            "the wizard kept the focus where it was"
         );
     }
 }

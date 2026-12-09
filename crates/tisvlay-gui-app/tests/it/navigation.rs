@@ -2230,16 +2230,19 @@ fn a_column_request_served_elsewhere_doesnt_pull_the_tv_list_later() {
     assert_eq!(visible_rings(&app), 1);
 }
 
+/// The row under the selection comes to hold another TV, with the
+/// selection's index left as it was. (A refresh moves the selection
+/// with its TV instead; `state_watch`'s focus tests cover that.)
 #[test]
-fn removing_a_tv_before_the_selected_one_lands_on_the_list() {
+fn another_tv_under_the_selection_lands_on_the_list() {
     i_slint_backend_testing::init_no_event_loop();
     let app = boot_tvs(&["tv-a", "tv-b"]);
     bind_key_router(&app);
     app.set_selected_tv_index(0);
     make_tall(&app);
     assert!(tab_to(&app, "tv-detail-tv-a-remove-button"));
-    // The TV under focus goes away (by another client): the selection
-    // index now names the other TV, and the focused detail is gone.
+    // The TV under focus goes away: the selection index now names the
+    // other TV, and the focused detail is gone.
     app.get_tvs()
         .as_any()
         .downcast_ref::<VecModel<TvViewModel>>()
