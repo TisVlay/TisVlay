@@ -429,7 +429,7 @@ pub async fn serve(options: SessionOptions) -> Result<SessionStack> {
         is_active: is_active.clone(),
         local_return_armed: local_return_armed.clone(),
         idle_fired: None,
-        screen_on: HashMap::new(),
+        lit: HashMap::new(),
         drift_at: HashMap::new(),
         stream_sources: stream::StreamSources::default(),
         stream_armed: HashSet::new(),
@@ -512,9 +512,10 @@ struct Core {
     /// idled unlocked and locked afterwards keeps the unlocked timeout
     /// instead of taking on a locked one that may be off.
     idle_fired: Option<bool>,
-    /// Per TV: lit, meaning connected and reporting its screen on. A TV
-    /// nobody can see counts as dark.
-    screen_on: HashMap<Uuid, bool>,
+    /// Per TV: lit, meaning connected, reporting its screen on and
+    /// eligible. A TV nobody can see counts as dark, and so does one the
+    /// automation leaves alone.
+    lit: HashMap<Uuid, bool>,
     /// Armed drift re-asserts: TV → deadline (one idle-timeout of grace
     /// from the drift; a deliberate remote press gets its window).
     drift_at: HashMap<Uuid, tokio::time::Instant>,
@@ -676,24 +677,31 @@ impl Core {
             .into_iter()
             .map(|tv| (tv.uuid, tv))
             .collect();
+        let mut lit_up = Vec::new();
         for (tv, info) in &fleet {
             // A panel is lit only while its TV is connected and says so: the
             // last report of a TV nobody can see is not a fact about its
             // panel. So a TV that comes back lit is a panel lighting up,
             // whatever it last said, and drifts like any other; nothing
-            // about the outage is remembered.
-            let lit = info.connected && info.is_screen_on;
-            let was = self.screen_on.insert(*tv, lit);
+            // about the outage is remembered. Eligibility is part of it,
+            // read from the same row: the keys of one TV arrive in no fixed
+            // order, and a lit TV whose meta lands last, or whose input
+            // switches to the PC, lights up when it becomes eligible.
+            let lit = info.connected && info.is_screen_on && info.eligible;
+            let was = self.lit.insert(*tv, lit);
             if lit && was != Some(true) {
-                self.arm_drift(*tv);
+                lit_up.push(*tv);
             } else if !lit {
                 // Back in compliance — cancel any pending re-assert.
                 self.drift_at.remove(tv);
             }
         }
-        self.screen_on.retain(|tv, _| fleet.contains_key(tv));
+        self.lit.retain(|tv, _| fleet.contains_key(tv));
         self.drift_at.retain(|tv, _| fleet.contains_key(tv));
         self.tvs = fleet;
+        for tv in lit_up {
+            self.arm_drift(tv);
+        }
         self.recompute_idle();
         // The fleet changed — a new TV (or a profile shift reflected in
         // its meta) can move the armed set. TV hydration can postdate a
@@ -708,17 +716,14 @@ impl Core {
     /// A panel lit itself while an idle action holds (a stray remote
     /// press at the lock screen): give it one idle-timeout of grace,
     /// then re-assert the idle action. Gated exactly like the original
-    /// dispatch — `eligible` carries the automate_when/primary-input
-    /// policy, a backgrounded session drives nothing, and a stream's gate
-    /// holds — and only dark intents re-assert.
+    /// dispatch — a lit TV is an eligible one, which carries the
+    /// automate_when/primary-input policy, a backgrounded session drives
+    /// nothing, and a stream's gate holds — and only dark intents re-assert.
     fn arm_drift(&mut self, tv: Uuid) {
         let Some(locked_when_idled) = self.idle_fired else {
             return;
         };
         if !self.is_active.load(Ordering::SeqCst) {
-            return;
-        }
-        if !self.tvs.get(&tv).is_some_and(|m| m.eligible) {
             return;
         }
         let resolved = self.resolve_for(&tv);
@@ -743,8 +748,8 @@ impl Core {
         self.drift_at.insert(tv, deadline);
     }
 
-    /// Fire due drift re-asserts: still idle, still lit, still eligible
-    /// → re-dispatch the idle action through the normal rpc rail.
+    /// Fire due drift re-asserts: still idle and still lit (so still
+    /// eligible) → re-dispatch the idle action through the normal rpc rail.
     fn reassert_due(&mut self) {
         let now = tokio::time::Instant::now();
         let due: Vec<Uuid> = self
@@ -757,8 +762,7 @@ impl Core {
             self.drift_at.remove(&tv);
             if self.idle_fired.is_none()
                 || !self.is_active.load(Ordering::SeqCst)
-                || self.screen_on.get(&tv) != Some(&true)
-                || !self.tvs.get(&tv).is_some_and(|m| m.eligible)
+                || self.lit.get(&tv) != Some(&true)
             {
                 continue;
             }

@@ -60,6 +60,26 @@ async fn rig() -> Rig {
 }
 
 async fn rig_with_store(store: Option<&Path>) -> Rig {
+    rig_dialing(store, Path::to_path_buf).await
+}
+
+/// A rig whose session reaches the daemon through a relay the test can
+/// cut. The rig's own clients dial the daemon directly, so they keep
+/// watching and driving it while the session can't.
+async fn relayed_rig() -> (Rig, tisvlay_test::Relay) {
+    let mut relay = None;
+    let rig = rig_dialing(None, |system_socket| {
+        let front = system_socket.with_file_name("relay.sock");
+        relay = Some(tisvlay_test::Relay::start(&front, system_socket));
+        front
+    })
+    .await;
+    (rig, relay.expect("the rig asks where its session dials"))
+}
+
+/// [`rig_with_store`], with the session dialing the path `dial` gives for
+/// the daemon's socket.
+async fn rig_dialing(store: Option<&Path>, dial: impl FnOnce(&Path) -> PathBuf) -> Rig {
     let dir = tisvlay_test::socket_tempdir();
     let system_socket = dir.path().join("sys.sock");
     let user_socket = dir.path().join("user.sock");
@@ -77,7 +97,7 @@ async fn rig_with_store(store: Option<&Path>) -> Rig {
     .unwrap();
     let sunshine = StaticProbe::absent();
     let stack = tisvlay_session::serve(SessionOptions {
-        system_socket: system_socket.clone(),
+        system_socket: dial(&system_socket),
         user_socket: user_socket.clone(),
         site: "t".into(),
         store: store.map(Path::to_path_buf),
@@ -2293,6 +2313,118 @@ async fn a_backgrounded_sessions_idle_window_reblanks_nothing() {
         keys::parse_tv_path(&rig.site, s.key_expr().as_str())
             .is_some_and(|(t, p)| t == tv && p == "state/power")
             && payload_json(s)["state"] == "screenoff"
+    })
+    .await;
+}
+
+/// Wait until the session resolves its idle timeouts to `want`. They are
+/// the minimums over the eligible TVs the session knows, so they also say
+/// what its fleet holds: zeros once it has no eligible TV.
+async fn wait_idle_timeouts(rig: &Rig, want: (u64, u64)) {
+    let mut watch = rig.stack.idle_timeouts.clone();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while *watch.borrow_and_update() != want {
+            watch.changed().await.expect("watch closed");
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("idle timeouts never resolved to {want:?}"));
+}
+
+/// The session loses its daemon while the desk is idle and finds the TV
+/// lit when the link is back. Its fleet starts over, so the TV's first
+/// sighting may already be lit, whatever order its keys replay in: that
+/// is a panel found lit while idle, and it goes dark after the grace.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tv_first_seen_lit_while_idle_is_reblanked() {
+    let (rig, relay) = relayed_rig().await;
+    let tv = add_tv(&rig, "Den", "mock://refound").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    create_and_assign(
+        &rig,
+        tv,
+        json!({ "name": "Refound", "locked_idle_timeout_seconds": 1 }),
+    )
+    .await;
+    rig.stack
+        .is_locked
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    drive_until(&rig, &sub, SessionEvent::IdleTimeout, tv, "screenoff").await;
+
+    // The session's link drops and it forgets the fleet; the daemon and
+    // its TV carry on, and someone lights the panel.
+    relay.cut();
+    wait_idle_timeouts(&rig, (0, 0)).await;
+    rig.mock
+        .inject_power_state("mock://refound", tisvlay_core::PowerState::Active);
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "active"
+    })
+    .await;
+
+    relay.restore();
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+}
+
+/// A TV on another input is left alone when the desk idles, lit. Switched
+/// to the PC's input while the idle action still holds, it is a panel
+/// lighting up for the session: it goes dark after the grace.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lit_tv_that_becomes_eligible_while_idle_is_blanked() {
+    use tisvlay_protocol::endpoint::{profile, tv as tv_rpc};
+
+    let rig = rig().await;
+    let tv = add_tv(&rig, "Den", "mock://eligible-late").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    create_and_assign(
+        &rig,
+        tv,
+        json!({ "name": "Eligible late", "locked_idle_timeout_seconds": 1 }),
+    )
+    .await;
+    wait_idle_timeouts(&rig, (1, 0)).await;
+
+    // The mock sits on HDMI_1; automating only on the primary, HDMI_2,
+    // gates automation off, and the session's timeouts say it saw that.
+    let system = call::<profile::Create>(
+        &rig.caller,
+        &(),
+        &body(json!({ "body": { "name": "Gated", "automate_when": "on_primary" } })),
+    )
+    .await
+    .expect("create ok")
+    .id;
+    call::<tv_rpc::SetSystemProfile>(&rig.caller, &tv, &body(json!({ "profile": system })))
+        .await
+        .expect("assign ok");
+    call::<tv_rpc::SetPrimaryInput>(&rig.caller, &tv, &body(json!({ "input": "HDMI_2" })))
+        .await
+        .expect("primary ok");
+    wait_idle_timeouts(&rig, (0, 0)).await;
+
+    // The desk idles, locked: nothing goes to the gated TV, which stays lit.
+    rig.stack
+        .is_locked
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let tap = history_sub(&rig.client, keys::session_event(&rig.site, "*")).await;
+    drive_tap(&rig, &tap, SessionEvent::IdleTimeout, "idle").await;
+
+    call::<tv_rpc::SwitchInput>(&rig.caller, &tv, &body(json!({ "input": "HDMI_2" })))
+        .await
+        .expect("switch ok");
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
     })
     .await;
 }
