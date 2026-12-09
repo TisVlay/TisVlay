@@ -2448,6 +2448,69 @@ fn walking_through_a_number_row_writes_nothing_but_a_typed_edit_still_commits() 
     assert_eq!(edits[0].0, "locked_idle_timeout_seconds");
 }
 
+/// A number row shows an inherited value until the user changes it, and
+/// writing that value back would set it as the row's own: Return in a
+/// field nobody typed into writes nothing, and neither does a step at a
+/// bound, which has nowhere to go.
+#[test]
+fn an_untouched_number_field_writes_nothing_on_return_or_at_a_bound() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    // The first row at its minimum.
+    app.global::<Profiles>()
+        .set_editor_fields(ModelRc::new(VecModel::from(vec![
+            number_field("locked_idle_timeout_seconds", 0),
+            number_field("unlocked_idle_timeout_seconds", 60),
+        ])));
+    settle();
+
+    assert!(tab_to(&app, "profiles-field-locked_idle_timeout_seconds"));
+    press(&app, Key::Return);
+    assert!(
+        edits.borrow().is_empty(),
+        "Return in an untouched field commits nothing"
+    );
+    press(&app, Key::LeftArrow);
+    assert!(
+        edits.borrow().is_empty(),
+        "a step below the minimum commits nothing"
+    );
+    // A step that changes the value still commits.
+    press(&app, Key::RightArrow);
+    assert_eq!(
+        edits.borrow().as_slice(),
+        [("locked_idle_timeout_seconds".to_string(), 5)]
+    );
+}
+
+/// Couch mode enters a number field with Return and leaves it with
+/// Return: with nothing typed in between, nothing is written.
+#[test]
+fn in_couch_mode_entering_and_leaving_a_number_field_writes_nothing() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    app.global::<Couch>().set_active(true);
+
+    // The sidebar item, the selected row, the detail's Duplicate button,
+    // then the first field row's control.
+    press(&app, Key::DownArrow);
+    press(&app, Key::RightArrow);
+    press(&app, Key::RightArrow);
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "profiles-field-locked_idle_timeout_seconds"));
+    press(&app, Key::Return);
+    assert!(
+        !app.global::<Nav>().get_value_idle(),
+        "Return entered the field"
+    );
+    press(&app, Key::Return);
+    assert!(app.global::<Nav>().get_value_idle(), "and Return left it");
+    assert!(
+        edits.borrow().is_empty(),
+        "leaving an untouched field commits nothing"
+    );
+}
+
 #[test]
 fn a_column_request_for_the_sidebar_isnt_answered_by_a_tv_list_with_no_selection() {
     i_slint_backend_testing::init_no_event_loop();
