@@ -615,6 +615,7 @@ async fn screen_drift_while_idle_reasserts_after_grace() {
     let rig = rig().await;
     let tv = add_tv(&rig, "Den", "mock://drift").await;
     let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    let tap = history_sub(&rig.client, keys::session_event(&rig.site, "*")).await;
     wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
         v["connected"] == true
     })
@@ -647,19 +648,17 @@ async fn screen_drift_while_idle_reasserts_after_grace() {
         .store(true, std::sync::atomic::Ordering::SeqCst);
     drive_until(&rig, &sub, SessionEvent::IdleTimeout, tv, "screenoff").await;
 
-    // The couch press: the panel lights itself, no desktop activity.
-    rig.mock
-        .inject_power_state("mock://drift", tisvlay_core::PowerState::Active);
-    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
-        v["state"] == "active"
-    })
-    .await;
-
-    // One grace period later the idle action re-asserts and the panel
-    // goes dark again — with no further session event.
-    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
-        v["state"] == "screenoff"
-    })
+    // The couch press: the panel lights itself, no desktop activity. One
+    // grace period later the idle action re-asserts and the panel goes
+    // dark again, with no further session event.
+    lit_panel_reblanks_after_the_grace(
+        &rig,
+        &sub,
+        &tap,
+        tv,
+        "mock://drift",
+        Duration::from_secs(1),
+    )
     .await;
 }
 
@@ -2613,6 +2612,53 @@ async fn a_backgrounded_sessions_idle_window_reblanks_nothing() {
     .await;
 }
 
+/// Wait until the daemon holds nothing for the idle timeouts' screen-offs:
+/// no idle timeout has reached the core for a whole window, which the
+/// daemon's check of the last blank fits in. Each timeout on the way
+/// starts the window over, one a re-drive sent late included.
+async fn idle_blanks_settled(rig: &Rig, tap: &Sub) {
+    const WINDOW: Duration = Duration::from_millis(800);
+    let idle_key = keys::session_event(&rig.site, "idle");
+    let mut quiet_until = tokio::time::Instant::now() + WINDOW;
+    while let Ok(Ok(sample)) = tokio::time::timeout_at(quiet_until, tap.recv_async()).await {
+        if sample.key_expr().as_str() == idle_key {
+            quiet_until = tokio::time::Instant::now() + WINDOW;
+        }
+    }
+}
+
+/// The panel at `address` lights itself on an idle desk, with no desktop
+/// activity, and goes dark again once `grace` has run. The daemon has
+/// settled first, so a blank of its own (the retry of a screen-off it was
+/// still checking) can't stand in for the session's re-assert, and the
+/// blank may not come sooner than the grace, as such a retry would.
+async fn lit_panel_reblanks_after_the_grace(
+    rig: &Rig,
+    sub: &Sub,
+    tap: &Sub,
+    tv: Uuid,
+    address: &str,
+    grace: Duration,
+) {
+    idle_blanks_settled(rig, tap).await;
+    let lit_at = tokio::time::Instant::now();
+    rig.mock
+        .inject_power_state(address, tisvlay_core::PowerState::Active);
+    wait_tv_state(sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "active"
+    })
+    .await;
+    wait_tv_state(sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+    assert!(
+        lit_at.elapsed() >= grace,
+        "the panel went dark {:?} after it lit, inside the grace: not the session's re-assert",
+        lit_at.elapsed()
+    );
+}
+
 /// Wait until the session resolves its idle timeouts to `want`. They are
 /// the minimums over the eligible TVs the session knows, so they also say
 /// what its fleet holds: zeros once it has no eligible TV.
@@ -2855,15 +2901,14 @@ async fn a_lock_on_an_idle_desk_still_idles() {
     }
 
     // The panel lights itself; one grace period later it is dark again.
-    rig.mock
-        .inject_power_state("mock://idle-lock", tisvlay_core::PowerState::Active);
-    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
-        v["state"] == "active"
-    })
-    .await;
-    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
-        v["state"] == "screenoff"
-    })
+    lit_panel_reblanks_after_the_grace(
+        &rig,
+        &sub,
+        &tap,
+        tv,
+        "mock://idle-lock",
+        Duration::from_secs(1),
+    )
     .await;
 }
 
