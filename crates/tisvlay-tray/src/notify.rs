@@ -29,13 +29,36 @@ pub use tisvlay_protocol::rpc::NotificationSettings;
 
 /// On-disk wrapper for the settings file: the schema version tag rides
 /// the persisted form only, never the wire body. Absence *defines*
-/// version 1; migration logic waits until a v2 exists.
+/// version 1; migration logic waits until a v2 exists. Written whole, and
+/// read through [`SettingsFile`].
 #[derive(Serialize, Deserialize)]
+#[serde(from = "SettingsFile")]
 struct PersistedSettings {
-    #[serde(default = "schema_v1")]
     version: u32,
     #[serde(flatten)]
     settings: NotificationSettings,
+}
+
+/// The settings file as read. A switch the file leaves out is at its
+/// default, so a hand edit may hold only what it changes, and a file
+/// written before a switch existed still reads. The switches are the
+/// update rpc's patch type for its optional fields, applied here over the
+/// defaults and never over the live settings: deleting a line resets it.
+#[derive(Deserialize)]
+struct SettingsFile {
+    #[serde(default = "schema_v1")]
+    version: u32,
+    #[serde(flatten)]
+    switches: rpc::NotificationSettingsPatch,
+}
+
+impl From<SettingsFile> for PersistedSettings {
+    fn from(file: SettingsFile) -> Self {
+        Self {
+            version: file.version,
+            settings: NotificationSettings::default().merged_with(&file.switches),
+        }
+    }
 }
 
 fn schema_v1() -> u32 {

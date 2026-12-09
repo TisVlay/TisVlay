@@ -4,18 +4,33 @@
 use std::time::Duration;
 
 use tisvlay::{NotificationSettingsPatch, TrayClient};
-use tisvlay_tray::notify::{Notifier, load_settings, serve_settings};
+use tisvlay_tray::notify::{NotificationSettings, Notifier, Toast, load_settings, serve_settings};
 
-#[tokio::test(flavor = "multi_thread")]
-async fn settings_round_trip_and_persistence() {
+/// A daemon, a session service and a headless stand-in for the tray's
+/// settings service, on sockets of their own.
+struct Rig {
+    dir: tempfile::TempDir,
+    config_path: std::path::PathBuf,
+    client: TrayClient,
+    toasts: tokio::sync::mpsc::UnboundedReceiver<Toast>,
+    _daemon: tisvlay_daemon::Stack,
+    _session: tisvlay_session::SessionStack,
+}
+
+/// Start the rig, with `file` as its `tray.toml` when given, and wait for
+/// a client to see the tray.
+async fn rig(file: Option<&str>) -> Rig {
     let dir = tisvlay_test::socket_tempdir();
     let system_socket = dir.path().join("sys.sock");
     let user_socket = dir.path().join("user.sock");
     let config_path = dir.path().join("tray.toml");
+    if let Some(file) = file {
+        std::fs::write(&config_path, file).expect("the rig writes its tray.toml");
+    }
     // The session service owns the user-socket listener the tray's
     // client link and the SDK both route through.
     let (connector, discovery, _handle) = tisvlay_mock::new_test_parts();
-    let _daemon = tisvlay_daemon::serve(
+    let daemon = tisvlay_daemon::serve(
         &system_socket,
         "t",
         vec![
@@ -25,8 +40,8 @@ async fn settings_round_trip_and_persistence() {
         None,
     )
     .await
-    .unwrap();
-    let _session = tisvlay_session::serve(tisvlay_session::SessionOptions {
+    .expect("the rig's daemon starts");
+    let session = tisvlay_session::serve(tisvlay_session::SessionOptions {
         system_socket: system_socket.clone(),
         user_socket: user_socket.clone(),
         site: "t".into(),
@@ -34,14 +49,18 @@ async fn settings_round_trip_and_persistence() {
         sunshine: tisvlay_session::sunshine::StaticProbe::absent(),
     })
     .await
-    .unwrap();
+    .expect("the rig's session service starts");
 
     // Headless stand-in for the tray process: its resilient user link +
     // the settings service (no ksni needed).
-    let tray_link = zenoh::open(tisvlay_protocol::bootstrap::client_config(&user_socket).unwrap())
-        .await
-        .unwrap();
-    let (notifier, mut toasts) = Notifier::capturing(load_settings(&config_path).unwrap());
+    let tray_link = zenoh::open(
+        tisvlay_protocol::bootstrap::client_config(&user_socket)
+            .expect("a client config for the user socket"),
+    )
+    .await
+    .expect("the tray's link opens");
+    let (notifier, toasts) =
+        Notifier::capturing(load_settings(&config_path).expect("the rig's tray.toml loads"));
     let service = tokio::spawn(serve_settings(
         tray_link,
         "t".into(),
@@ -49,7 +68,9 @@ async fn settings_round_trip_and_persistence() {
         notifier,
     ));
 
-    let client = TrayClient::connect(&user_socket, "t").await.unwrap();
+    let client = TrayClient::connect(&user_socket, "t")
+        .await
+        .expect("a tray client connects");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while !client.is_available() {
         assert!(
@@ -63,6 +84,73 @@ async fn settings_round_trip_and_persistence() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    Rig {
+        dir,
+        config_path,
+        client,
+        toasts,
+        _daemon: daemon,
+        _session: session,
+    }
+}
+
+/// A switch the file leaves out is on: a hand edit holding one line loads
+/// and reloads over the defaults, and the next change writes the file
+/// whole without taking the edit for one nobody reloaded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_left_out_of_the_file_is_on() {
+    let Rig {
+        dir,
+        config_path,
+        client,
+        ..
+    } = &rig(Some("tv_wake = false\n")).await;
+    let settings = client.notification_settings_status().await.unwrap();
+    assert!(!settings.tv_wake);
+    assert!(settings.tv_connection && settings.tv_pairing && settings.daemon_offline);
+
+    // A reload reads the file over the defaults, not over what is live:
+    // the line that went is on again.
+    std::fs::write(config_path, "tv_pairing = false\n").unwrap();
+    assert!(client.reload_config().await.unwrap().changed);
+    let settings = client.notification_settings_status().await.unwrap();
+    assert!(settings.tv_wake && !settings.tv_pairing);
+
+    client
+        .update_notification_settings(NotificationSettingsPatch {
+            daemon_offline: Some(false),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(!dir.path().join("tray.toml.edited").exists());
+    let written = std::fs::read_to_string(config_path).unwrap();
+    assert!(written.contains("tv_wake = true"), "{written}");
+    let on_disk = load_settings(config_path).unwrap();
+    assert!(!on_disk.tv_pairing && !on_disk.daemon_offline && on_disk.tv_wake);
+}
+
+/// The sample file in the docs is the defaults, switch for switch.
+#[test]
+fn the_sample_file_holds_the_defaults() {
+    let sample = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/configs/tray.toml");
+    let text = std::fs::read_to_string(sample).unwrap();
+    let written: toml::Table = toml::from_str(&text).unwrap();
+    let defaults = toml::Table::try_from(NotificationSettings::default()).unwrap();
+    assert_eq!(written, defaults);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_round_trip_and_persistence() {
+    let mut rig = rig(None).await;
+    let Rig {
+        dir,
+        config_path,
+        client,
+        toasts,
+        ..
+    } = &mut rig;
+    let config_path = config_path.as_path();
     let settings = client.notification_settings_status().await.unwrap();
     assert!(settings.tv_wake, "factory default on");
     // A fresh install has no file yet, and nothing to reload.
@@ -92,15 +180,15 @@ async fn settings_round_trip_and_persistence() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let on_disk = load_settings(&config_path).unwrap();
+    let on_disk = load_settings(config_path).unwrap();
     assert!(!on_disk.tv_wake && on_disk.tv_pairing);
 
     // A hand edit of the file applies on reload; with nothing new, a
     // second reload changes nothing; a missing file is refused.
-    let edited = std::fs::read_to_string(&config_path)
+    let edited = std::fs::read_to_string(config_path)
         .unwrap()
         .replace("tv_pairing = true", "tv_pairing = false");
-    std::fs::write(&config_path, edited).unwrap();
+    std::fs::write(config_path, edited).unwrap();
     assert!(client.reload_config().await.unwrap().changed);
     assert!(
         !client
@@ -110,8 +198,8 @@ async fn settings_round_trip_and_persistence() {
             .tv_pairing
     );
     assert!(!client.reload_config().await.unwrap().changed);
-    let kept = std::fs::read_to_string(&config_path).unwrap();
-    std::fs::remove_file(&config_path).unwrap();
+    let kept = std::fs::read_to_string(config_path).unwrap();
+    std::fs::remove_file(config_path).unwrap();
     let err = client
         .reload_config()
         .await
@@ -126,14 +214,14 @@ async fn settings_round_trip_and_persistence() {
         ),
         "{err}"
     );
-    std::fs::write(&config_path, kept).unwrap();
+    std::fs::write(config_path, kept).unwrap();
 
     // A hand edit nobody reloaded is kept aside, not overwritten, when
     // the next settings change is written.
-    let unreloaded = std::fs::read_to_string(&config_path)
+    let unreloaded = std::fs::read_to_string(config_path)
         .unwrap()
         .replace("tv_connection = true", "tv_connection = false");
-    std::fs::write(&config_path, &unreloaded).unwrap();
+    std::fs::write(config_path, &unreloaded).unwrap();
     client
         .update_notification_settings(NotificationSettingsPatch {
             daemon_offline: Some(false),
@@ -145,7 +233,7 @@ async fn settings_round_trip_and_persistence() {
         std::fs::read_to_string(dir.path().join("tray.toml.edited")).unwrap(),
         unreloaded
     );
-    let on_disk = load_settings(&config_path).unwrap();
+    let on_disk = load_settings(config_path).unwrap();
     assert!(on_disk.tv_connection && !on_disk.daemon_offline);
 
     // The test toast rpc acks and queues the toast (bypassing the category
