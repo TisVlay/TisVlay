@@ -287,7 +287,9 @@ impl Tray for TvTray {
                         Some(words) => format!("{} ({words})", tv.name),
                         None => tv.name.clone(),
                     };
-                    if !tv.connected {
+                    // Off as the menu has it: a TV reachable in standby
+                    // is connected, and no more on than one that isn't.
+                    if !(tv.connected && tv.is_on) {
                         let state = match tv.waiting_for {
                             Some(payload::LinkWait::Device) => "waiting for its adapter",
                             Some(payload::LinkWait::Network) => "waiting for the network",
@@ -1174,6 +1176,16 @@ mod tests {
             "Office:\n  volume 42 (muted)\n► backlight 50\nBedroom\n  off"
         );
 
+        // A TV reachable in standby is off like one that isn't reachable,
+        // whatever levels it last reported.
+        let mut standby = tv("Lounge", false, true, true);
+        standby.volume = Some(20);
+        standby.backlight = Some(50);
+        standby.automation = payload::Automation::Automated;
+        let mut tray = tray_with(&[(Uuid::from_u128(4), standby)]);
+        tray.view.daemon_alive = true;
+        assert_eq!(tray.tool_tip().description, "Lounge\n  off");
+
         // A TV known to be missing its adapter says so instead of "off".
         let waiting = TvView {
             name: "Den".into(),
@@ -1344,7 +1356,9 @@ mod tests {
             );
         }
         let id = Uuid::from_u128(1);
-        let mut tray = tray_with(&[(id, automation_tv("Den", Automation::Automated, false))]);
+        let mut on = automation_tv("Den", Automation::Automated, false);
+        on.is_on = true;
+        let mut tray = tray_with(&[(id, on)]);
         tray.view.daemon_alive = true;
         assert!(tray.tool_tip().description.starts_with("Den:"));
     }
