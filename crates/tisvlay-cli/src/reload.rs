@@ -30,11 +30,14 @@ pub(crate) async fn reload(
             Ok(None) => reload_outcome(caller.call::<manager::Reload>(&(), &()).await),
         },
     };
-    let user_socket =
-        user_socket.unwrap_or_else(tisvlay_protocol::bootstrap::default_session_socket_path);
-    let user = match zenoh::open(tisvlay_protocol::bootstrap::client_config(&user_socket)?).await {
-        Ok(user) => Some(Caller::new(user, site)),
-        Err(_) => None,
+    // With no flag and no runtime directory there is no user socket to
+    // dial, which reads as the services behind it not running.
+    let user = match user_socket.or_else(tisvlay_protocol::bootstrap::default_session_socket_path) {
+        Some(user_socket) => zenoh::open(tisvlay_protocol::bootstrap::client_config(&user_socket)?)
+            .await
+            .ok()
+            .map(|user| Caller::new(user, site)),
+        None => None,
     };
     let (session, tray) = match &user {
         Some(user) => (

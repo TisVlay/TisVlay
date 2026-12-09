@@ -31,7 +31,8 @@ pub use error::{BoxError, Error, Result, Service};
 /// The default socket paths a client connects to: the daemon's
 /// (`DaemonClient::connect`) and the per-user session service's, which
 /// the tray's settings service shares (`SessionClient::connect`,
-/// `TrayClient::connect`).
+/// `TrayClient::connect`). The per-user one is `None` with no runtime
+/// directory (`XDG_RUNTIME_DIR` unset).
 pub use tisvlay_protocol::bootstrap::{default_connect_socket_path, default_session_socket_path};
 pub use tisvlay_protocol::error::ErrorCode;
 pub use tisvlay_protocol::payload::{

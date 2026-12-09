@@ -20,7 +20,7 @@ mod tvs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{CommandFactory, Parser};
 use clap_complete::CompleteEnv;
 use tisvlay_cli::{Cli, Command, ProfileScope, Service};
@@ -269,8 +269,12 @@ async fn open_client(socket: &Path) -> Result<Session> {
 
 /// Open the session service's user socket and check its release.
 async fn open_user(user_socket: Option<PathBuf>, site: &str) -> Result<(Session, Caller)> {
-    let user_socket =
-        user_socket.unwrap_or_else(tisvlay_protocol::bootstrap::default_session_socket_path);
+    let user_socket = user_socket
+        .or_else(tisvlay_protocol::bootstrap::default_session_socket_path)
+        .context(
+            "XDG_RUNTIME_DIR isn't set, so there is no default session-service socket: \
+             pass --user-socket",
+        )?;
     let user = zenoh::open(tisvlay_protocol::bootstrap::client_config(&user_socket)?)
         .await
         .map_err(|e| {

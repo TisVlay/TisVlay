@@ -90,8 +90,8 @@ A TV setting or state reads when its value is left out and sets when it's given:
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — Daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
-* `--user-socket <USER_SOCKET>` — Session-service user socket for the `profile user`, `user-profile`, `stream` and `reload` verbs (default: $XDG_RUNTIME_DIR/tisvlay/session.sock)
+* `--socket <SOCKET>` — Daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
+* `--user-socket <USER_SOCKET>` — Session-service user socket for the `profile user`, `user-profile`, `stream` and `reload` verbs (default: $XDG_RUNTIME_DIR/tisvlay/session.sock; none when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions; leave it unless you run more than one daemon
 
   Default value: `main`
@@ -689,7 +689,7 @@ The system daemon: owns the TVs and the system socket
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — Unix socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock)
+* `--socket <SOCKET>` — Unix socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock; required when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`
@@ -719,8 +719,8 @@ The per-user session service: user profiles, lock, idle and stream handling, on 
 
 ###### **Options:**
 
-* `--system-socket <SYSTEM_SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
-* `--user-socket <USER_SOCKET>` — Per-user socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock)
+* `--system-socket <SYSTEM_SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
+* `--user-socket <USER_SOCKET>` — Per-user socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock; required when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`
@@ -740,8 +740,8 @@ The system tray
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
-* `--user-socket <USER_SOCKET>` — Session-service user socket (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock). Missing socket just hides user profiles
+* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
+* `--user-socket <USER_SOCKET>` — Session-service user socket (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock; none when XDG_RUNTIME_DIR is unset). Missing socket just hides user profiles
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`
@@ -757,7 +757,7 @@ The login-screen idle client, run inside the greeter session
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
+* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`

@@ -54,6 +54,8 @@ tisvlay mute <id> --toggle    # flip mute, printing what was sent: on
 
 Read commands take `--json` for machine-readable output, and `tisvlay watch` streams every change without polling, so a script can react to state instead of polling for it. The app and the tray use the same interface, so anything they show is scriptable.
 
+A command started outside your login session (from `sudo`, a cron job, or another program's hook) may run without the `XDG_RUNTIME_DIR` variable, which is where your own session's sockets live. It then talks only to the installed service, and the commands that talk to your session service fail until you pass `--user-socket`; `tisvlay reload` reports the session service and the tray as not running.
+
 ## Tab completion
 
 Tab completion ships for bash, zsh, and fish (installed by the packages; see [Installation](../getting-started/installation.md)). It's live: `<TAB>` completes not just commands and flags but TV UUIDs, profile UUIDs, and vendor ids, queried from the running service and annotated with their names, so you never type a UUID by hand.

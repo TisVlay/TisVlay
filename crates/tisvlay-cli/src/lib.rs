@@ -36,13 +36,15 @@ use zenoh_ext::{AdvancedSubscriberBuilderExt, HistoryConfig};
 )]
 pub struct Cli {
     /// Daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock,
-    /// falling back to the packaged /run/tisvlay/zenoh.sock).
+    /// falling back to the packaged /run/tisvlay/zenoh.sock, the only
+    /// default when XDG_RUNTIME_DIR is unset).
     #[arg(long)]
     pub socket: Option<PathBuf>,
 
     /// Session-service user socket for the `profile user`, `user-profile`,
     /// `stream` and `reload` verbs (default:
-    /// $XDG_RUNTIME_DIR/tisvlay/session.sock).
+    /// $XDG_RUNTIME_DIR/tisvlay/session.sock; none when XDG_RUNTIME_DIR is
+    /// unset).
     #[arg(long)]
     pub user_socket: Option<PathBuf>,
 
@@ -568,8 +570,11 @@ fn system_profile_candidates() -> Vec<CompletionCandidate> {
 }
 
 fn user_profile_candidates() -> Vec<CompletionCandidate> {
+    let Some(user_socket) = tisvlay_protocol::bootstrap::default_session_socket_path() else {
+        return Vec::new();
+    };
     blocking_candidates(collect_catalog_candidates(
-        &tisvlay_protocol::bootstrap::default_session_socket_path(),
+        &user_socket,
         &keys::user_profile_wild("main"),
     ))
 }

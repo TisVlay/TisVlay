@@ -434,12 +434,15 @@ impl Reconcilers {
 #[derive(Parser, Debug)]
 #[command(name = "tisvlay-gui", version, about)]
 struct Args {
-    /// System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock).
+    /// System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock,
+    /// falling back to the packaged /run/tisvlay/zenoh.sock, the only
+    /// default when XDG_RUNTIME_DIR is unset).
     #[arg(long)]
     socket: Option<std::path::PathBuf>,
 
     /// Session-service user socket (default: $XDG_RUNTIME_DIR/tisvlay/
-    /// session.sock). Missing socket hides user profiles.
+    /// session.sock; none when XDG_RUNTIME_DIR is unset). Missing socket
+    /// hides user profiles.
     #[arg(long)]
     user_socket: Option<std::path::PathBuf>,
 
@@ -453,7 +456,9 @@ struct Args {
 #[derive(Debug)]
 pub(crate) struct Endpoints {
     pub(crate) system_socket: std::path::PathBuf,
-    pub(crate) user_socket: std::path::PathBuf,
+    /// `None` with no flag and no runtime directory: the window then
+    /// runs without its session and tray clients.
+    pub(crate) user_socket: Option<std::path::PathBuf>,
     pub(crate) site: String,
 }
 
@@ -491,7 +496,7 @@ pub fn run() -> Result<()> {
         user_socket: args
             .user_socket
             .clone()
-            .unwrap_or_else(tisvlay_protocol::bootstrap::default_session_socket_path),
+            .or_else(tisvlay_protocol::bootstrap::default_session_socket_path),
         site: args.site,
     });
     info!("tisvlay-gui starting");
@@ -711,37 +716,47 @@ pub fn run() -> Result<()> {
             .context("Failed to create daemon client")?;
         let daemon = Arc::new(daemon);
 
-        // Built unconditionally: the link dials in the background and
-        // liveliness events drive availability, so no start order is
-        // assumed (root parity via NameOwnerChanged-equivalent). A
-        // connect fails only when the client itself can't be set up, and
-        // the window then runs without it to the end, looking as it does
-        // with the service stopped: the log is what tells the two apart.
-        let session: Arc<RwLock<Option<SessionClient>>> = Arc::new(RwLock::new(
-            SessionClient::connect(&endpoints.user_socket, &endpoints.site)
-                .await
-                .inspect_err(|error| {
-                    warn!(
-                        error = %error_text(error),
-                        socket = %endpoints.user_socket.display(),
-                        "no session client for this run"
-                    );
-                })
-                .ok(),
-        ));
-
-        let tray: Arc<RwLock<Option<TrayClient>>> = Arc::new(RwLock::new(
-            TrayClient::connect(&endpoints.user_socket, &endpoints.site)
-                .await
-                .inspect_err(|error| {
-                    warn!(
-                        error = %error_text(error),
-                        socket = %endpoints.user_socket.display(),
-                        "no tray client for this run"
-                    );
-                })
-                .ok(),
-        ));
+        // Built whether or not the services are up: the link dials in
+        // the background and liveliness events drive availability, so no
+        // start order is assumed (root parity via
+        // NameOwnerChanged-equivalent). A connect fails only when the
+        // client itself can't be set up, and with no user socket there is
+        // nothing to connect to. Either way the window runs without the
+        // client to the end, looking as it does with the service stopped:
+        // the log is what tells them apart.
+        let (session, tray) = match &endpoints.user_socket {
+            Some(user_socket) => (
+                SessionClient::connect(user_socket, &endpoints.site)
+                    .await
+                    .inspect_err(|error| {
+                        warn!(
+                            error = %error_text(error),
+                            socket = %user_socket.display(),
+                            "no session client for this run"
+                        );
+                    })
+                    .ok(),
+                TrayClient::connect(user_socket, &endpoints.site)
+                    .await
+                    .inspect_err(|error| {
+                        warn!(
+                            error = %error_text(error),
+                            socket = %user_socket.display(),
+                            "no tray client for this run"
+                        );
+                    })
+                    .ok(),
+            ),
+            None => {
+                warn!(
+                    "no user socket: XDG_RUNTIME_DIR isn't set and --user-socket wasn't passed; \
+                     no session or tray client for this run"
+                );
+                (None, None)
+            }
+        };
+        let session: Arc<RwLock<Option<SessionClient>>> = Arc::new(RwLock::new(session));
+        let tray: Arc<RwLock<Option<TrayClient>>> = Arc::new(RwLock::new(tray));
 
         anyhow::Ok((daemon, session, tray))
     })?;
@@ -3492,7 +3507,7 @@ mod tests {
         .unwrap();
         ENDPOINTS.get_or_init(|| Endpoints {
             system_socket: socket.clone(),
-            user_socket: directory.path().join("session.sock"),
+            user_socket: Some(directory.path().join("session.sock")),
             site: "main".into(),
         });
         let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
@@ -4311,7 +4326,7 @@ mod tests {
         .unwrap();
         ENDPOINTS.get_or_init(|| Endpoints {
             system_socket: socket.clone(),
-            user_socket: user_socket.clone(),
+            user_socket: Some(user_socket.clone()),
             site: "main".into(),
         });
         let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
@@ -4624,7 +4639,7 @@ mod tests {
         .unwrap();
         ENDPOINTS.get_or_init(|| Endpoints {
             system_socket: socket.clone(),
-            user_socket: directory.path().join("session.sock"),
+            user_socket: Some(directory.path().join("session.sock")),
             site: "main".into(),
         });
         let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());

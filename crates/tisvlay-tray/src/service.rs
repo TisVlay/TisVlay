@@ -7,12 +7,14 @@ use std::path::PathBuf;
 #[derive(clap::Args, Debug)]
 pub struct Args {
     /// System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock,
-    /// falling back to the packaged /run/tisvlay/zenoh.sock).
+    /// falling back to the packaged /run/tisvlay/zenoh.sock, the only
+    /// default when XDG_RUNTIME_DIR is unset).
     #[arg(long)]
     socket: Option<PathBuf>,
 
     /// Session-service user socket (default: $XDG_RUNTIME_DIR/tisvlay/
-    /// session.sock). Missing socket just hides user profiles.
+    /// session.sock; none when XDG_RUNTIME_DIR is unset). Missing socket
+    /// just hides user profiles.
     #[arg(long)]
     user_socket: Option<PathBuf>,
 
@@ -46,7 +48,7 @@ async fn run_tray(args: Args) -> anyhow::Result<()> {
         system_socket: args
             .socket
             .unwrap_or_else(tisvlay_protocol::bootstrap::default_connect_socket_path),
-        user_socket: args.user_socket.unwrap_or_else(crate::default_user_socket),
+        user_socket: args.user_socket.or_else(crate::default_user_socket),
         site: args.site,
         config: args
             .config

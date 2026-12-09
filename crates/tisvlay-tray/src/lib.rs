@@ -8,7 +8,7 @@ pub mod service;
 pub mod state;
 pub mod tray;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -77,9 +77,11 @@ impl std::fmt::Debug for Reconcilers {
 #[derive(Debug)]
 pub struct TrayOptions {
     pub system_socket: PathBuf,
-    /// The session service's socket; absent or unreachable = no user
-    /// profiles in the menu this run.
-    pub user_socket: PathBuf,
+    /// The session service's socket. Unreachable = no user profiles in
+    /// the menu until it answers; `None` (no flag and no runtime
+    /// directory) = none this run, nor the settings service and the
+    /// composed icons, which both live there.
+    pub user_socket: Option<PathBuf>,
     pub site: String,
     /// The tray's own file — notification settings (tray.toml).
     pub config: PathBuf,
@@ -101,16 +103,25 @@ pub async fn run(options: TrayOptions) -> Result<()> {
     })?;
     // Background-retry link: the session service may start (or restart)
     // any time; user keys hydrate whenever it appears.
-    let user = match bootstrap::client_config_resilient(&options.user_socket) {
-        Ok(config) => match zenoh::open(config).await {
-            Ok(session) => Some(session),
+    let user = match &options.user_socket {
+        Some(user_socket) => match bootstrap::client_config_resilient(user_socket) {
+            Ok(config) => match zenoh::open(config).await {
+                Ok(session) => Some(session),
+                Err(e) => {
+                    warn!(%e, "user socket session failed; user profiles hidden");
+                    None
+                }
+            },
             Err(e) => {
-                warn!(%e, "user socket session failed; user profiles hidden");
+                warn!(%e, "user socket config failed");
                 None
             }
         },
-        Err(e) => {
-            warn!(%e, "user socket config failed");
+        None => {
+            warn!(
+                "no user socket: XDG_RUNTIME_DIR isn't set and --user-socket wasn't passed; \
+                 user profiles hidden, settings service and composed icons off"
+            );
             None
         }
     };
@@ -127,12 +138,11 @@ pub async fn run(options: TrayOptions) -> Result<()> {
     // retry loop, re-serving after every hub restart. It's independent of
     // the tray icon, so it starts first: the GUI reaches the tray over the
     // user socket even where the desktop has no StatusNotifier host.
-    tokio::spawn({
-        let user_socket = options.user_socket.clone();
+    if let Some(user_socket) = options.user_socket.clone() {
         let site = options.site.clone();
         let config = options.config.clone();
         let notifier = notifier.clone();
-        async move {
+        tokio::spawn(async move {
             loop {
                 match bootstrap::client_config(&user_socket) {
                     Ok(link_config) => match zenoh::open(link_config).await {
@@ -157,8 +167,8 @@ pub async fn run(options: TrayOptions) -> Result<()> {
                 }
                 tokio::time::sleep(Duration::from_secs(3)).await;
             }
-        }
-    });
+        });
+    }
 
     // Tray icon. `assume_sni_available(true)` keeps a missing StatusNotifier
     // host — vanilla GNOME with no AppIndicator extension — from failing the
@@ -170,7 +180,7 @@ pub async fn run(options: TrayOptions) -> Result<()> {
     let mut tray = TvTray::new(cmd_tx, Arc::clone(&open_gui_pending));
     // Beside the user socket, in the user's own runtime directory: a
     // desktop reads the icons from there by the path the tray names.
-    if let Some(beside) = options.user_socket.parent() {
+    if let Some(beside) = options.user_socket.as_deref().and_then(Path::parent) {
         tray.compose_icons(&beside.join("tray-icons"));
     }
     let handle = match tray.assume_sni_available(true).spawn().await {
@@ -561,8 +571,9 @@ fn logged(action: &str, outcome: tisvlay::Result<()>) {
     }
 }
 
-/// Default session-service socket, shared shape with `tisvlay-session`.
-pub fn default_user_socket() -> PathBuf {
+/// Default session-service socket, shared shape with `tisvlay-session`:
+/// `None` with no runtime directory.
+pub fn default_user_socket() -> Option<PathBuf> {
     bootstrap::default_session_socket_path()
 }
 
@@ -715,9 +726,7 @@ mod orchestration_tests {
 
     /// A daemon with the mock backend on `socket`, and a client that has
     /// heard it is there.
-    async fn daemon_and_client(
-        socket: &std::path::Path,
-    ) -> (tisvlay_daemon::Stack, tisvlay::DaemonClient) {
+    async fn daemon_and_client(socket: &Path) -> (tisvlay_daemon::Stack, tisvlay::DaemonClient) {
         let (connector, discovery, _mock) = tisvlay_mock::new_test_parts();
         let stack = tisvlay_daemon::serve(
             socket,
