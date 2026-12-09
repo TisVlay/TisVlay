@@ -72,6 +72,13 @@ fn fresh(at: SystemTime, now: SystemTime) -> bool {
         .is_ok_and(|age| age > TV_EVENT_MAX_AGE)
 }
 
+/// When a drifted panel's grace of `grace` seconds ends, or `None` for one
+/// that never does: the grace is a profile's idle timeout, any `u64`, and
+/// one past the clock's range can't be added to an instant.
+fn grace_end(grace: u64) -> Option<tokio::time::Instant> {
+    tokio::time::Instant::now().checked_add(Duration::from_secs(grace))
+}
+
 /// A session-scoped desktop event, from whichever adapter saw it
 /// (logind `LockedHint`, wayland/Mutter idle, or a test driver).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -729,9 +736,11 @@ impl Core {
         if grace == 0 {
             return;
         }
+        let Some(deadline) = grace_end(grace) else {
+            return;
+        };
         debug!(%tv, grace, "screen drift while idle; re-assert armed");
-        self.drift_at
-            .insert(tv, tokio::time::Instant::now() + Duration::from_secs(grace));
+        self.drift_at.insert(tv, deadline);
     }
 
     /// Fire due drift re-asserts: still idle, still lit, still eligible
@@ -1932,7 +1941,7 @@ fn lock_wake_policy(
 mod tests {
     use super::{
         LOCK_WAKE_TAG, LOCKED_IDLE_TAG, OwedResume, TV_EVENT_MAX_AGE, UNLOCKED_IDLE_TAG,
-        eager_refresh_applies, fresh, idle_dispatch, lock_wake_policy,
+        eager_refresh_applies, fresh, grace_end, idle_dispatch, lock_wake_policy,
     };
     use crate::SessionEvent;
     use std::time::{Duration, SystemTime};
@@ -1950,6 +1959,15 @@ mod tests {
             now
         ));
         assert!(fresh(now + Duration::from_secs(1), now), "clock skew");
+    }
+
+    /// A grace the clock can't reach has no end, so it arms no drift,
+    /// where adding it to the clock would panic and take the core loop down.
+    #[test]
+    fn a_grace_past_the_clocks_range_has_no_end() {
+        assert!(grace_end(60).is_some());
+        assert!(grace_end(u64::MAX).is_none());
+        assert!(grace_end(u64::try_from(i64::MAX).unwrap()).is_none());
     }
 
     #[test]
