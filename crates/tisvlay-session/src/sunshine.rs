@@ -456,15 +456,17 @@ mod tests {
     }
 
     #[test]
-    fn a_steady_level_reports_only_on_change() {
-        // First BUSY arms; a second BUSY is a no-op — no needless channel
-        // traffic to the aggregator.
+    fn decide_marks_only_a_change_of_level() {
+        // First BUSY arms; a second BUSY marks no change. The mark is for
+        // the log: the poll sends the level on every definite tick (see
+        // `run`), which is what arms a source again after the eager pull
+        // cleared it.
         let (armed, first) = decide(false, Observation::Busy);
         assert!(first.is_some());
         let (armed, second) = decide(armed, Observation::Busy);
         assert!(armed);
         assert!(second.is_none());
-        // A steady FREE while already disarmed likewise stays silent.
+        // A steady FREE while already disarmed likewise marks none.
         assert_eq!(decide(false, Observation::Free), (false, None));
     }
 
