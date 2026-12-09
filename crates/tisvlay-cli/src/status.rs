@@ -11,12 +11,37 @@ use tisvlay_protocol::endpoint::manager;
 use tisvlay_protocol::keys;
 use zenoh::Session;
 
+use crate::OpenError;
+
+/// Why the daemon isn't alive, as `--json` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reason {
+    /// The caller may not use the daemon's socket.
+    NoAccess,
+    /// Nothing answered at the socket.
+    Unreachable,
+    /// The socket answered, without a daemon announcing itself for the
+    /// site.
+    NoToken,
+}
+
+impl Reason {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::NoAccess => "no-access",
+            Self::Unreachable => "unreachable",
+            Self::NoToken => "no-token",
+        }
+    }
+}
+
 /// Report the daemon over `daemon`, the outcome of opening its socket. A
 /// socket that didn't open is a daemon that isn't alive: `--json` prints
-/// that like any other answer, and the plain form fails with the open's
-/// own error, which says whether the daemon is down or access is missing.
+/// that like any other answer, with the open's reason as `reason`, and the
+/// plain form fails with the open's own error, which says whether the
+/// daemon is down or access is missing.
 pub(crate) async fn status(
-    daemon: Result<Session>,
+    daemon: Result<Session, OpenError>,
     site: &str,
     socket: &Path,
     json_out: bool,
@@ -32,6 +57,12 @@ pub(crate) async fn status(
             matches!(replies.recv_async().await, Ok(reply) if reply.result().is_ok())
         }
         Err(_) => false,
+    };
+    let reason = match &daemon {
+        _ if alive => None,
+        Ok(_) => Some(Reason::NoToken),
+        Err(OpenError::NoAccess) => Some(Reason::NoAccess),
+        Err(OpenError::Config(_) | OpenError::Unreachable { .. }) => Some(Reason::Unreachable),
     };
     let release = match (&daemon, alive) {
         (Ok(session), true) => Caller::new(session.clone(), site)
@@ -50,6 +81,7 @@ pub(crate) async fn status(
             "{}",
             json!({
                 "alive": alive,
+                "reason": reason.map(Reason::as_str),
                 "site": site,
                 "socket": socket,
                 "release": release,

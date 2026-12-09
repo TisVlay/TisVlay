@@ -253,23 +253,50 @@ async fn run(cli: Cli) -> Result<()> {
     }
 }
 
-async fn open_client(socket: &Path) -> Result<Session> {
-    zenoh::open(tisvlay_protocol::bootstrap::client_config(socket)?)
-        .await
-        .map_err(|e| {
-            // A connect failure for a caller who isn't in the socket group
-            // reads as "daemon unreachable", but the real cause is access:
-            // the group-owned runtime dir isn't even searchable, so socket
-            // resolution can't see the live daemon and lands on the dev
-            // path. Point at the fix instead of the misleading path.
-            if !tisvlay_runtime::access::has_access(socket) {
-                anyhow!(
-                    "You don't have TV control access yet — run `tisvlay enable-access` to grant it."
-                )
-            } else {
-                anyhow!("daemon unreachable at {}: {e}", socket.display())
+/// Why the daemon's socket didn't open.
+#[derive(Debug)]
+enum OpenError {
+    /// The socket's config was refused before any connect.
+    Config(tisvlay_protocol::bootstrap::ConfigError),
+    /// The caller may not use the socket.
+    NoAccess,
+    /// Nothing answered at the socket.
+    Unreachable { socket: PathBuf, cause: String },
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Config(e) => write!(f, "{e}"),
+            Self::NoAccess => f.write_str(
+                "You don't have TV control access yet — run `tisvlay enable-access` to grant it.",
+            ),
+            Self::Unreachable { socket, cause } => {
+                write!(f, "daemon unreachable at {}: {cause}", socket.display())
             }
-        })
+        }
+    }
+}
+
+impl std::error::Error for OpenError {}
+
+async fn open_client(socket: &Path) -> Result<Session, OpenError> {
+    let config = tisvlay_protocol::bootstrap::client_config(socket).map_err(OpenError::Config)?;
+    zenoh::open(config).await.map_err(|e| {
+        // A connect failure for a caller who isn't in the socket group
+        // reads as "daemon unreachable", but the real cause is access:
+        // the group-owned runtime dir isn't even searchable, so socket
+        // resolution can't see the live daemon and lands on the dev
+        // path. Point at the fix instead of the misleading path.
+        if tisvlay_runtime::access::has_access(socket) {
+            OpenError::Unreachable {
+                socket: socket.to_path_buf(),
+                cause: e.to_string(),
+            }
+        } else {
+            OpenError::NoAccess
+        }
+    })
 }
 
 /// Open the session service's user socket and check its release.

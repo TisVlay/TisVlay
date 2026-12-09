@@ -883,6 +883,7 @@ async fn status_reports_a_daemon_that_is_down() {
     assert!(output.stderr.is_empty(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["alive"], false, "{report}");
+    assert_eq!(report["reason"], "unreachable", "{report}");
     assert_eq!(report["site"], "test", "{report}");
     assert_eq!(report["release"], Value::Null, "{report}");
     assert_eq!(report["compatible"], Value::Null, "{report}");
@@ -895,6 +896,71 @@ async fn status_reports_a_daemon_that_is_down() {
             .unwrap()
             .contains("daemon unreachable"),
     );
+}
+
+/// `--json status` tells a socket the caller may not use from one nobody
+/// answers at: a daemon is listening, behind permissions that refuse the
+/// connect. The plain form points at `enable-access`.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_says_when_access_to_the_socket_is_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Permissions don't bind root, who has nothing to tell apart here.
+    if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+        return;
+    }
+    let status = |json: bool| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"));
+        command
+            .arg("--socket")
+            .arg(&socket)
+            .args(["--site", "test"]);
+        if json {
+            command.arg("--json");
+        }
+        command.arg("status").output()
+    };
+
+    let output = status(true).await.unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["alive"], false, "{report}");
+    assert_eq!(report["reason"], "no-access", "{report}");
+
+    let output = status(false).await.unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("tisvlay enable-access"),
+    );
+}
+
+/// A live daemon's object has no reason, and a socket that answers with
+/// no daemon announcing itself for the site says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_json_gives_a_reason_only_for_a_daemon_that_is_not_alive() {
+    let rig = CliDaemon::start().await;
+    let report = rig.json(&["status"]).await;
+    assert_eq!(report["alive"], true, "{report}");
+    assert_eq!(report["reason"], Value::Null, "{report}");
+
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"))
+        .env_remove("COMPLETE")
+        .arg("--socket")
+        .arg(&rig.socket)
+        .args(["--site", "another-site", "--json", "status"])
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["alive"], false, "{report}");
+    assert_eq!(report["reason"], "no-token", "{report}");
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn reload_reports_service_failures_and_absent_services() {
