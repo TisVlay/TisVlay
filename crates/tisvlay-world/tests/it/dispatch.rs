@@ -557,9 +557,8 @@ async fn a_cancelled_power_on_leaves_a_failing_plain_dial_its_backoff() {
         .and_then(|e| is_publish_on(e, "event/connect-failed"));
     assert_eq!(report.map(|p| &p["attempt"]), Some(&serde_json::json!(1)));
     // No tick: the backoff holds, so a second dial could only be a wake.
-    let dialed = |e: &tisvlay_world::WireEffect| {
-        is_publish_on(e, "progress/power").is_some() || failed(e)
-    };
+    let dialed =
+        |e: &tisvlay_world::WireEffect| is_publish_on(e, "progress/power").is_some() || failed(e);
     assert!(!seen[..seen.len() - 1].iter().any(dialed), "{seen:#?}");
     assert_quiet(&mut effects, Duration::from_millis(300), dialed).await;
     assert_eq!(handle.connect_call_count("mock://owed-off-fail"), 1);
