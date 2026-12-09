@@ -52,6 +52,8 @@ A tag is otherwise the first to find that the packages no longer build, which is
 
 If the diff can't be computed, everything runs. A new push to a PR cancels its in-progress run; pushes to main never cancel each other. The `CI result` job fails if any job failed or was cancelled, and counts gated-off jobs as passing, so it's the one check to require if main gets branch protection.
 
+One prek hook runs locally and not in CI: `i18n-check`, which compares the translation templates with what the sources give. It needs the dev shell's extractors ([i18n.md § Workflow](i18n.md#workflow)), so the `ci` job skips it by name.
+
 ## Lint policy
 
 ### Warnings are errors in the gates
@@ -131,7 +133,7 @@ In the workspace `Cargo.toml`:
 
 The GUI is split across two crates so the Slint-generated code — about 120k lines of Rust, compiled on one thread by rustc's front end — builds alongside the zenoh/SDK chain instead of after it. Each has a build script:
 
-- [`tisvlay-gui/build.rs`](../crates/tisvlay-gui/build.rs) **compiles the Slint UI** from the crate's `slint-project.json` (the main file and the language edition) via `slint_build::compile_with_config`, generating the Rust code that `slint::include_modules!()` in that crate reads at compile time (plus the `lang/` catalogs' `.mo` files). The crate depends only on `slint`. Slint names the gettext domain after this package, which is why the UI crate holds the `tisvlay-gui` name.
+- [`tisvlay-gui/build.rs`](../crates/tisvlay-gui/build.rs) **compiles the Slint UI** from the crate's `slint-project.json` (the main file and the language edition) via `slint_build::compile_with_config`, generating the Rust code that `slint::include_modules!()` in that crate reads at compile time The crate depends only on `slint`. Slint names the gettext domain after this package, which is why the UI crate holds the `tisvlay-gui` name.
 - [`tisvlay-gui-app/build.rs`](../crates/tisvlay-gui-app/build.rs) belongs to the crate with the handwritten code and the `tisvlay-gui` binary (its library is still named `tisvlay_gui`), and does two things:
 
 1. **Emit `TISVLAY_BUILD_*` env vars** for the diagnostic blob's `gui.{target,rustc,git_sha}` fields. Hand-rolled rather than via `vergen-gix`, which would pull tens of gitoxide crates for three env vars: target triple from cargo's `TARGET`, rustc semver parsed from `rustc -V`, git SHA from `git rev-parse --short=7 HEAD`. Failures emit the `TISVLAY_BUILD_UNKNOWN` sentinel (vendored tarball, Nix sandbox without `.git/`, missing git binary); `diagnostic::maybe_git_sha` collapses that to JSON `null`.

@@ -6,7 +6,7 @@ The tray's user-facing strings go through gettext, as the settings window's do, 
 
 The window's installed catalogs are not part of this: it still binds its source tree's `lang/`, so a first language reaches the installed tray before the installed window (For review 9).
 
-The idea is [docs/ideas/switchover-followups.md](../ideas/switchover-followups.md) § Tray gettext re-wiring; the window's side is [docs/i18n.md](../i18n.md).
+The idea was a section of [docs/ideas/switchover-followups.md](../ideas/switchover-followups.md), "Tray gettext re-wiring", which the docs step removes (git has it); the window's side is [docs/i18n.md](../i18n.md).
 
 ## What is there today
 
@@ -45,6 +45,12 @@ Each code step passes `prek run -a` before its commit.
 4. **Docs.** `docs/i18n.md` covers both domains, the directory rule, the check and the tests, and its example strings are live ones; `packaging/README.md` gains the catalogs beside the shell completions; `docs/build.md` (the skipped hook, and the claim that slint-build makes `.mo` files); `docs/testing.md` (the two tests, and why label tests see English); `.github/CONTRIBUTING.md` (which strings, and what CI does and doesn't check); `docs/conventions.md` (a tray string goes through `gettext`); the idea's section and its index title go; `CLAUDE.md` § Internationalization, What's Next and the tray's entry in the tree. The catalog layout is spelled out in the recipes' variables and in `docs/i18n.md` only.
 
 When the maintainer calls the PR ready, the plan retires: decisions 1, 3, 4 and 11 and the glibc and CI facts go to `docs/i18n.md`'s rationale, For review 4 and 5 to `packaging/README.md`, For review 9 to an ideas entry.
+
+## Deviations
+
+- **The lookup test names its locale** (`en_US.UTF-8`) where decision 14 has it pick one from `locale -a`: the Nix sandbox has no `locale` command on its path, and one named requirement is simpler to provide and to explain than a search. (Step 2.)
+- **`service::main` is an `unsafe fn`**, as the session's is, with the caller in `tisvlay-cli` stating that no thread exists yet. Decision 3 only said `i18n.rs` carries the allowance. (Step 2.)
+- **The bracket test also fails on a template message that nothing it renders shows**, so its fixtures can't fall behind the strings. The dev-only `Quit` is exempt outside debug builds. (Step 2.)
 
 ## Not verified by this plan
 

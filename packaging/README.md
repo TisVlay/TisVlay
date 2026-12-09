@@ -7,7 +7,7 @@ High-level overview of every channel we ship through, why the build pipeline is 
 | Channel | Source of truth | Use case |
 |---|---|---|
 | **Nix flake / NixOS module** | [`nix/package.nix`](nix/package.nix), [`nix/module.nix`](nix/module.nix) | NixOS hosts, declarative service config. See [`nix/README.md`](nix/README.md) for the full deep-dive on the Nix derivation, hardening posture, VM test, and module options. |
-| **`.deb` / `.rpm` / `.pkg.tar.zst`** (this directory) | [`crates/tisvlay-cli/Cargo.toml`](../crates/tisvlay-cli/Cargo.toml) `[package.metadata.nfpm*]` + [`justfile`](../justfile) `package-*` recipes | Debian/Ubuntu, Fedora/RHEL, Arch Linux. One bundled package per format containing both binaries (`tisvlay` and `tisvlay-gui`) plus systemd units, the GUI desktop entry, and the CLI's shell completions. |
+| **`.deb` / `.rpm` / `.pkg.tar.zst`** (this directory) | [`crates/tisvlay-cli/Cargo.toml`](../crates/tisvlay-cli/Cargo.toml) `[package.metadata.nfpm*]` + [`justfile`](../justfile) `package-*` recipes | Debian/Ubuntu, Fedora/RHEL, Arch Linux. One bundled package per format containing both binaries (`tisvlay` and `tisvlay-gui`) plus systemd units, the GUI desktop entry, the CLI's shell completions, and the tray's translations. |
 | **Test container** | [`docker/Dockerfile`](docker/Dockerfile) | Reproducible Ubuntu environment for verifying the build matrix without touching CI, and for smoke-testing the resulting `.rpm`/`.deb` against a clean glibc target. |
 | **Dev-shell native build** | [`flake.nix`](../flake.nix) `devShells.default` | `cargo run` / `cargo test` / `just check` directly from the Nix dev shell. **Not** what produces shippable binaries — see "Build pipeline" below. |
 
@@ -212,6 +212,16 @@ The `tisvlay` CLI ships tab-completion for bash, zsh, and fish, present after in
 - **Zero-config caveats.** Bash needs the `bash-completion` loader present — the `.deb`/`.rpm` `recommends` it (apt installs Recommends by default; Arch/minimal/container images may not, and it is not a hard dep). Zsh needs `compinit` run (normal for interactive zsh). Fish autoloads with nothing extra. On NixOS the shell's own completion must be enabled (`programs.bash.completion.enable`, `programs.zsh.enable`, `programs.fish.enable`).
 - **Manual install** on an unsupported distro: `COMPLETE=bash tisvlay > ~/.local/share/bash-completion/completions/tisvlay` (and the zsh/fish analogs). The `<TAB>` callback resolves a bare `tisvlay` on `$PATH`.
 - **Live-value scope.** Completing TV/profile UUIDs and vendor ids queries the daemon per `<TAB>`, bounded by a short timeout and empty on failure so a downed daemon never hangs the prompt. Because the completer runs before the CLI parses argv, it can't see `--socket`/`--site`/`--user-socket` and always targets the default sockets + the `main` site (see [docs/ideas/completion-followups.md](../docs/ideas/completion-followups.md) for lifting that).
+
+## Translations
+
+The tray reads its catalogs from `share/locale` under its binary's prefix ([docs/i18n.md § The tray's domain](../docs/i18n.md#the-trays-domain)), so each package installs them there.
+
+- **nfpm.** `just i18n-compile` (a prerequisite of every `package-*`) compiles each of the tray's `.po` files under `target/`, and the `contents` entry ships that directory as a tree at `/usr/share/locale`. With no language in the tree the package carries the empty directory.
+- **Nix.** `postInstall` runs the same loop into `$out/share/locale`, as it regenerates the shell completions: the sandbox has no `just`.
+- **A catalog that fails `msgfmt --check` fails the build** in both. The check for a translation that drops a `{0}` placeholder needs a gettext that knows Rust's format strings (the dev shell's and nixpkgs' do; an older one compiles the catalog without it).
+- **Nothing checks the installed catalogs yet.** `package-test` and the VM test have no file to look for until a language lands; add one to each then, with a look at the tray started by its user unit in that language.
+- **The window's catalogs aren't packaged**: it doesn't read installed ones yet ([docs/i18n.md § Workflow](../docs/i18n.md#workflow)).
 
 ## The TV acting on the PC
 

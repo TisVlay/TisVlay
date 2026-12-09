@@ -16,7 +16,7 @@ Architecture (since v0.3.0): a **bevy_ecs world** holds all daemon state machine
 ## What's Next
 
 - **Cutting a release:** [packaging/README.md](../packaging/README.md) § Release checklist. The bump runs locally (`just release-bump` on a branch, merged as `chore(release): X.Y.Z`), then a `v*` tag builds the signed packages, and approving `publish-crates` publishes the three `publish = true` crates (core, protocol and the `tisvlay` SDK) through crates.io trusted publishing. The release-PR workflow stays off: its PRs wouldn't trigger CI without a GitHub App token.
-- **Follow-ups:** docs/ideas/switchover-followups.md (IPC performance harness, tray gettext), docs/ideas/automation-followups.md (a failed wake as unreachable, a notification for a state), docs/ideas/screencast-detection-coverage.md (no desktop-agnostic signal exists; options for GNOME and others).
+- **Follow-ups:** docs/ideas/switchover-followups.md (IPC performance harness), docs/ideas/automation-followups.md (a failed wake as unreachable, a notification for a state), docs/ideas/screencast-detection-coverage.md (no desktop-agnostic signal exists; options for GNOME and others).
 
 ## Current Project Structure
 
@@ -58,6 +58,7 @@ tisvlay/
 │   │                             # (notify.rs: settings service on the user socket)
 │   │                             # badge.rs: its icon, menu rows and notification icons, composed
 │   │                             # with a mark for how the TVs' automation stands
+│   │                             # i18n.rs + lang/: its gettext domain; copy.rs: the notifications' words
 │   ├── tisvlay/                   # Client SDK: DaemonClient/SessionClient/TrayClient +
 │   │                             # StateWatcher
 │   ├── tisvlay-cli/               # The `tisvlay` binary: zenoh CLI client + the
@@ -197,7 +198,7 @@ All project commands live in the `justfile` at the repo root — it is the singl
 
 ## Internationalization (i18n)
 
-`tisvlay-gui` is wired for gettext translation (Slint `@tr()` + Rust `gettext()`); the tray isn't yet. What to translate and the workflow: [docs/i18n.md](../docs/i18n.md). After adding or changing user-facing GUI strings, run `just i18n-extract` and commit the refreshed `.pot` diff. Format strings use `gettext("Foo: {0}").replace("{0}", &v.to_string())`, never `format!`, which `xgettext` can't extract from.
+The window (`tisvlay-gui`: Slint `@tr()` + Rust `gettext()`) and the tray (`tisvlay-tray`: its crate-local `gettext()`) are wired for gettext translation, each with its own domain and template. What to translate and the workflow: [docs/i18n.md](../docs/i18n.md). After adding or changing a user-facing string in either, run `just i18n-extract` and commit the refreshed `.pot` diff; `just i18n-check` (a prek hook) fails on a stale one. Format strings use `gettext("Foo: {0}").replace("{0}", &v.to_string())`, never `format!`, which `xgettext` can't extract from; a sentence is one whole message per case.
 
 ## Contributing
 
