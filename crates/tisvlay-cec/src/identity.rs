@@ -264,7 +264,7 @@ mod tests {
                 if let Some(clamped) = clamp_osd_name(&name) {
                     prop_assert!(clamped.len() <= 14, "{clamped:?} is over 14 bytes");
                     prop_assert!(sanitize(&name).starts_with(&clamped));
-                    prop_assert_eq!(clamp_osd_name(&clamped), Some(clamped.clone()));
+                    prop_assert_eq!(clamp_osd_name(&clamped), Some(clamped));
                 }
             }
         }
