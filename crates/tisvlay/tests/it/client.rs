@@ -798,3 +798,50 @@ async fn the_session_and_tray_clients_refuse_another_release() {
         "the settings mirror is gated like the others"
     );
 }
+
+/// Pairing progress replayed from the caches, past what zenoh's own queue
+/// holds, doesn't stop the client's session: an rpc made before the
+/// stream is first read is answered, and the stream then yields every
+/// sample.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deep_pairing_history_leaves_the_session_reading() {
+    use futures_util::StreamExt;
+
+    const SAMPLES: usize = 300;
+    let dir = tisvlay_test::socket_tempdir();
+    let socket = dir.path().join("sys.sock");
+    let mut stub = FakeService::start(&socket, Family::Daemon, tisvlay_protocol::VERSION).await;
+    let progress = json!({
+        "attempt": uuid::Uuid::new_v4(),
+        "phase": "awaiting_tv",
+        "message": "",
+    });
+    for _ in 0..SAMPLES {
+        let key = tisvlay_protocol::keys::pairing_progress("t", &uuid::Uuid::new_v4());
+        stub.put(&key, &progress).await;
+    }
+    let daemon = DaemonClient::connect(&socket, "t").await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !daemon.is_hydrated() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the client never hydrated"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let stream = daemon.pairing_progress_stream().await.unwrap();
+    // Leave the history time to arrive with nothing reading the stream.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let answered = daemon.reload_config().await;
+    // Read before judging the rpc: a session whose reader the unread
+    // stream had stopped would hang the test's teardown.
+    let mut stream = std::pin::pin!(stream);
+    for seen in 0..SAMPLES {
+        tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap_or_else(|_| panic!("the stream stopped after {seen} samples"))
+            .expect("the stream stays open");
+    }
+    answered.expect("an rpc beside an unread stream is answered");
+}

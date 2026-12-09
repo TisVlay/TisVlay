@@ -63,13 +63,14 @@ pub type UserProfileBody = UserProfileConfig;
 /// dropping the stream undeclares it, where a forwarding task would keep
 /// it until its next sample, which may never come. Samples are skipped
 /// while the daemon is known to run another release.
-fn owned_stream<S, T, F>(
+fn owned_stream<S, I, T, F>(
     subscriber: S,
-    samples: zenoh::handlers::fifo::RecvStream<'static, zenoh::sample::Sample>,
+    samples: I,
     handshake: &Arc<Handshake>,
     mut decode: F,
-) -> impl futures_core::Stream<Item = T> + use<S, T, F>
+) -> impl futures_core::Stream<Item = T> + use<S, I, T, F>
 where
+    I: futures_core::Stream<Item = zenoh::sample::Sample>,
     F: FnMut(&zenoh::sample::Sample) -> Option<T>,
 {
     use futures_util::StreamExt;
@@ -554,13 +555,24 @@ impl DaemonClient {
         &self,
     ) -> Result<impl futures_core::Stream<Item = (Uuid, PairingProgress)> + use<>> {
         self.refuse_known_mismatch()?;
+        // Queued without bound. The caches replay in one burst, whether or
+        // not the stream is being read, and zenoh's own queue holds 256
+        // samples and stops the session's reader when full: with more
+        // than that cached, a caller that awaits an rpc before reading the
+        // stream would never get its reply. What the daemon caches per TV
+        // is what bounds the queue.
+        let (queue, mut queued) = mpsc::unbounded_channel();
         let sub = self
             .session
             .declare_subscriber(keys::pairing_progress_wild(&self.site))
+            .callback(move |sample| {
+                // Nobody is reading once the stream has gone.
+                let _ = queue.send(sample);
+            })
             .history(HistoryConfig::default().detect_late_publishers())
             .await
             .map_err(|e| Error::transport("subscribe to pairing progress", e))?;
-        let samples = (*sub).clone().into_stream();
+        let samples = futures_util::stream::poll_fn(move |cx| queued.poll_recv(cx));
         let site = self.site.clone();
         Ok(owned_stream(sub, samples, &self.handshake, move |sample| {
             let tv = keys::parse_pairing_progress(&site, sample.key_expr().as_str())?;
