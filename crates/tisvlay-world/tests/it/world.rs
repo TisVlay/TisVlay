@@ -362,3 +362,66 @@ async fn connect_failure_backs_off_and_gives_up() {
     client.tick(base + Duration::from_secs(20));
     assert_quiet(&mut effects, Duration::from_millis(300), failed).await;
 }
+
+/// A dial whose state subscription fails is a failed dial, with the
+/// reason: a link that can't report the TV's state can't report its own
+/// end either. The redial retries it on the usual budget.
+#[tokio::test]
+async fn a_failed_state_subscription_fails_the_dial_and_is_retried() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let base = Instant::now();
+    handle.set_subscribe_state_fails("mock://deaf", true);
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(
+            Uuid::new_v4(),
+            "Deaf",
+            mock_config("mock://deaf"),
+        )),
+        reply: None,
+    });
+
+    let failed = |e: &WireEffect| is_publish_on(e, "event/connect-failed").is_some();
+    let seen = collect_until(&mut effects, failed).await;
+    assert!(
+        !seen.iter().any(|e| link_connected(e, true)),
+        "a link without its state stream never reads connected: {seen:#?}"
+    );
+    let report = seen
+        .last()
+        .and_then(|e| is_publish_on(e, "event/connect-failed"))
+        .expect("the drain ends on the failure");
+    assert_eq!(report["attempt"], 1);
+    assert!(
+        report["error"]
+            .as_str()
+            .is_some_and(|error| error.starts_with("state subscription failed")),
+        "the failure names the subscription: {report}"
+    );
+
+    // The subscription works again: the backoff's redial connects.
+    handle.set_subscribe_state_fails("mock://deaf", false);
+    client.tick(base + Duration::from_secs(4));
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+    assert_eq!(handle.connect_call_count("mock://deaf"), 2);
+}
+
+/// A poll-only backend refuses the subscription with `NotSupported`, which
+/// is an answer and no failure: its dial connects.
+#[tokio::test]
+async fn a_poll_only_backend_connects_without_a_state_subscription() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let mut config = mock_config("mock://polled");
+    config.insert("disable_subscription", true);
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(Uuid::new_v4(), "Polled", config)),
+        reply: None,
+    });
+    let seen = collect_until(&mut effects, |e| link_connected(e, true)).await;
+    assert!(
+        !seen
+            .iter()
+            .any(|e| is_publish_on(e, "event/connect-failed").is_some()),
+        "a refused subscription isn't a failed dial: {seen:#?}"
+    );
+    assert_eq!(handle.connect_call_count("mock://polled"), 1);
+}

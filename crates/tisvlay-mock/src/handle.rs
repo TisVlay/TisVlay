@@ -438,6 +438,20 @@ impl MockHandle {
         }
     }
 
+    /// Make `subscribe_state` fail with `ConnectionClosed`, as a link that
+    /// closes between a dial's state read and its subscription does: an
+    /// error, not the `NotSupported` a poll-only backend answers. Pass
+    /// `enabled = false` to subscribe again.
+    #[instrument(skip(self))]
+    pub fn set_subscribe_state_fails(&self, address: &str, enabled: bool) {
+        let mut state = self.state.lock();
+        if enabled {
+            state.subscribe_state_fails.insert(address.to_string());
+        } else {
+            state.subscribe_state_fails.remove(address);
+        }
+    }
+
     /// Override the `PowerState` a freshly-constructed
     /// `MockConnection` initializes with. Takes precedence over
     /// `MockVendorConfig::initial_power_state` and survives across

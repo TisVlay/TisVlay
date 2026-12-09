@@ -95,10 +95,25 @@ pub(crate) async fn connect_flow(
         .iter_names()
         .map(|(name, _)| name.to_lowercase())
         .collect();
-    // Push-capable backends stream deltas; poll-only backends (subscribe
-    // refused) still work — the connection serves commands, state refreshes
-    // only on reconnect.
-    let subscription = connection.subscribe_state().await.ok();
+    // Push-capable backends stream deltas. A poll-only backend answers
+    // `NotSupported` and still works: the connection serves commands, and
+    // state refreshes only on reconnect. Any other error is a link that
+    // can't report, its own end included, so the dial fails with it and
+    // is retried like any other.
+    let subscription = match connection.subscribe_state().await {
+        Ok(subscription) => Some(subscription),
+        Err(error) if error.is_not_supported() => None,
+        Err(error) => {
+            let mut reason = crate::events::DialFailure::from_error(&error);
+            reason.message = format!("state subscription failed: {}", reason.message);
+            let _ = inbox.send(InEvent::Backend {
+                tv,
+                dial,
+                event: BackendEvent::ConnectFailed { reason },
+            });
+            return;
+        }
+    };
     // Events are optional too, and their stream ending only stops them.
     let mut events = connection.subscribe_events().await.ok();
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();

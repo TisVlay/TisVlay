@@ -521,6 +521,14 @@ impl TvConnection for MockConnection {
                 Capabilities::empty(),
             ));
         }
+        if self
+            .shared
+            .lock()
+            .subscribe_state_fails
+            .contains(&self.address)
+        {
+            return Err(Error::ConnectionClosed);
+        }
         let (tx, rx) = mpsc::unbounded_channel();
         // Send an initial snapshot so subscribers see the current state
         // immediately — LG does the same after SSAP subscribe.

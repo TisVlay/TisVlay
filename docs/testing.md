@@ -229,6 +229,7 @@ mock.simulate_user_accept("mock://lr");
 - `set_key_rejected(address, bool)` — make the TV answer dials and turn them down with `NotRegistered`, which is a refusal and not an outage
 - `set_screen_off_closes(address, bool)` — make a `screen_off` find the link dead, the way a send is often the first to notice an outage
 - `set_power_off_closes(address, bool)` — make a `power_off` find the link dead the same way, with the TV left on
+- `set_subscribe_state_fails(address, bool)` — make `subscribe_state` fail with `ConnectionClosed`, as a link that closes between a dial's state read and its subscription does (a poll-only backend's `NotSupported` is the `disable_subscription` config key)
 - `set_switch_input_noop(address, bool)` — make `switch_input` accept the switch without acting on it, so an input restore stays pending
 - `set_power_off_unreported(address, bool)` — make `power_off` close the link without a standby report first
 - `set_initial_power_state_override(address, PowerState)` — power state the next connect reports (e.g., connect straight into standby, CEC-style)

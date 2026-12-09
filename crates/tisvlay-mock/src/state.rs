@@ -154,6 +154,12 @@ pub(crate) struct MockState {
     /// [`MockHandle::set_state_query_fails`](crate::handle::MockHandle::set_state_query_fails).
     pub(crate) state_query_fails: std::collections::HashSet<String>,
 
+    /// Per-address flag: `subscribe_state` fails with `ConnectionClosed`,
+    /// as a link that closes between a dial's state read and its
+    /// subscription does. Set via
+    /// [`MockHandle::set_subscribe_state_fails`](crate::handle::MockHandle::set_subscribe_state_fails).
+    pub(crate) subscribe_state_fails: std::collections::HashSet<String>,
+
     /// Per-address flag: the network between the PC and the TV is down,
     /// so `MockConnector::connect` fails with `NetworkUnreachable`. Set via
     /// [`MockHandle::set_unreachable`](crate::handle::MockHandle::set_unreachable).
