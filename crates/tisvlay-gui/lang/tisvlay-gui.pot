@@ -7,7 +7,6 @@ msgid ""
 msgstr ""
 "Project-Id-Version: tisvlay-gui\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-29 21:40-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -16,1964 +15,1854 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: crates/tisvlay-gui-app/src/wizard.rs:424
-#, rust-format
-msgid "MAC not detected. {0}"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/wizard.rs:579
-#: crates/tisvlay-gui-app/src/wizard.rs:579
-msgid ""
-"Pairing started but progress signal is unavailable. Check the TV list and "
-"retry the wizard to confirm."
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/wizard.rs:714
-#, rust-format
-msgid ""
-"The TisVlay daemon doesn't have permission to use {0}. Add its user to the "
-"group that owns the device (on NixOS, enable services.tisvlay.cec), or "
-"install the udev rule granting access."
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/wizard.rs:792
-msgid "Client key stored."
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/wizard.rs:794
-msgid "Paired successfully."
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/about.rs:117
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "Daemon"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:118
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "Device management, WoL at boot, system profiles."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:121
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "Session"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:122
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "User-profile assignments and session-event dispatch."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:125
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "Tray"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:126
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "Tray icon, menu actions, real-time TV state."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:129
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "GUI"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:130
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "Graphical interface for TisVlay management."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:133
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "CLI"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:134
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "Command-line interface for TisVlay management."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:188
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "Not running"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:189
-#: crates/tisvlay-gui-app/src/about.rs:189
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "Same release as this GUI"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:190
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "Release not read yet"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:192
+#: crates/tisvlay-gui-app/src/about.rs
 #, rust-format
 msgid "Runs {0}, this GUI {1}: compatible, only the patch release differs"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:197
+#: crates/tisvlay-gui-app/src/about.rs
 #, rust-format
-msgid ""
-"Runs {0}, this GUI {1}: the two can't talk. Restart it or upgrade so they "
-"match"
+msgid "Runs {0}, this GUI {1}: the two can't talk. Restart it or upgrade so they match"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:209
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "tisvlay not found on PATH"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:211
+#: crates/tisvlay-gui-app/src/about.rs
 #, rust-format
 msgid "From a different install: {0}, this GUI {1}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:272
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "offline"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:312
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "This window's release"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/about.rs:326
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "not found"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/profiles.rs:397
-msgctxt "profile field"
-msgid "On startup"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:398
-msgctxt "profile field"
-msgid "On shutdown"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:399
-msgctxt "profile field"
-msgid "On reboot"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:400
-msgctxt "profile field"
-msgid "On sleep"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:401
-msgctxt "profile field"
-msgid "On wake"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:402
-msgctxt "profile field"
-msgid "On DPMS off"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:403
-msgctxt "profile field"
-msgid "On DPMS on"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:404
-msgctxt "profile field"
-msgid "Automate when"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:405
-msgctxt "profile field"
-msgid "On session lock"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:406
-msgctxt "profile field"
-msgid "On session unlock"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:407
-msgctxt "profile field"
-msgid "On lock wake"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:408
-msgctxt "profile field"
-msgid "On idle timeout"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:409
-msgctxt "profile field"
-msgid "On idle resume"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:410
-msgctxt "profile field"
-msgid "Idle timeout"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:411
-msgctxt "profile field"
-msgid "Idle timeout (locked)"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:412
-msgctxt "profile field"
-msgid "Idle timeout (unlocked)"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:413
-msgctxt "profile field"
-msgid "On stream start"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:414
-msgctxt "profile field"
-msgid "On stream end"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:415
-msgctxt "profile field"
-msgid "On local return"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:416
-msgctxt "profile field"
-msgid "Screen capture arms"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:417
-msgctxt "profile field"
-msgid "On TV power off"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:418
-msgctxt "profile field"
-msgid "On remote power key"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:419
-msgctxt "profile field"
-msgid "Remote keys reach the desktop"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:420
-msgctxt "profile field"
-msgid "On TV power on"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/profiles.rs:1910
-msgid "The profile hasn't loaded yet; try again."
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/lib.rs:228
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "No changes on disk"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:230
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Reloaded: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:234
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Reload failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:575
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Copied to clipboard."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:577
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Copied {0}."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:637
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "diagnostic info"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1208
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "TV control access needed"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1210
-msgid ""
-"You're not in the group that controls the TVs, so the app can't reach them. "
-"Grant access, then log out and back in."
+#: crates/tisvlay-gui-app/src/lib.rs
+msgid "You're not in the group that controls the TVs, so the app can't reach them. Grant access, then log out and back in."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1212
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Enable TV control"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1222
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Requesting access…"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1224
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Authenticate as an administrator in the dialog."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1239
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Access granted"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1241
-msgid ""
-"Log out and back in to finish — a reboot is the most reliable, since the "
-"session manager can keep the old groups across a logout."
+#: crates/tisvlay-gui-app/src/lib.rs
+msgid "Log out and back in to finish — a reboot is the most reliable, since the session manager can keep the old groups across a logout."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1248
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't enable access"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1250
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Access wasn't granted: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1253
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Try again"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1332
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Create profile failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1388
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Duplicate profile failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1449
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Delete profile failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1519
-#: crates/tisvlay-gui-app/src/lib.rs:1519
-#: crates/tisvlay-gui-app/src/lib.rs:1519
-#: crates/tisvlay-gui-app/src/lib.rs:1519
-#: crates/tisvlay-gui-app/src/lib.rs:1519
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Save change failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1610
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Reset field failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1623
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Reset all failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1637
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Rename failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1665
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't change volume"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1683
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't change backlight"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1702
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't change mute"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1729
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't turn screen on"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1731
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't turn screen off"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1748
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't switch input"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1767
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Power on failed"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1781
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Power off failed"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1796
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't update managed"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1818
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't change system profile"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1841
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Session service unavailable"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1843
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "User-profile assignments require the per-user tisvlay-session service."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1851
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't change user profile"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1868
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't change primary input"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1882
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't remove TV"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1903
-#: crates/tisvlay-gui-app/src/lib.rs:1903
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "daemon"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1909
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "session"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1920
-#: crates/tisvlay-gui-app/src/lib.rs:1920
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "tray"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:2290
+#: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Couldn't update the MAC: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state_watch.rs:74
-#, rust-format
-msgid ""
-"TisVlay {0} can't talk to the {1}, which runs {2}. Restart the {1} or "
-"upgrade so the two match."
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On startup"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state_watch.rs:84
-msgid "Version mismatch"
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On shutdown"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state_watch.rs:93
-msgid "session service"
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On reboot"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state_watch.rs:457
-msgid "Address"
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On sleep"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:138
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On wake"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On DPMS off"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On DPMS on"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "Automate when"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On session lock"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On session unlock"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On lock wake"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On idle timeout"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On idle resume"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "Idle timeout"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "Idle timeout (locked)"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "Idle timeout (unlocked)"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On stream start"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On stream end"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On local return"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "Screen capture arms"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On TV power off"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On remote power key"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "Remote keys reach the desktop"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgctxt "profile field"
+msgid "On TV power on"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/profiles.rs
+msgid "The profile hasn't loaded yet; try again."
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/state.rs
 msgid "The profiles act on this TV."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:140
-msgid ""
-"A stream is live, so the actions that don't run while streaming are held "
-"back."
+#: crates/tisvlay-gui-app/src/state.rs
+msgid "A stream is live, so the actions that don't run while streaming are held back."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:144
+#: crates/tisvlay-gui-app/src/state.rs
 #, rust-format
-msgid ""
-"The TV is on {0}, and its profile automates it only on its primary input, "
-"{1}."
+msgid "The TV is on {0}, and its profile automates it only on its primary input, {1}."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:148
+#: crates/tisvlay-gui-app/src/state.rs
 msgid "The TV is on another input than its primary."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:152
+#: crates/tisvlay-gui-app/src/state.rs
 msgid "The TV waits for its adapter, so the next action can't reach it."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:155
+#: crates/tisvlay-gui-app/src/state.rs
 msgid "The TV waits for the network, so the next action can't reach it."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:160
-msgid ""
-"The TV dropped its connection and isn't answering. It is tried again until "
-"it does."
+#: crates/tisvlay-gui-app/src/state.rs
+msgid "The TV dropped its connection and isn't answering. It is tried again until it does."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:164
-msgid ""
-"A profile's last action on this TV didn't take effect. This clears when the "
-"next action on it does."
+#: crates/tisvlay-gui-app/src/state.rs
+msgid "A profile's last action on this TV didn't take effect. This clears when the next action on it does."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:167
+#: crates/tisvlay-gui-app/src/state.rs
 msgid "The profiles don't act on this TV. It still takes manual control."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state.rs:566
+#: crates/tisvlay-gui-app/src/state.rs
 msgid "default"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:662
-msgctxt "AppWindow"
-msgid "TVs"
+#: crates/tisvlay-gui-app/src/state_watch.rs
+#, rust-format
+msgid "TisVlay {0} can't talk to the {1}, which runs {2}. Restart the {1} or upgrade so the two match."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:669
-msgctxt "AppWindow"
-msgid "Profiles"
+#: crates/tisvlay-gui-app/src/state_watch.rs
+msgid "Version mismatch"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:676
-msgctxt "AppWindow"
-msgid "Settings"
+#: crates/tisvlay-gui-app/src/state_watch.rs
+msgid "session service"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:683
-msgctxt "AppWindow"
-msgid "About"
+#: crates/tisvlay-gui-app/src/state_watch.rs
+msgid "Address"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:744
-msgctxt "AppWindow"
-msgid "Reload config files"
+#: crates/tisvlay-gui-app/src/wizard.rs
+#, rust-format
+msgid "MAC not detected. {0}"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:772
-msgctxt "AppWindow"
-msgid "Reload"
+#: crates/tisvlay-gui-app/src/wizard.rs
+msgid "Pairing started but progress signal is unavailable. Check the TV list and retry the wizard to confirm."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:786
-msgctxt "AppWindow"
-msgid ""
-"Reload the daemon, session and tray config files from disk — applies edits "
-"made outside the app."
+#: crates/tisvlay-gui-app/src/wizard.rs
+#, rust-format
+msgid "The TisVlay daemon doesn't have permission to use {0}. Add its user to the group that owns the device (on NixOS, enable services.tisvlay.cec), or install the udev rule granting access."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:807
-msgctxt "AppWindow"
-msgid "Daemon"
+#: crates/tisvlay-gui-app/src/wizard.rs
+msgid "Client key stored."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:813
-msgctxt "AppWindow"
-msgid "Session"
+#: crates/tisvlay-gui-app/src/wizard.rs
+msgid "Paired successfully."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:819
-msgctxt "AppWindow"
-msgid "Tray"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "ComponentRow"
+msgid "Config"
 msgstr ""
 
-#. can't hover still hears it.
-#: crates/tisvlay-gui/ui/widgets.slint:471
-msgctxt "ContextualHelpButton"
-msgid "Show help"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "ComponentRow"
+msgid "Open component config"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1166
-msgctxt "LineEditField"
-msgid "Undo"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "AboutPane"
+msgid "Open TisVlay website"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1170
-msgctxt "LineEditField"
-msgid "Redo"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "AboutPane"
+msgid "TV Display control for Linux."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1175
-msgctxt "LineEditField"
-msgid "Cut"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "AboutPane"
+msgid "Open release notes"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1179
-msgctxt "LineEditField"
-msgid "Copy"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "AboutPane"
+msgid "Diagnostics"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1184
-msgctxt "LineEditField"
-msgid "Paste"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "AboutPane"
+msgid "Copy diagnostics to clipboard"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1188
-msgctxt "LineEditField"
-msgid "Select All"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "AboutPane"
+msgid "Report issue"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1451
-msgctxt "InlineError"
-msgid "Dismiss"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "AboutPane"
+msgid "Open issue tracker"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1903
-msgctxt "ThemedSpinBox"
-msgid "Increase"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "AboutPane"
+msgid "COMPONENTS"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1909
-msgctxt "ThemedSpinBox"
-msgid "Decrease"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "AboutPane"
+msgid "LICENSE"
 msgstr ""
 
-#. the universal verb makes for a useful screen-reader phrase.
-#: crates/tisvlay-gui/ui/widgets.slint:2160
-msgctxt "CopyBtn"
-msgid "Copy {}"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "AboutPane"
+msgid "View third-party notices"
 msgstr ""
 
-#. the universal verb makes for a useful screen-reader phrase.
-#: crates/tisvlay-gui/ui/widgets.slint:2160
-msgctxt "CopyBtn"
-msgid "Copy"
+#: crates/tisvlay-gui/ui/components/about_pane.slint
+msgctxt "AboutPane"
+msgid "Open third-party notices"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:2359
-msgctxt "ConfirmDialog"
-msgid "OK"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/widgets.slint:2474
-msgctxt "ConfirmDialog"
-msgid "Cancel"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/widgets.slint:2506
-msgctxt "NameInputDialog"
-msgid "Create"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/widgets.slint:2647
-msgctxt "NameInputDialog"
-msgid "Cancel"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/globals/automation.slint:15
-msgctxt "automation"
-msgid "Automated"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/globals/automation.slint:18
-msgctxt "automation"
-msgid "Paused"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/globals/automation.slint:21
-msgctxt "automation"
-msgid "Unreachable"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/globals/automation.slint:24
-msgctxt "automation"
-msgid "Unresponsive"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/globals/automation.slint:26
-msgctxt "automation"
-msgid "Unmanaged"
-msgstr ""
-
-#. The couch-mode preference's choices, in the order of `mode-index`.
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:45
-msgctxt "SettingsPane"
-msgid "Follow the session"
-msgstr ""
-
-#. The couch-mode preference's choices, in the order of `mode-index`.
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:45
-msgctxt "SettingsPane"
-msgid "On"
-msgstr ""
-
-#. The couch-mode preference's choices, in the order of `mode-index`.
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:45
-msgctxt "SettingsPane"
-msgid "Off"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:79
-msgctxt "SettingsPane"
-msgid "Settings"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:90
-msgctxt "SettingsPane"
-msgid "Tray service is not running"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:91
-msgctxt "SettingsPane"
-msgid "Start it to change these settings."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:105
-msgctxt "SettingsPane"
-msgid "NOTIFY ME ABOUT"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:109
-msgctxt "SettingsPane"
-msgid "TV connection"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:110
-msgctxt "SettingsPane"
-msgid "Notify when a TV connects or disconnects."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:116
-msgctxt "SettingsPane"
-msgid "Pairing outcome"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:117
-msgctxt "SettingsPane"
-msgid "Notify when pairing or re-pairing completes or fails."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:123
-msgctxt "SettingsPane"
-msgid "Wake outcome"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:124
-msgctxt "SettingsPane"
-msgid "Notify when a Wake-on-LAN attempt succeeds or fails."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:130
-msgctxt "SettingsPane"
-msgid "Daemon offline"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:131
-msgctxt "SettingsPane"
-msgid "Notify when the connection to the daemon is lost."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:141
-msgctxt "SettingsPane"
-msgid "Test notification"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:142
-msgctxt "SettingsPane"
-msgid "Send one now, to check that your desktop shows notifications."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:144
-msgctxt "SettingsPane"
-msgid "Send test notification"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:158
-msgctxt "SettingsPane"
-msgid "COUCH MODE"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:161
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:161
-msgctxt "SettingsPane"
-msgid "Couch mode"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:162
-msgctxt "SettingsPane"
-msgid ""
-"Maximized and scaled up, with the keys arranged for a remote. Following the "
-"session turns it on under a TV shell such as Plasma Bigscreen."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:176
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:176
-msgctxt "SettingsPane"
-msgid "Scale"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/settings_pane.slint:177
-msgctxt "SettingsPane"
-msgid ""
-"On top of the display's own scale, in percent. Larger for a farther couch or "
-"a smaller screen."
-msgstr ""
-
-#. the model in a pure-binding context.
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:436
-msgctxt "TvList"
-msgid "AUTOMATED · {}/{}"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:459
-msgctxt "TvList"
-msgid "Pair a new TV"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:487
-msgctxt "TvList"
-msgid "Pair a new TV — opens the pairing wizard."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:500
-msgctxt "TvList"
-msgid "Daemon offline"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:516
-msgctxt "TvList"
-msgid "TVs hidden: version mismatch"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:532
-msgctxt "TvList"
-msgid "Loading"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:546
-msgctxt "TvList"
-msgid "No TVs configured"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:725
-msgctxt "TvDetailHeader"
-msgid "Connected"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:726
-msgctxt "TvDetailHeader"
-msgid "Waiting for adapter"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:727
-msgctxt "TvDetailHeader"
-msgid "Waiting for network"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:728
-msgctxt "TvDetailHeader"
-msgid "Disconnected"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:767
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:767
-msgctxt "TvConfigEditForm"
-msgid "Friendly name"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:774
-msgctxt "TvConfigEditForm"
-msgid "e.g. Living Room G4"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:899
-msgctxt "TvDetail"
-msgid "STATUS"
-msgstr ""
-
-#. must still offer "Power on".
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:924
-msgctxt "TvDetail"
-msgid "Power off"
-msgstr ""
-
-#. must still offer "Power on".
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:924
-msgctxt "TvDetail"
-msgid "Power on"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:940
-msgctxt "TvDetail"
-msgid "Sending wake-up…"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:941
-msgctxt "TvDetail"
-msgid "Connecting…"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:942
-msgctxt "TvDetail"
-msgid "Waiting for the network…"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:943
-msgctxt "TvDetail"
-msgid "Waiting for the adapter…"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:944
-msgctxt "TvDetail"
-msgid "Connected"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:945
-msgctxt "TvDetail"
-msgid "Wake failed"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:947
-msgctxt "TvDetail"
-msgid "Warming up…"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:948
-msgctxt "TvDetail"
-msgid "Cooling down…"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:949
-msgctxt "TvDetail"
-msgid "Power state: {}"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:951
-msgctxt "TvDetail"
-msgid ""
-"The adapter this TV connects through is missing. It reconnects on its own "
-"when the adapter is back."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:953
-msgctxt "TvDetail"
-msgid ""
-"No network route to this TV. It reconnects on its own when the network is "
-"back."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:955
-msgctxt "TvDetail"
-msgid ""
-"Wake-on-LAN unavailable — no MAC configured. Pair the TV again or edit the "
-"config to add one."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:956
-msgctxt "TvDetail"
-msgid "Reconnect, or wake from standby with WoL."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:972
-msgctxt "TvDetail"
-msgid "Automation"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:975
-msgctxt "TvDetail"
-msgid ""
-"Whether this TV's profiles can do their job right now. Automated: they act "
-"on it. Paused: held back by a stream, or by the TV being on another input. "
-"Unreachable: the TV can't be reached. Unresponsive: the last action a "
-"profile took didn't take effect. Unmanaged: the profiles don't act on it."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1001
-msgctxt "TvDetail"
-msgid "Managed"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1003
-msgctxt "TvDetail"
-msgid ""
-"Let this TV's System and User profiles act: on the TV, and on this PC for "
-"the TV's own events."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1023
-msgctxt "TvDetail"
-msgid "PROFILES"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1034
-msgctxt "system profile"
-msgid "System"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1036
-msgctxt "TvDetail"
-msgid "Drives daemon lifecycle (boot / shutdown / sleep)."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1055
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1055
-msgctxt "TvDetail"
-msgid "Edit system profile"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1071
-msgctxt "user profile"
-msgid "User"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1073
-msgctxt "TvDetail"
-msgid "Drives session events (lock / unlock / idle)."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1090
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1090
-msgctxt "TvDetail"
-msgid "Edit user profile"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1111
-msgctxt "TvDetail"
-msgid "FROM THE TV"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1115
-msgctxt "TvDetail"
-msgid "Remote power key"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1117
-msgctxt "TvDetail"
-msgid ""
-"Whether the TV's remote can power this PC off (on HDMI-CEC, the TV's \"power "
-"off this device\"), for the profiles' \"On remote power key\"."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1119
-msgctxt "TvDetail"
-msgid "Reaches this PC"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1119
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1119
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1119
-msgctxt "TvDetail"
-msgid "Not on this connection"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1128
-msgctxt "TvDetail"
-msgid "Remote keys"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1130
-msgctxt "TvDetail"
-msgid ""
-"Whether the TV remote's other keys can reach this PC's desktop (on HDMI-CEC, "
-"through an adapter with a remote-control device), for the system profile's "
-"\"Remote keys reach the desktop\"."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1132
-msgctxt "TvDetail"
-msgid "Can reach the desktop"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1141
-msgctxt "TvDetail"
-msgid "Wakes this PC"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1143
-msgctxt "TvDetail"
-msgid ""
-"Whether the TV powering on can wake this PC from sleep (on HDMI-CEC, through "
-"a USB adapter allowed to wake the system), for the system profile's \"On TV "
-"power on\"."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1145
-msgctxt "TvDetail"
-msgid "Can wake it"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1162
-msgctxt "TvDetail"
-msgid "PICTURE"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1166
-msgctxt "TvDetail"
-msgid "Backlight"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1168
-msgctxt "TvDetail"
-msgid "Control power draw and/or reduce burn-in risk."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1181
-msgctxt "screen power"
-msgid "Screen"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1183
-msgctxt "TvDetail"
-msgid ""
-"Turn off the display — a dedicated screen-blank with instant resume where "
-"the TV supports it, otherwise emulated by powering the set off and on."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1202
-msgctxt "TvDetail"
-msgid "AUDIO"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1206
-msgctxt "TvDetail"
-msgid "Volume"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1208
-msgctxt "TvDetail"
-msgid "Set the TV's volume. The slider is locked while the TV is muted."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1221
-msgctxt "TvDetail"
-msgid "Mute"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1223
-msgctxt "TvDetail"
-msgid "Silence the TV without changing its volume."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1242
-msgctxt "TvDetail"
-msgid "INPUT"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1246
-msgctxt "current input"
-msgid "Current"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1248
-msgctxt "TvDetail"
-msgid "Current input shown now; changing it switches the live input."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1262
-msgctxt "primary input"
-msgid "Primary"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1264
-msgctxt "TvDetail"
-msgid "Primary input gating automation; E.g. input used for display."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1305
-msgctxt "TvDetail"
-msgid "CONFIG"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1317
-msgctxt "TvDetail"
-msgid "Edit"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1337
-msgctxt "TvDetail"
-msgid "Cancel"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1348
-msgctxt "TvDetail"
-msgid "Save"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1373
-msgctxt "TvDetail"
-msgid "Couldn't save TV config"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1386
-msgctxt "TvDetail"
-msgid "Name"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1405
-msgctxt "TvDetail"
-msgid "INFO"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1413
-msgctxt "TvDetail"
-msgid "TV ID"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1414
-msgctxt "manufacturer"
-msgid "Make"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1415
-msgctxt "TvDetail"
-msgid "Model"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1416
-msgctxt "TvDetail"
-msgid "Serial"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1417
-msgctxt "TvDetail"
-msgid "Connector"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1434
-msgctxt "TvDetail"
-msgid "DANGER ZONE"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1442
-msgctxt "TvDetail"
-msgid ""
-"Refreshes vendor credentials by running the pairing handshake again. Top-"
-"level settings (name, profile, primary input) are preserved."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1452
-msgctxt "TvDetail"
-msgid "Re-pair"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1464
-msgctxt "TvDetail"
-msgid "Removes this TV from the daemon's configuration. Pairing must be redone."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1474
-msgctxt "TvDetail"
-msgid "Remove TV"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1498
-msgctxt "TvDetailEmpty"
-msgid "Select a TV"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1507
-msgctxt "TvDetailEmpty"
-msgid "Pick a TV from the list, or pair a new one with the + button."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1680
-msgctxt "TvsPane"
-msgid "Remove TV"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1681
-msgctxt "TvsPane"
-msgid ""
-"Remove '{}' from the daemon's configuration? Pairing must be redone if you "
-"re-add it."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1682
-msgctxt "TvsPane"
-msgid "Remove"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1696
-msgctxt "TvsPane"
-msgid "Discard changes"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1697
-msgctxt "TvsPane"
-msgid "Leave the TV's config without saving the changes?"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1698
-msgctxt "TvsPane"
-msgid "Discard"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1708
-msgctxt "TvsPane"
-msgid "Re-pair TV"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1709
-msgctxt "TvsPane"
-msgid ""
-"Re-pair '{}'? This will briefly disconnect the TV and prompt you to confirm "
-"the pairing on the TV screen. Your TV name, profile, and other settings are "
-"preserved."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1710
-msgctxt "TvsPane"
-msgid "Re-pair"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/schema_form.slint:144
-msgctxt "SchemaFieldRow"
-msgid "Auto-detected"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:94
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "Stepper"
 msgid "Discover"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:105
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "Stepper"
 msgid "Configure"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:116
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "Stepper"
 msgid "Pair"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:127
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "Stepper"
 msgid "Done"
 msgstr ""
 
 #. verbatim, not translated.
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:195
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "DiscoveryRow"
 msgid "No access"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:226
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "DiscoveryRow"
 msgid "check permissions"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:247
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "DiscoveryRow"
-msgid ""
-"The daemon can't access {} — insufficient permissions. Check that node's "
-"permissions or the daemon user's group membership."
+msgid "The daemon can't access {} — insufficient permissions. Check that node's permissions or the daemon user's group membership."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:346
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
 msgid "Scanning for TVs…"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:347
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
 msgid "Scanning — found {}, listening for more…"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:349
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
 msgid "No TVs found"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:350
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
 msgid "Found {} TV"
 msgid_plural "Found {} TVs"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:369
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
 msgid "Discovery failed"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:454
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
-msgid ""
-"Network TVs may only answer while awake — make sure the TV is on, or add "
-"it manually below."
+msgid "Network TVs may only answer while awake — make sure the TV is on, or add it manually below."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:489
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
 msgid "Don't see your TV? Add it manually"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:507
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:507
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
 msgid "Vendor"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:564
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:564
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
 msgid "Address"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:587
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
 msgid "Looking up…"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:588
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
 msgid "Continue"
 msgstr ""
 
 #. enough here to identify the TV.
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:599
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDiscover"
 msgid "Any remaining details are filled in on the next step."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:641
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepConfigure"
 msgid "Configure this TV"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:647
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepConfigure"
 msgid "Set how TisVlay should refer to and automate this device."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:657
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:657
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepConfigure"
 msgid "Friendly name"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:664
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepConfigure"
 msgid "e.g. Living Room G4"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:669
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepConfigure"
 msgid "Shown in the TVs pane, tray menu, and CLI."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:679
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepConfigure"
 msgid "Vendor"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:714
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepConfigure"
 msgid "Couldn't load the pairing form: {}"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:732
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:732
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepConfigure"
 msgid "Initial system profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:746
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepConfigure"
 msgid "Drives boot/shutdown/sleep behavior. You can change this later."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:764
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepConfigure"
 msgid "Managed by TisVlay"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:769
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepConfigure"
-msgid ""
-"The daemon will power-cycle this TV in response to desktop session events "
-"(lock, unlock, sleep, shutdown). Untick to keep it paired but ignored by "
-"automation."
+msgid "The daemon will power-cycle this TV in response to desktop session events (lock, unlock, sleep, shutdown). Untick to keep it paired but ignored by automation."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:844
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepPair"
 msgid "Paired successfully"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:845
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepPair"
 msgid "Pairing failed"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:846
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepPair"
 msgid "Confirm the prompt on your TV"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:847
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepPair"
 msgid "Awaiting input on the TV"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:848
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepPair"
 msgid "Connecting to the TV…"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:863
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepPair"
 msgid "Client key stored. TisVlay can now control this TV."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:865
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepPair"
 msgid "The prompt was rejected, or the request timed out."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:866
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepPair"
-msgid ""
-"Use the magic remote (or the directional pad) to choose Accept on the TV."
+msgid "Use the magic remote (or the directional pad) to choose Accept on the TV."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:888
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepPair"
 msgid "Retry pairing"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:894
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepPair"
 msgid "Back to discovery"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:964
-msgctxt "StepDone"
-msgid "{} is ready."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:964
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDone"
 msgid "TV"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:973
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDone"
-msgid ""
-"The new TV will appear selected in the TVs pane. Boot, sleep, and session "
-"events follow the default profile until you change it."
+msgid "{} is ready."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:989
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
+msgctxt "StepDone"
+msgid "The new TV will appear selected in the TVs pane. Boot, sleep, and session events follow the default profile until you change it."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDone"
 msgid "MAC detected from the TV: {}"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:991
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDone"
 msgid "MAC updated to {}."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:992
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDone"
 msgid "The TV reports {} for its active connection, but {} was entered."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:1004
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDone"
 msgid "Use reported"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:1010
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDone"
 msgid "Keep mine"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:1030
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDone"
 msgid "Vendor: "
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:1064
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDone"
 msgid "Managed"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:1064
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "StepDone"
 msgid "Unmanaged"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:1143
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "PairingWizardPane"
 msgid "Pair"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:1144
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:1144
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "PairingWizardPane"
 msgid "Next"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:1145
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "PairingWizardPane"
 msgid "Close"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:1247
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "PairingWizardPane"
 msgid "Cancel"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/pairing_wizard.slint:1260
+#: crates/tisvlay-gui/ui/components/pairing_wizard.slint
 msgctxt "PairingWizardPane"
 msgid "Back"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/about_pane.slint:156
-msgctxt "ComponentRow"
-msgid "Config"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:157
-msgctxt "ComponentRow"
-msgid "Open component config"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:273
-#: crates/tisvlay-gui/ui/components/about_pane.slint:273
-msgctxt "AboutPane"
-msgid "Open TisVlay website"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:330
-msgctxt "AboutPane"
-msgid "TV Display control for Linux."
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:357
-msgctxt "AboutPane"
-msgid "Open release notes"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:368
-msgctxt "AboutPane"
-msgid "Diagnostics"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:369
-msgctxt "AboutPane"
-msgid "Copy diagnostics to clipboard"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:380
-msgctxt "AboutPane"
-msgid "Report issue"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:381
-msgctxt "AboutPane"
-msgid "Open issue tracker"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:392
-msgctxt "AboutPane"
-msgid "COMPONENTS"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:404
-msgctxt "AboutPane"
-msgid "LICENSE"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:424
-msgctxt "AboutPane"
-msgid "View third-party notices"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/about_pane.slint:425
-msgctxt "AboutPane"
-msgid "Open third-party notices"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:79
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileListRow"
 msgid "{}, default profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:105
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileListRow"
 msgid "Active"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:107
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileListRow"
 msgid "Assigned"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:108
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileListRow"
 msgid "Unassigned"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:195
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileSectionHeader"
 msgid "Create new {} profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:221
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileSectionHeader"
 msgid "Create a new profile."
 msgstr ""
 
 #. count it wouldn't fit beside the add button.
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:379
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileList"
 msgid "SYSTEM · {}"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:402
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:402
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileList"
 msgid "Loading"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:447
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileList"
 msgid "USER · {}"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:471
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileList"
 msgid "Session service unavailable"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:604
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:604
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileRowTrailing"
 msgid "Land on primary input"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:627
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:627
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileRowTrailing"
 msgid "Fires while streaming"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:628
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:628
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileRowTrailing"
 msgid "Suppressed while streaming"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:663
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileRowTrailing"
 msgid "Reset {} to default"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:665
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileRowTrailing"
 msgid "Reset field"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1053
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "{}, default profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1072
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1072
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "Profile name"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1103
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1103
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "Rename profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1120
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1120
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "Delete profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1132
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "Save rename"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1144
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "Cancel rename"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1171
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "Used by:"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1203
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "Edit {} config"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1221
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "Assigned"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1222
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "Unassigned"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1229
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "Active"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1229
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
 msgid "Inactive"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1345
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetail"
 msgid "USER PROFILE"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1346
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetail"
 msgid "SYSTEM PROFILE"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1358
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetail"
-msgid ""
-"Profile automation maps events to actions. Unset fields inherit from default."
+msgid "Profile automation maps events to actions. Unset fields inherit from default."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1367
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1367
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetail"
 msgid "Duplicate profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1378
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1378
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetail"
 msgid "Reset profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1446
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetail"
 msgid "FROM THE TV"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1458
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetail"
-msgid ""
-"What this PC does when the TV powers off by itself, or when the TV's remote "
-"powers this PC off, whether the TV powering on wakes this PC, and whether "
-"the remote's keys reach the desktop. TisVlay's own power-offs never count, "
-"and neither event acts while a stream arms the TV. The TV's pane shows what "
-"its connection supports."
+msgid "What this PC does when the TV powers off by itself, or when the TV's remote powers this PC off, whether the TV powering on wakes this PC, and whether the remote's keys reach the desktop. TisVlay's own power-offs never count, and neither event acts while a stream arms the TV. The TV's pane shows what its connection supports."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1503
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetail"
 msgid "STREAMING"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1515
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetail"
-msgid ""
-"What counts as a stream, so events can be suppressed for an empty room. "
-"Suppress an individual event with the network toggle on its row in FIELDS "
-"above."
+msgid "What counts as a stream, so events can be suppressed for an empty room. Suppress an individual event with the network toggle on its row in FIELDS above."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1553
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetail"
 msgid "Streaming apps, hooks and remote logins always arm."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1559
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetail"
 msgid "On: any screen capture (OBS, browser tab-share) also arms."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1586
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailEmpty"
 msgid "Select a profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1595
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailEmpty"
 msgid "Pick a profile from the list, or create one with the + button."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1674
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "'default' is reserved."
 msgstr ""
 
 #. committing; the daemon enforces uniqueness server-side.
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1710
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "{} (copy)"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1781
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "Delete profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1783
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
-msgid ""
-"Cannot delete '{}': still used by {}. Remove or reassign these TVs first."
+msgid "Cannot delete '{}': still used by {}. Remove or reassign these TVs first."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1786
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "Delete '{}'? This action cannot be undone."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1787
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "Delete"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1802
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "New system profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1803
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "New user profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1804
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1804
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "Enter a name for the new profile."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1805
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1805
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "guest"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1806
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "Create"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1825
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "Duplicate profile"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1828
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "Duplicate"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1850
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "Reset all fields"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1851
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
-msgid ""
-"Clear every locally-set field on '{}'? Inheriting values resume from the "
-"default profile."
+msgid "Clear every locally-set field on '{}'? Inheriting values resume from the default profile."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/profiles_pane.slint:1853
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfilesPane"
 msgid "Reset all"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/schema_form.slint
+msgctxt "SchemaFieldRow"
+msgid "Auto-detected"
+msgstr ""
+
+#. The couch-mode preference's choices, in the order of `mode-index`.
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Follow the session"
+msgstr ""
+
+#. The couch-mode preference's choices, in the order of `mode-index`.
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Off"
+msgstr ""
+
+#. The couch-mode preference's choices, in the order of `mode-index`.
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "On"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Settings"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Tray service is not running"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Start it to change these settings."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "NOTIFY ME ABOUT"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "TV connection"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Notify when a TV connects or disconnects."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Pairing outcome"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Notify when pairing or re-pairing completes or fails."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Wake outcome"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Notify when a Wake-on-LAN attempt succeeds or fails."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Daemon offline"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Notify when the connection to the daemon is lost."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Test notification"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Send one now, to check that your desktop shows notifications."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Send test notification"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "COUCH MODE"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Couch mode"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Maximized and scaled up, with the keys arranged for a remote. Following the session turns it on under a TV shell such as Plasma Bigscreen."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Scale"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "On top of the display's own scale, in percent. Larger for a farther couch or a smaller screen."
+msgstr ""
+
+#. the model in a pure-binding context.
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvList"
+msgid "AUTOMATED · {}/{}"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvList"
+msgid "Pair a new TV"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvList"
+msgid "Pair a new TV — opens the pairing wizard."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvList"
+msgid "Daemon offline"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvList"
+msgid "TVs hidden: version mismatch"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvList"
+msgid "Loading"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvList"
+msgid "No TVs configured"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetailHeader"
+msgid "Connected"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetailHeader"
+msgid "Waiting for adapter"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetailHeader"
+msgid "Waiting for network"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetailHeader"
+msgid "Disconnected"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvConfigEditForm"
+msgid "Friendly name"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvConfigEditForm"
+msgid "e.g. Living Room G4"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "STATUS"
+msgstr ""
+
+#. must still offer "Power on".
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Power off"
+msgstr ""
+
+#. must still offer "Power on".
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Power on"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Sending wake-up…"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Connecting…"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Waiting for the network…"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Waiting for the adapter…"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Connected"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Wake failed"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Warming up…"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Cooling down…"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Power state: {}"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "The adapter this TV connects through is missing. It reconnects on its own when the adapter is back."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "No network route to this TV. It reconnects on its own when the network is back."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Wake-on-LAN unavailable — no MAC configured. Pair the TV again or edit the config to add one."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Reconnect, or wake from standby with WoL."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Automation"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Whether this TV's profiles can do their job right now. Automated: they act on it. Paused: held back by a stream, or by the TV being on another input. Unreachable: the TV can't be reached. Unresponsive: the last action a profile took didn't take effect. Unmanaged: the profiles don't act on it."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Managed"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Let this TV's System and User profiles act: on the TV, and on this PC for the TV's own events."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "PROFILES"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "system profile"
+msgid "System"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Drives daemon lifecycle (boot / shutdown / sleep)."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Edit system profile"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "user profile"
+msgid "User"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Drives session events (lock / unlock / idle)."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Edit user profile"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "FROM THE TV"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Remote power key"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Whether the TV's remote can power this PC off (on HDMI-CEC, the TV's \"power off this device\"), for the profiles' \"On remote power key\"."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Not on this connection"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Reaches this PC"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Remote keys"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Whether the TV remote's other keys can reach this PC's desktop (on HDMI-CEC, through an adapter with a remote-control device), for the system profile's \"Remote keys reach the desktop\"."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Can reach the desktop"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Wakes this PC"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Whether the TV powering on can wake this PC from sleep (on HDMI-CEC, through a USB adapter allowed to wake the system), for the system profile's \"On TV power on\"."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Can wake it"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "PICTURE"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Backlight"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Control power draw and/or reduce burn-in risk."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "screen power"
+msgid "Screen"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Turn off the display — a dedicated screen-blank with instant resume where the TV supports it, otherwise emulated by powering the set off and on."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "AUDIO"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Volume"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Set the TV's volume. The slider is locked while the TV is muted."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Mute"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Silence the TV without changing its volume."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "INPUT"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "current input"
+msgid "Current"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Current input shown now; changing it switches the live input."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "primary input"
+msgid "Primary"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Primary input gating automation; E.g. input used for display."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "CONFIG"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Edit"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Cancel"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Save"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Couldn't save TV config"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Name"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "INFO"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "TV ID"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "manufacturer"
+msgid "Make"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Model"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Serial"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Connector"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "DANGER ZONE"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Refreshes vendor credentials by running the pairing handshake again. Top-level settings (name, profile, primary input) are preserved."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Re-pair"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Removes this TV from the daemon's configuration. Pairing must be redone."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "Remove TV"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetailEmpty"
+msgid "Select a TV"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetailEmpty"
+msgid "Pick a TV from the list, or pair a new one with the + button."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvsPane"
+msgid "Remove TV"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvsPane"
+msgid "Remove '{}' from the daemon's configuration? Pairing must be redone if you re-add it."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvsPane"
+msgid "Remove"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvsPane"
+msgid "Discard changes"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvsPane"
+msgid "Leave the TV's config without saving the changes?"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvsPane"
+msgid "Discard"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvsPane"
+msgid "Re-pair TV"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvsPane"
+msgid "Re-pair '{}'? This will briefly disconnect the TV and prompt you to confirm the pairing on the TV screen. Your TV name, profile, and other settings are preserved."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvsPane"
+msgid "Re-pair"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/globals/automation.slint
+msgctxt "automation"
+msgid "Automated"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/globals/automation.slint
+msgctxt "automation"
+msgid "Paused"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/globals/automation.slint
+msgctxt "automation"
+msgid "Unreachable"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/globals/automation.slint
+msgctxt "automation"
+msgid "Unresponsive"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/globals/automation.slint
+msgctxt "automation"
+msgid "Unmanaged"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/main.slint
+msgctxt "AppWindow"
+msgid "TVs"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/main.slint
+msgctxt "AppWindow"
+msgid "Profiles"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/main.slint
+msgctxt "AppWindow"
+msgid "Settings"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/main.slint
+msgctxt "AppWindow"
+msgid "About"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/main.slint
+msgctxt "AppWindow"
+msgid "Reload config files"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/main.slint
+msgctxt "AppWindow"
+msgid "Reload"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/main.slint
+msgctxt "AppWindow"
+msgid "Reload the daemon, session and tray config files from disk — applies edits made outside the app."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/main.slint
+msgctxt "AppWindow"
+msgid "Daemon"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/main.slint
+msgctxt "AppWindow"
+msgid "Session"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/main.slint
+msgctxt "AppWindow"
+msgid "Tray"
+msgstr ""
+
+#. can't hover still hears it.
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "ContextualHelpButton"
+msgid "Show help"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "LineEditField"
+msgid "Undo"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "LineEditField"
+msgid "Redo"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "LineEditField"
+msgid "Cut"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "LineEditField"
+msgid "Copy"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "LineEditField"
+msgid "Paste"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "LineEditField"
+msgid "Select All"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "InlineError"
+msgid "Dismiss"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "ThemedSpinBox"
+msgid "Increase"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "ThemedSpinBox"
+msgid "Decrease"
+msgstr ""
+
+#. the universal verb makes for a useful screen-reader phrase.
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "CopyBtn"
+msgid "Copy"
+msgstr ""
+
+#. the universal verb makes for a useful screen-reader phrase.
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "CopyBtn"
+msgid "Copy {}"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "ConfirmDialog"
+msgid "OK"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "ConfirmDialog"
+msgid "Cancel"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "NameInputDialog"
+msgid "Create"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/widgets.slint
+msgctxt "NameInputDialog"
+msgid "Cancel"
 msgstr ""

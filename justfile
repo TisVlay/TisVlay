@@ -199,43 +199,55 @@ licenses-html:
 # --- i18n / translation catalogs ---------------------------------------
 #
 # One translatable crate today: `tisvlay-gui` (Slint UI + Rust). It owns
-# its gettext domain and `.pot` template; per-locale `.po` files live
-# under `crates/tisvlay-gui/lang/<locale>/LC_MESSAGES/tisvlay-gui.po`.
-# The tray's user-facing strings (menu items, notification copy) are
-# not gettext-wired yet — tracked in docs/ideas/switchover-followups.md.
-#
-# `i18n-extract` rebuilds the `.pot` template from source. The pass
-# combines Rust (`gettext("…")` via xgettext) and Slint (`@tr("…")`
-# via slint-tr-extractor) into one `.pot`. Run this whenever
-# user-facing strings change.
-#
-# `i18n-update` merges the refreshed `.pot` into every existing
-# per-locale `.po`, marking new entries fuzzy and obsoleting
-# removed ones.
-#
-# Nothing compiles the `.po` files to `.mo` yet: only English ships.
-# docs/i18n.md says what the first translation needs.
+# its gettext domain and `.pot` template. The tray's user-facing strings
+# (menu items, notification copy) are not gettext-wired yet — tracked in
+# docs/ideas/switchover-followups.md. docs/i18n.md has the layout and the
+# workflow, and what the first translation still needs.
 gui_lang_dir := "crates/tisvlay-gui/lang"
 gui_pot := gui_lang_dir + "/tisvlay-gui.pot"
 
-# Extract translatable strings into the .pot template.
-[group('check')]
-i18n-extract:
-    @mkdir -p {{ gui_lang_dir }}
-    # Rust pass: xgettext on every gettext()/ngettext() call site.
+# A template in the form that is committed: references by file with no
+# line numbers, entries by file, unwrapped, and no creation date, so that
+# it changes only when a string does. Only for a template fresh from the
+# extractors: a second pass would order it differently.
+[private]
+_i18n-finish pot:
+    msgcat --add-location=file --sort-by-file --no-wrap -o {{ pot }} {{ pot }}
+    sed -i '/^"POT-Creation-Date: /d' {{ pot }}
+
+# The window's template, written to `pot`: Rust (`gettext("…")`, by
+# xgettext) and Slint (`@tr("…")`, by slint-tr-extractor, joined to it).
+[private]
+_i18n-gui-pot pot: && (_i18n-finish pot)
+    @mkdir -p "$(dirname {{ pot }})"
     xgettext --language=Rust --keyword=gettext --keyword=ngettext:1,2 \
         --from-code=UTF-8 --package-name=tisvlay-gui \
         --copyright-holder='TisVlay contributors' \
-        --output={{ gui_pot }} \
+        --output={{ pot }} \
         $(find crates/tisvlay-gui-app/src -name '*.rs')
-    # Slint pass: append @tr() strings to the same .pot via --join-existing.
     slint-tr-extractor --join-existing --default-domain=tisvlay-gui \
         --package-name=tisvlay-gui \
-        -o {{ gui_pot }} \
+        -o {{ pot }} \
         $(find crates/tisvlay-gui/ui -name '*.slint')
-    @echo "Wrote {{ gui_pot }} — review and commit."
 
-# Merge the refreshed .pot into every existing per-locale .po file.
+# Extract translatable strings into the .pot template; commit what changes.
+[group('check')]
+i18n-extract: (_i18n-gui-pot gui_pot)
+
+_i18n_check_dir := "target/i18n-check"
+
+# Extracts beside the build and compares, changing nothing in the tree.
+# The templates' bytes are the dev shell's extractors': another release of
+# gettext or slint-tr-extractor may write them differently.
+#
+# Fail if a committed .pot template isn't what the sources give
+[group('check')]
+i18n-check: (_i18n-gui-pot _i18n_check_dir / "tisvlay-gui.pot")
+    diff -u {{ gui_pot }} {{ _i18n_check_dir }}/tisvlay-gui.pot \
+        || { echo "a template is stale: run \`just i18n-extract\` and commit it" >&2; exit 1; }
+
+# Merge the refreshed .pot into every existing per-locale .po file,
+# marking new entries fuzzy and obsoleting removed ones.
 [group('check')]
 i18n-update: i18n-extract
     @for po in {{ gui_lang_dir }}/*/LC_MESSAGES/tisvlay-gui.po; do \

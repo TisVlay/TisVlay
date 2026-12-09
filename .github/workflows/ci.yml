@@ -169,6 +169,8 @@ jobs:
 
       # The workflow linters are skipped here: the checks job runs them on
       # every change, and this job doesn't install them.
+      # i18n-check is skipped everywhere in CI: the templates come from the
+      # dev shell's xgettext, and the runner's can't read Rust.
       - name: Lint
         uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
         with:
@@ -179,6 +181,7 @@ jobs:
             --skip test
             --skip actionlint
             --skip zizmor
+            --skip i18n-check
 
       # Single instrumented build for clippy + tests + doc tests +
       # coverage report — see `just test-ci` and `docs/build.md`
