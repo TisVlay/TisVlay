@@ -1073,6 +1073,68 @@ fn a_confirm_dialog_holds_focus_and_closes_back_onto_its_opener() {
     assert_eq!(*removed.borrow(), 1, "Return on Confirm removes");
 }
 
+/// A dropdown with more options than its list shows opens scrolled to
+/// its current value, and stays there under the pointer: hovering a row
+/// moves the cursor to it, not the list under the pointer.
+#[test]
+fn hovering_a_long_dropdown_list_doesnt_scroll_it() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_daemon_available(true);
+    let names: Vec<SharedString> = (0..10)
+        .map(|i| SharedString::from(format!("Profile {i}")))
+        .collect();
+    app.set_tvs(ModelRc::new(VecModel::from(vec![TvViewModel {
+        uuid: SharedString::from("tv-1"),
+        name: SharedString::from("Test TV"),
+        connected: true,
+        system_profile: names[8].clone(),
+        ..Default::default()
+    }])));
+    app.set_system_profiles(ModelRc::new(VecModel::from(names)));
+    app.set_selected_tv_index(0);
+    app.set_active_pane(Pane::Tvs);
+    bind_key_router(&app);
+    make_tall(&app);
+    assert!(tab_to(&app, "tv-detail-tv-1-system-profile"));
+    press(&app, Key::Return);
+
+    // Six rows show, the current value the last of them: the first is
+    // the fourth option, and the third lies above the list's top edge.
+    let list_top = ElementHandle::find_by_element_id(&app, "SelectOverlay::flyout")
+        .next()
+        .expect("Return opened the list")
+        .absolute_position()
+        .y;
+    let row = |label: &str| {
+        ElementHandle::find_by_accessible_label(&app, label)
+            .next()
+            .unwrap_or_else(|| panic!("the list has a row for {label}"))
+    };
+    let opened_at = row("Profile 3").absolute_position().y;
+    assert!(
+        opened_at >= list_top && row("Profile 2").absolute_position().y < list_top,
+        "the list opened with the fourth option its first row in view"
+    );
+    let (at, size) = (
+        row("Profile 3").absolute_position(),
+        row("Profile 3").size(),
+    );
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(
+                at.x + size.width / 2.0,
+                at.y + size.height / 2.0,
+            ),
+        });
+    settle();
+    assert_eq!(
+        row("Profile 3").absolute_position().y,
+        opened_at,
+        "the row under the pointer stayed where it was"
+    );
+}
+
 #[test]
 fn a_dialog_with_a_disabled_confirm_cycles_past_it() {
     i_slint_backend_testing::init_no_event_loop();
