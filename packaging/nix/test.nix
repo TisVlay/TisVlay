@@ -83,6 +83,7 @@ pkgs.testers.runNixOSTest {
     listing = machine.succeed(
         "tisvlay --socket /run/tisvlay/zenoh.sock list"
     )
+    assert "No TVs configured" in listing, f"expected an empty TV list, got {listing!r}"
 
     # Access model: alice (in the tisvlay group via services.tisvlay.users)
     # can reach the daemon; bob can't even traverse the runtime dir.
