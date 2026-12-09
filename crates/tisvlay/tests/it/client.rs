@@ -576,6 +576,43 @@ async fn a_dropped_client_closes_its_link() {
     }
 }
 
+/// A client dropped while its service's release check is still unanswered
+/// releases its session all the same: the check, which holds the session
+/// to ask again, doesn't outlive the client. The service here holds its
+/// liveliness token and never serves `info`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_dropped_mid_release_check_closes_its_link() {
+    let dir = tisvlay_test::socket_tempdir();
+    let socket = dir.path().join("sys.sock");
+    let service = zenoh::open(tisvlay_protocol::bootstrap::peer_config(&socket).unwrap())
+        .await
+        .unwrap();
+    let _token = service
+        .liveliness()
+        .declare_token(tisvlay_protocol::keys::daemon_alive("t"))
+        .await
+        .unwrap();
+    let daemon = DaemonClient::connect(&socket, "t").await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !daemon.is_available() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the client never found the service"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(daemon.service_info().is_none(), "nothing answers the check");
+
+    drop(daemon);
+    while service.info().peers_zid().await.count() != 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the dropped client's link stayed up"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// A daemon on another release line is refused, gated reads included,
 /// until it restarts on a matching release.
 #[tokio::test(flavor = "multi_thread")]

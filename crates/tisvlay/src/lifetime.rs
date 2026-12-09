@@ -41,7 +41,7 @@ use zenoh::sample::{Sample, SampleKind};
 use zenoh_ext::{AdvancedSubscriber, AdvancedSubscriberBuilderExt, HistoryConfig, RecoveryConfig};
 
 use crate::handshake::Handshake;
-use crate::{EVENT_CAPACITY, Error, Result, Service, ServiceInfo, StateEvent, on_liveliness};
+use crate::{EVENT_CAPACITY, Error, Result, Service, ServiceInfo, StateEvent, check_release};
 
 /// The first wait before a failed subscription is retried, doubling up
 /// to [`SUBSCRIBE_RETRY_MAX`].
@@ -118,7 +118,8 @@ impl<M> Clone for LifetimeMirror<M> {
 }
 
 /// One lifetime's tasks: the setup that subscribes (retrying until it
-/// can), and a task per subscription.
+/// can), then checks the service's release and waits for its history,
+/// and a task per subscription.
 struct Lifetime {
     setup: JoinHandle<()>,
     pumps: Arc<Mutex<Vec<JoinHandle<()>>>>,
@@ -247,21 +248,18 @@ impl<M: Mirror> LifetimeMirror<M> {
             for event in removed {
                 let _ = self.events.send(event);
             }
-            on_liveliness(
-                false,
-                disappeared(M::SERVICE),
-                &self.handshake,
-                &self.events,
-                &caller,
-                M::SERVICE,
-                |caller| service_info(caller, M::SERVICE),
-            );
+            // Its release goes before the announcement, so a reader
+            // acting on that sees none; the next lifetime gets a fresh
+            // check.
+            self.handshake.reset();
+            let _ = self.events.send(disappeared(M::SERVICE));
         }
     }
 
     /// Subscribe, then report the service available: a client that waits
     /// for it finds the subscriptions in place, their history replaying
-    /// as it arrives. Then wait for the history to arrive.
+    /// as it arrives. Then check its release, and wait for the history
+    /// to arrive.
     fn begin(&self, session: &Session, site: &str, caller: &Arc<Caller>) -> Lifetime {
         let deadline = tokio::time::Instant::now() + HYDRATE_DEADLINE;
         let pumps = Arc::new(Mutex::new(Vec::new()));
@@ -283,16 +281,16 @@ impl<M: Mirror> LifetimeMirror<M> {
                 // be missed.
                 let events = this.events.subscribe();
                 this.lock().alive = true;
-                on_liveliness(
-                    true,
-                    appeared(M::SERVICE),
+                let _ = this.events.send(appeared(M::SERVICE));
+                // Both on this task, so the check ends with the lifetime.
+                let check = check_release(
                     &this.handshake,
                     &this.events,
                     &caller,
                     M::SERVICE,
                     |caller| service_info(caller, M::SERVICE),
                 );
-                this.hydrate(&site, events, deadline).await;
+                tokio::join!(check, this.hydrate(&site, events, deadline));
             }
         });
         Lifetime { setup, pumps }

@@ -1391,60 +1391,42 @@ impl TrayClient {
     }
 }
 
-/// Announce a service's liveliness edge (`announce`) and keep its client's
-/// release check in step: a service that went away loses its release
-/// before the announcement, so a reader acting on it sees none, and its
-/// next lifetime gets a fresh check. One that appeared is checked at once,
-/// after the announcement, so its release (and a mismatch) reaches the
-/// watcher without waiting for a call. A failed check is retried, backing
-/// off, for as long as that lifetime lasts. The check runs on its own
-/// task, so a slow `info` never holds up the next liveliness edge.
-fn on_liveliness<F, Fut>(
-    alive: bool,
-    announce: StateEvent,
-    handshake: &Arc<Handshake>,
+/// Check the release of a service that just appeared, so it (and a
+/// mismatch) reaches the watcher without waiting for a call. A failed
+/// check is retried, backing off, until one settles.
+///
+/// This is a future for the task that holds the service's lifetime, not
+/// a task of its own: the check ends with the lifetime, and with it the
+/// hold on the session that `caller` has. That task isn't the one reading
+/// liveliness, so a slow `info` never holds up the next edge.
+async fn check_release<F, Fut>(
+    handshake: &Handshake,
     events: &broadcast::Sender<StateEvent>,
     caller: &Arc<Caller>,
     service: Service,
     info: F,
 ) where
-    F: Fn(Arc<Caller>) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = std::result::Result<ServiceInfo, tisvlay_protocol::caller::RpcError>>
-        + Send,
+    F: Fn(Arc<Caller>) -> Fut,
+    Fut: Future<Output = std::result::Result<ServiceInfo, tisvlay_protocol::caller::RpcError>>,
 {
-    if !alive {
-        handshake.reset();
-        let _ = events.send(announce);
-        return;
-    }
-    // Read before spawning, on the liveliness task: a `reset` for this
-    // service going away can only come after it.
-    let lifetime = handshake.lifetime();
-    let _ = events.send(announce);
-    let handshake = Arc::clone(handshake);
-    let events = events.clone();
-    let caller = Arc::clone(caller);
-    tokio::spawn(async move {
-        let mut backoff = CHECK_RETRY_FIRST;
-        loop {
-            let caller = Arc::clone(&caller);
-            let checked = handshake
-                .ensure(&events, || async {
-                    info(caller).await.map_err(|e| Error::from_rpc(service, e))
-                })
-                .await;
-            // Settled, a mismatch included; or the service went away, and
-            // its next lifetime gets its own check.
-            if handshake.info().is_some() || handshake.lifetime() != lifetime {
-                return;
-            }
-            if let Err(e) = checked {
-                debug!(%service, error = %e, ?backoff, "release check failed; retrying");
-            }
-            tokio::time::sleep(backoff).await;
-            backoff = (backoff * 2).min(CHECK_RETRY_MAX);
+    let mut backoff = CHECK_RETRY_FIRST;
+    loop {
+        let caller = Arc::clone(caller);
+        let checked = handshake
+            .ensure(events, || async {
+                info(caller).await.map_err(|e| Error::from_rpc(service, e))
+            })
+            .await;
+        // Settled, a mismatch included.
+        if handshake.info().is_some() {
+            return;
         }
-    });
+        if let Err(e) = checked {
+            debug!(%service, error = %e, ?backoff, "release check failed; retrying");
+        }
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(CHECK_RETRY_MAX);
+    }
 }
 
 /// The first wait before a failed release check is retried, doubling up
