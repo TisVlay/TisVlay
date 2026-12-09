@@ -14,6 +14,7 @@ Everything in the TisVlay app is also available from a terminal with the `tisvla
 | **Screen** switch | `tisvlay screen <id> on\|off` |
 | **Backlight**, **Volume**, **Mute** | `tisvlay backlight`, `tisvlay volume`, `tisvlay mute` |
 | **Current** input / **Primary** input | `tisvlay input`, `tisvlay primary-input` |
+| **Connector** | `tisvlay display-connector`; `tisvlay displays` lists the choices |
 | **Managed** switch | `tisvlay managed <id> on\|off` |
 | **Automation**, and the mark beside a TV | `tisvlay automation <id>` |
 | **PROFILES** dropdowns | `tisvlay system-profile`, `tisvlay user-profile` |
@@ -42,7 +43,7 @@ tisvlay mute <id> --toggle    # flip mute, printing what was sent: on
 
 - A read prints what you'd type to set it (`on`/`off`, a number, an input or profile id), so its output can be fed straight back in. With `--json` it prints the bare JSON value.
 - On/off settings accept `on`/`off` (or `true`/`false`, `yes`/`no`, `1`/`0`) and take `--toggle`.
-- Settings that can be unset (the primary input, the assigned profiles) take `--clear`. A TV with no assigned profile reads as the default profile's id; an unset primary input prints nothing.
+- Settings that can be unset (the primary input, the display connector, the assigned profiles) take `--clear`. A TV with no assigned profile reads as the default profile's id; an unset primary input or display connector prints nothing.
 - Commands that change something print nothing when they succeed. A failure exits non-zero with the reason on stderr.
 - A reader that stops early, as in `tisvlay watch | head`, ends the command quietly with status 0.
 - `power` reads `on` only when the TV is connected and awake, so a TV switched off with its remote reads `off`, and `power --toggle` wakes it. A TV whose screen alone is off reads `on`, and `power on` leaves it so; `screen on` lights it.

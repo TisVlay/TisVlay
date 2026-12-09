@@ -116,3 +116,10 @@ Three read-only reviews (design soundness, implementation correctness, maintaina
 - **For review gained** the same-make third display (3), the stability of `cardN` names (5) and what `--dpms-connector` does beside the setting (11).
 
 Not taken: a provenance enum with room for a backend-reported connector (nothing reports one yet); a completer for the connector argument (recorded as a follow-up); regenerating the guide's screenshots, which needs the window rendered on this machine.
+
+## Deviations
+
+- **Step 1 has no wire test.** `serve_with_displays` lands there, since the probe's spawn moves into `serve_stack`, but its first caller is step 2's wire test: an EDID match over the wire needs synthesized EDID bytes, which the probe's unit tests already build.
+- **The window's row is read in the projection test,** not the callback round trip: that rig runs no state watcher, so its rows never refresh. The round trip drives the callback against the daemon and reads the display list the refresh writes.
+- **No screenshots were remade.** The TV page's two pictures end above the new DISPLAY group, so they are unchanged; the group has not been looked at rendered.
+- **`docs/ideas/cec-followups.md` is untouched.** Its "DPMS-mirror may not engage for a USB-CEC TV" entry is what the setting answers (a set TV needs no identity and no EDID), but the file has edits in flight elsewhere; shrink the entry when the plan retires.

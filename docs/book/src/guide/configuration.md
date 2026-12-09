@@ -27,6 +27,7 @@ id = "9a3f1b22-c4d8-4e90-b21f-7f1a2c8e5b40"   # assigned at pair time (optional 
 name = "Office"
 vendor = "lg"
 primary_input = "HDMI_1"   # the input this PC uses (for input-aware automation)
+display_connector = "card1-HDMI-A-1"   # the PC connector the TV is cabled to (optional; see below)
 managed = true             # participate in automation
 
 [tv.profile]
@@ -38,6 +39,8 @@ mac = "84:90:0a:63:a9:94"  # Wake-on-LAN; read from the TV at pair time if left 
 # LG also stores, set automatically during pairing:
 #   client_key = "…"   scheme = "wss"
 ```
+
+`display_connector` is the PC display connector whose blanking and waking the TV follows, by its name under `/sys/class/drm` (`tisvlay displays` lists them). Leave it out and TisVlay matches the TV to a connector by what the display reports about itself, which is enough unless two displays report the same; [Automation](./automation.md#the-machine-system-profiles) says when to set it. A name no connector has at the moment is kept, and the TV follows no connector until one does.
 
 A CEC TV uses the same shape with CEC keys instead:
 
