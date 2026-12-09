@@ -741,7 +741,7 @@ The system tray
 ###### **Options:**
 
 * `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
-* `--user-socket <USER_SOCKET>` — Session-service user socket (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock; none when XDG_RUNTIME_DIR is unset). Missing socket just hides user profiles
+* `--user-socket <USER_SOCKET>` — Session-service user socket (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock; required when XDG_RUNTIME_DIR is unset). While nothing answers there the menu has no user profiles
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`

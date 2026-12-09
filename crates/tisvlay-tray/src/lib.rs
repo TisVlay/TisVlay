@@ -8,7 +8,7 @@ pub mod service;
 pub mod state;
 pub mod tray;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -78,10 +78,8 @@ impl std::fmt::Debug for Reconcilers {
 pub struct TrayOptions {
     pub system_socket: PathBuf,
     /// The session service's socket. Unreachable = no user profiles in
-    /// the menu until it answers; `None` (no flag and no runtime
-    /// directory) = none this run, nor the settings service and the
-    /// composed icons, which both live there.
-    pub user_socket: Option<PathBuf>,
+    /// the menu until it answers.
+    pub user_socket: PathBuf,
     pub site: String,
     /// The tray's own file — notification settings (tray.toml).
     pub config: PathBuf,
@@ -103,25 +101,16 @@ pub async fn run(options: TrayOptions) -> Result<()> {
     })?;
     // Background-retry link: the session service may start (or restart)
     // any time; user keys hydrate whenever it appears.
-    let user = match &options.user_socket {
-        Some(user_socket) => match bootstrap::client_config_resilient(user_socket) {
-            Ok(config) => match zenoh::open(config).await {
-                Ok(session) => Some(session),
-                Err(e) => {
-                    warn!(%e, "user socket session failed; user profiles hidden");
-                    None
-                }
-            },
+    let user = match bootstrap::client_config_resilient(&options.user_socket) {
+        Ok(config) => match zenoh::open(config).await {
+            Ok(session) => Some(session),
             Err(e) => {
-                warn!(%e, "user socket config failed");
+                warn!(%e, "user socket session failed; user profiles hidden");
                 None
             }
         },
-        None => {
-            warn!(
-                "no user socket: XDG_RUNTIME_DIR isn't set and --user-socket wasn't passed; \
-                 user profiles hidden, settings service and composed icons off"
-            );
+        Err(e) => {
+            warn!(%e, "user socket config failed");
             None
         }
     };
@@ -138,11 +127,12 @@ pub async fn run(options: TrayOptions) -> Result<()> {
     // retry loop, re-serving after every hub restart. It's independent of
     // the tray icon, so it starts first: the GUI reaches the tray over the
     // user socket even where the desktop has no StatusNotifier host.
-    if let Some(user_socket) = options.user_socket.clone() {
+    tokio::spawn({
+        let user_socket = options.user_socket.clone();
         let site = options.site.clone();
         let config = options.config.clone();
         let notifier = notifier.clone();
-        tokio::spawn(async move {
+        async move {
             loop {
                 match bootstrap::client_config(&user_socket) {
                     Ok(link_config) => match zenoh::open(link_config).await {
@@ -167,8 +157,8 @@ pub async fn run(options: TrayOptions) -> Result<()> {
                 }
                 tokio::time::sleep(Duration::from_secs(3)).await;
             }
-        });
-    }
+        }
+    });
 
     // Tray icon. `assume_sni_available(true)` keeps a missing StatusNotifier
     // host — vanilla GNOME with no AppIndicator extension — from failing the
@@ -180,7 +170,7 @@ pub async fn run(options: TrayOptions) -> Result<()> {
     let mut tray = TvTray::new(cmd_tx, Arc::clone(&open_gui_pending));
     // Beside the user socket, in the user's own runtime directory: a
     // desktop reads the icons from there by the path the tray names.
-    if let Some(beside) = options.user_socket.as_deref().and_then(Path::parent) {
+    if let Some(beside) = options.user_socket.parent() {
         tray.compose_icons(&beside.join("tray-icons"));
     }
     let handle = match tray.assume_sni_available(true).spawn().await {
@@ -761,7 +751,9 @@ mod orchestration_tests {
 
     /// A daemon with the mock backend on `socket`, and a client that has
     /// heard it is there.
-    async fn daemon_and_client(socket: &Path) -> (tisvlay_daemon::Stack, tisvlay::DaemonClient) {
+    async fn daemon_and_client(
+        socket: &std::path::Path,
+    ) -> (tisvlay_daemon::Stack, tisvlay::DaemonClient) {
         let (connector, discovery, _mock) = tisvlay_mock::new_test_parts();
         let stack = tisvlay_daemon::serve(
             socket,

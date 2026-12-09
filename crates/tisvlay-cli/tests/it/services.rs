@@ -137,14 +137,16 @@ async fn daemon_and_session_run_answer_and_stop_cleanly() {
 
 /// With no runtime directory there is no per-user socket, and no shared
 /// directory stands in for one: a service that would listen there
-/// refuses to start, and a verb that would dial there fails, each naming
-/// the flag to pass.
+/// or serve on it refuses to start, and a verb that would dial there
+/// fails, each naming the flag to pass.
 #[tokio::test(flavor = "multi_thread")]
 async fn without_a_runtime_directory_a_missing_socket_flag_is_an_error() {
     let directory = tempfile::tempdir().unwrap();
     let socket = directory.path().join("daemon.sock");
     let socket = socket.to_str().unwrap();
-    let cases: [(&[&str], &str); 3] = [
+    let config = directory.path().join("tray.toml");
+    let config = config.to_str().unwrap();
+    let cases: [(&[&str], &str); 4] = [
         (
             &[
                 "service",
@@ -166,6 +168,10 @@ async fn without_a_runtime_directory_a_missing_socket_flag_is_an_error() {
                 "--sunshine-port",
                 "1",
             ],
+            "--user-socket",
+        ),
+        (
+            &["service", "tray", "--socket", socket, "--config", config],
             "--user-socket",
         ),
         (&["--socket", socket, "stream", "status"], "--user-socket"),
