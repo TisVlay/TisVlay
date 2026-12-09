@@ -11,27 +11,35 @@ use tisvlay_protocol::endpoint::manager;
 use tisvlay_protocol::keys;
 use zenoh::Session;
 
+/// Report the daemon over `daemon`, the outcome of opening its socket. A
+/// socket that didn't open is a daemon that isn't alive: `--json` prints
+/// that like any other answer, and the plain form fails with the open's
+/// own error, which says whether the daemon is down or access is missing.
 pub(crate) async fn status(
-    session: &Session,
-    caller: &Caller,
+    daemon: Result<Session>,
     site: &str,
     socket: &Path,
     json_out: bool,
 ) -> Result<()> {
-    let replies = session
-        .liveliness()
-        .get(keys::daemon_alive(site).as_str())
-        .timeout(Duration::from_secs(2))
-        .await
-        .map_err(|e| anyhow!("liveliness get: {e}"))?;
-    let alive = matches!(replies.recv_async().await, Ok(reply) if reply.result().is_ok());
-    let release = match alive {
-        true => caller
+    let alive = match &daemon {
+        Ok(session) => {
+            let replies = session
+                .liveliness()
+                .get(keys::daemon_alive(site).as_str())
+                .timeout(Duration::from_secs(2))
+                .await
+                .map_err(|e| anyhow!("liveliness get: {e}"))?;
+            matches!(replies.recv_async().await, Ok(reply) if reply.result().is_ok())
+        }
+        Err(_) => false,
+    };
+    let release = match (&daemon, alive) {
+        (Ok(session), true) => Caller::new(session.clone(), site)
             .call::<manager::Info>(&(), &())
             .await
             .ok()
             .map(|info| info.version),
-        false => None,
+        _ => None,
     };
     let compatible = release
         .as_deref()
@@ -82,6 +90,7 @@ pub(crate) async fn status(
         }
         Ok(())
     } else {
+        daemon?;
         bail!(
             "no daemon liveliness token for site '{site}' at {}",
             socket.display()

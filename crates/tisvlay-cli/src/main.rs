@@ -131,10 +131,14 @@ async fn run(cli: Cli) -> Result<()> {
     let site = &cli.site;
     let json_out = cli.json;
     // The verbs that work without the daemon run before its socket opens:
-    // `reload` reports a stopped daemon instead of failing, and the
-    // session-only verbs (the Sunshine stream hook among them) don't need
-    // it at all. Each checks the releases of the services it talks to.
+    // `status` and `reload` report a stopped daemon, and the session-only
+    // verbs (the Sunshine stream hook among them) don't need it at all.
+    // Each checks the releases of the services it talks to; `status`
+    // reports the daemon's.
     let command = match cli.command {
+        Command::Status => {
+            return status(open_client(&socket).await, site, &socket, json_out).await;
+        }
         Command::Reload => {
             let daemon = open_client(&socket)
                 .await
@@ -154,21 +158,21 @@ async fn run(cli: Cli) -> Result<()> {
     };
     let session = open_client(&socket).await?;
     let caller = Caller::new(session.clone(), site.as_str());
-    // Commands that send the daemon rpcs check its release first; `status`
-    // reports it and `watch` is a passive view. `user-profile` talks to
-    // both services, so it checks both.
-    if !matches!(command, Command::Status | Command::Watch) {
+    // Commands that send the daemon rpcs check its release first; `watch`
+    // is a passive view. `user-profile` talks to both services, so it
+    // checks both.
+    if !matches!(command, Command::Watch) {
         check_release::<manager::Info>(&caller, "daemon").await?;
     }
     match command {
         // Handled above, before the daemon's socket opens.
         Command::EnableAccess
+        | Command::Status
         | Command::Reload
         | Command::Profile(ProfileScope::User(_))
         | Command::Stream(_) => unreachable!(),
         // Dispatched by `main`, before any runtime exists.
         Command::Service(_) => unreachable!(),
-        Command::Status => status(&session, &caller, site, &socket, json_out).await,
         Command::List => list(&session, &caller, site, json_out).await,
         Command::Watch => watch(&session, site).await,
         Command::Discover {

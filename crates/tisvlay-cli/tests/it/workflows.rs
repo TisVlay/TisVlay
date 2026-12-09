@@ -818,6 +818,45 @@ async fn ctrl_c_just_after_a_pairing_completed_still_prints_the_tv() {
     );
 }
 
+/// `status` answers for a daemon that is down: `--json` prints its object
+/// with nothing on stderr, and the plain form says the daemon is
+/// unreachable. Both exit unsuccessfully.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_reports_a_daemon_that_is_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    // A socket nobody listens on, as a stopped daemon leaves it.
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    let status = |json: bool| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"));
+        command
+            .arg("--socket")
+            .arg(&socket)
+            .args(["--site", "test"]);
+        if json {
+            command.arg("--json");
+        }
+        command.arg("status").output()
+    };
+
+    let output = status(true).await.unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["alive"], false, "{report}");
+    assert_eq!(report["site"], "test", "{report}");
+    assert_eq!(report["release"], Value::Null, "{report}");
+    assert_eq!(report["compatible"], Value::Null, "{report}");
+
+    let output = status(false).await.unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("daemon unreachable"),
+    );
+}
 #[tokio::test(flavor = "multi_thread")]
 async fn reload_reports_service_failures_and_absent_services() {
     let rig = CliDaemon::start().await;
