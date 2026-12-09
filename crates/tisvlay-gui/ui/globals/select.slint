@@ -179,6 +179,16 @@ export component SelectOverlay inherits Rectangle {
         root.margin,
         max(root.margin, root.height - root.list-h - root.margin));
 
+    // The owning button keeps focus while its list is open and takes
+    // every key, so nothing asks for a column then. A request means a
+    // landing: the button went away under the list (its TV or profile
+    // removed, the TVs gone with the daemon), where it can't close the
+    // list itself, and focus is being placed elsewhere.
+    property <int> column-mirror: Nav.column-tick;
+    changed column-mirror => {
+        Select.close();
+    }
+
     // Scrim: dismiss on click outside, and swallow wheel scroll so the
     // list stays anchored (the background can't scroll out from under it).
     if Select.open: TouchArea {

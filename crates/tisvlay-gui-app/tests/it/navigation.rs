@@ -2748,6 +2748,41 @@ fn removing_the_last_tv_with_others_left_lands_on_the_list() {
     );
 }
 
+/// How many dropdown lists are up: one while a select is open.
+fn open_select_lists(app: &AppWindow) -> usize {
+    ElementHandle::find_by_element_id(app, "SelectOverlay::flyout").count()
+}
+
+/// A dropdown's list is drawn over the window, outside its button, and
+/// the button closes it. When the button goes away under an open list
+/// (its TV removed), the list goes with the landing that moves focus.
+#[test]
+fn a_dropdown_whose_tv_is_removed_closes_its_open_list() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-a", "tv-b"]);
+    bind_key_router(&app);
+    app.set_system_profiles(ModelRc::new(VecModel::from(vec![
+        SharedString::from("default"),
+        SharedString::from("Work"),
+    ])));
+    app.set_selected_tv_index(1);
+    make_tall(&app);
+    assert!(tab_to(&app, "tv-detail-tv-b-system-profile"));
+    press(&app, Key::Return);
+    assert_eq!(open_select_lists(&app), 1, "Return opened the list");
+
+    // The selected TV, the last one, goes away with its detail.
+    app.get_tvs()
+        .as_any()
+        .downcast_ref::<VecModel<TvViewModel>>()
+        .expect("the test's own VecModel")
+        .remove(1);
+    settle();
+    settle();
+    assert!(ring_on(&app, "tvs-row-tv-a"), "the TV list took focus");
+    assert_eq!(open_select_lists(&app), 0, "and the dropdown's closed");
+}
+
 /// The list is updated in place, so removing a TV before the selected
 /// one hands the selected detail instance the next TV: it opens at its
 /// top, not where the removed TV's detail was scrolled to.
