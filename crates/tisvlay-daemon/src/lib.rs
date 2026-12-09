@@ -585,6 +585,7 @@ async fn serve_stack(
         catalog,
         info,
         reloads.clone(),
+        displays.as_ref().map(|displays| displays.sysfs.clone()),
         bridge_ready,
     ));
     // Greeter idle transitions from `tisvlay-greeter` (or any client

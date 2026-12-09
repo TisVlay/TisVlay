@@ -61,6 +61,7 @@ pub(crate) async fn run(
     catalog: Arc<Vec<VendorMeta>>,
     info: rpc::ServiceInfo,
     reloads: Option<mpsc::UnboundedSender<ReloadRequest>>,
+    displays: Option<std::path::PathBuf>,
     ready: tokio::sync::oneshot::Sender<()>,
 ) -> anyhow::Result<()> {
     let (query_tx, mut queries) = mpsc::unbounded_channel::<(Family, Query)>();
@@ -95,6 +96,7 @@ pub(crate) async fn run(
         catalog,
         info,
         reloads,
+        displays,
         publishers: HashMap::new(),
         pending: HashMap::new(),
         next_reply: 1,
@@ -133,6 +135,8 @@ struct Bridge {
     discoveries: Arc<HashMap<String, Arc<dyn DynDiscovery>>>,
     catalog: Arc<Vec<VendorMeta>>,
     info: rpc::ServiceInfo,
+    /// The DRM sysfs root the desktop probe watches, when it runs.
+    displays: Option<std::path::PathBuf>,
     /// The store writer's reload requests; `None` for an ephemeral daemon.
     reloads: Option<mpsc::UnboundedSender<ReloadRequest>>,
     publishers: HashMap<String, AdvancedPublisher<'static>>,
@@ -326,6 +330,22 @@ impl Bridge {
                     }
                     None => responder.err(&WireError::no_store()).await,
                 }
+                None
+            }
+            manager::Incoming::Displays((), responder) => {
+                let displays = self
+                    .displays
+                    .as_deref()
+                    .and_then(crate::probe::scan)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|display| rpc::Display {
+                        connector: display.connector,
+                        connected: display.connected,
+                        name: display.hardware_id.and_then(|id| id.model),
+                    })
+                    .collect::<Vec<_>>();
+                responder.ok(&displays).await;
                 None
             }
             manager::Incoming::Enrich(request, responder) => {

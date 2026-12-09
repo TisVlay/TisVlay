@@ -357,6 +357,9 @@ async fn profiles_configuration_and_catalog_commands_round_trip() {
     );
     rig.silent(&["display-connector", tv, "--clear"]).await;
     assert_eq!(rig.success(&["display-connector", tv]).await, "");
+    // The rig's daemon watches no displays.
+    assert_eq!(rig.success(&["displays"]).await, "");
+    assert_eq!(rig.json(&["displays"]).await, serde_json::json!([]));
 
     rig.silent(&["screen", tv, "off"]).await;
     rig.silent(&["screen", tv, "on"]).await;

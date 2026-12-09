@@ -195,6 +195,7 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Reconnect { tv } => ack::<tv::Reconnect>(&caller, &tv, &()).await,
         Command::Remove { tv } => ack::<tv::Remove>(&caller, &tv, &()).await,
         Command::Vendor { vendor: id } => vendor(&caller, id, json_out).await,
+        Command::Displays => attributes::displays(&caller, json_out).await,
         Command::Power { tv, switch } => {
             attributes::power(&session, &caller, site, tv, switch, json_out).await
         }

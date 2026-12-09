@@ -119,6 +119,9 @@ pub enum Command {
         #[arg(value_name = "TV", add = tv_completions())]
         tv: Uuid,
     },
+    /// List the PC's display connectors as the daemon sees them: the
+    /// names `display-connector` takes, and what is connected to each.
+    Displays,
     /// List the vendor backends, or show one's capabilities and pairing
     /// fields.
     Vendor {

@@ -217,6 +217,9 @@ pub mod manager {
             Reload = "reload" (()) -> rpc::ReloadReport, write;
             /// A MAC hint for a manually entered TV, from the ARP cache.
             Enrich = "enrich" (rpc::Enrich) -> rpc::EnrichReply, read;
+            /// The PC's display connectors as the daemon sees them now. Empty
+            /// on a daemon that watches no displays.
+            Displays = "displays" (()) -> Vec<rpc::Display>, read;
             /// A bounded scan; each finding streams back as its own reply.
             Discover = "discover" (rpc::Discover) -> tisvlay_core::DiscoveredTv, stream;
             /// Open a scan session publishing findings until stopped.

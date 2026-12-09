@@ -470,6 +470,23 @@ pub struct SleepSupport {
     pub sleep: bool,
 }
 
+/// One of the PC's display connectors, in the reply to
+/// `manager/rpc/displays`. Which TV mirrors it is on that TV's
+/// `meta/identity`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Display {
+    /// The connector's DRM name (`card1-HDMI-A-1`), as
+    /// [`SetDisplayConnector::connector`] takes it.
+    pub connector: String,
+    /// Whether a display is connected and powered enough to say so. A
+    /// TV that is off reads as not connected.
+    pub connected: bool,
+    /// The connected display's name for itself, from its EDID; absent
+    /// when nothing is connected or the EDID names nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// One entry of the `manager/vendors` catalog.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct VendorEntry {

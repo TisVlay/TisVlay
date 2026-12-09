@@ -39,8 +39,8 @@ pub use tisvlay_protocol::payload::{
     PairingProgress, PowerPhase, StreamSource, StreamSourceKind, StreamState,
 };
 pub use tisvlay_protocol::rpc::{
-    NotificationSettings, NotificationSettingsPatch, PairStarted, ReloadReport, ServiceInfo,
-    SleepSupport, TvConfigView, VendorEntry,
+    Display, NotificationSettings, NotificationSettingsPatch, PairStarted, ReloadReport,
+    ServiceInfo, SleepSupport, TvConfigView, VendorEntry,
 };
 use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, warn};
@@ -484,6 +484,14 @@ impl DaemonClient {
     /// unparsable; the message is the parser's report).
     pub async fn reload_config(&self) -> Result<ReloadReport> {
         self.call::<manager::Reload>(&(), &()).await
+    }
+
+    /// The PC's display connectors as the daemon sees them now, by name:
+    /// what [`Self::set_tv_display_connector`] can usefully be given.
+    /// Which TV mirrors a connector is that TV's [`TvInfo::desktop`].
+    /// Empty on a daemon that watches no displays. Rpc.
+    pub async fn displays(&self) -> Result<Vec<Display>> {
+        self.call::<manager::Displays>(&(), &()).await
     }
 
     /// The daemon's vendor catalog.

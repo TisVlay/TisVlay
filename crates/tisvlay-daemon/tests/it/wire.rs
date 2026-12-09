@@ -784,6 +784,37 @@ fn fake_displays(connectors: &[&str]) -> (tempfile::TempDir, tisvlay_daemon::Dis
     (sysfs, displays)
 }
 
+/// The displays rpc lists every connector directory, connected or not, and
+/// nothing on a daemon that watches no displays.
+#[tokio::test(flavor = "multi_thread")]
+async fn displays_lists_the_connectors_the_daemon_sees() {
+    let (sysfs, displays) = fake_displays(&["card9-HDMI-A-2", "card9-HDMI-A-1"]);
+    std::fs::write(sysfs.path().join("card9-HDMI-A-2/status"), "disconnected\n").unwrap();
+    std::fs::create_dir(sysfs.path().join("version")).unwrap();
+    let w = wire_with(false, Some(displays)).await;
+    let listed = call::<manager::Displays>(&w.caller, &(), &())
+        .await
+        .unwrap();
+    let display = |connector: &str, connected| rpc::Display {
+        connector: connector.into(),
+        connected,
+        name: None,
+    };
+    assert_eq!(
+        listed,
+        [
+            display("card9-HDMI-A-1", true),
+            display("card9-HDMI-A-2", false)
+        ]
+    );
+
+    let unwatched = wire().await;
+    let listed = call::<manager::Displays>(&unwatched.caller, &(), &())
+        .await
+        .unwrap();
+    assert_eq!(listed, []);
+}
+
 /// The display connector setting, end to end: two mock TVs, which report no
 /// identity an EDID could match, are each set to a connector; the probe
 /// matches them from the config key, and one connector's DPMS reaches only

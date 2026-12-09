@@ -11,6 +11,7 @@
 * [`tisvlay repair`↴](#tisvlay-repair)
 * [`tisvlay reconnect`↴](#tisvlay-reconnect)
 * [`tisvlay remove`↴](#tisvlay-remove)
+* [`tisvlay displays`↴](#tisvlay-displays)
 * [`tisvlay vendor`↴](#tisvlay-vendor)
 * [`tisvlay power`↴](#tisvlay-power)
 * [`tisvlay screen`↴](#tisvlay-screen)
@@ -71,6 +72,7 @@ A TV setting or state reads when its value is left out and sets when it's given:
 * `repair` — Re-run the pairing handshake for an existing TV
 * `reconnect` — Ask a downed TV to reconnect
 * `remove` — Remove a TV (deletes all its keys)
+* `displays` — List the PC's display connectors as the daemon sees them: the names `display-connector` takes, and what is connected to each
 * `vendor` — List the vendor backends, or show one's capabilities and pairing fields
 * `power` — Power a TV on or off, or print whether it's on (connected and awake)
 * `screen` — Blank or wake a TV's screen, or print whether it shows a picture
@@ -206,6 +208,14 @@ Remove a TV (deletes all its keys)
 ###### **Arguments:**
 
 * `<TV>` — The TV's UUID (`tisvlay list` shows it; tab-completes from the daemon)
+
+
+
+## `tisvlay displays`
+
+List the PC's display connectors as the daemon sees them: the names `display-connector` takes, and what is connected to each
+
+**Usage:** `tisvlay displays`
 
 
 
