@@ -3982,6 +3982,119 @@ fn the_connector_list_marks_nothing_for_a_connector_not_found() {
     );
 }
 
+const CONNECTOR_SELECT: &str = "tv-detail-tv-1-display-connector";
+const CONNECTOR_RESET: &str = "tv-detail-tv-1-display-connector-reset";
+const CONNECTOR_HELP: &str = "tv-detail-tv-1-help-display-connector";
+
+/// The reset glyph is a stop of the Connector row between the select and
+/// the "i" while the TV has a match to forget. Return on it clears the
+/// connector, which the daemon takes as forgetting its match too, and
+/// focus goes to the select first, since the glyph is on its way out.
+/// With the match gone the row reads plain Automatic and has no glyph,
+/// and a match made afresh brings the glyph back.
+#[test]
+fn the_connector_reset_forgets_a_remembered_match() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, sets) = boot_on_connector_select("", "pci-0000:01:00.0/HDMI-A-1");
+    let reset = find_by_accessible_id(&app, CONNECTOR_RESET).expect("the glyph renders");
+    assert_eq!(
+        reset.accessible_label().as_deref(),
+        Some("Forget the connector and match again")
+    );
+    press(&app, Key::RightArrow);
+    assert!(ring_on(&app, CONNECTOR_RESET), "Right reached the glyph");
+    press(&app, Key::RightArrow);
+    assert!(
+        ring_on(&app, CONNECTOR_HELP),
+        "the \"i\" stays the last stop"
+    );
+    press(&app, Key::LeftArrow);
+    assert!(
+        ring_on(&app, CONNECTOR_RESET),
+        "Left came back to the glyph"
+    );
+
+    press(&app, Key::Return);
+    assert_eq!(
+        sets.borrow().as_slice(),
+        [("tv-1".to_string(), String::new())]
+    );
+    assert!(ring_on(&app, CONNECTOR_SELECT), "focus is on the select");
+
+    // The daemon's answer: no match until the probe has made one.
+    let show = |matched: &str| {
+        // In place, as a reconcile writes a TV that changed.
+        app.get_tvs().set_row_data(
+            0,
+            TvViewModel {
+                uuid: SharedString::from("tv-1"),
+                name: SharedString::from("TV tv-1"),
+                connected: true,
+                desktop_connector: SharedString::from(matched),
+                connector_name: SharedString::from(matched.rsplit('/').next().unwrap_or_default()),
+                ..Default::default()
+            },
+        );
+        settle();
+    };
+    show("");
+    assert!(find_by_accessible_id(&app, CONNECTOR_RESET).is_none());
+    assert!(
+        ElementHandle::find_by_accessible_label(&app, "Automatic")
+            .next()
+            .is_some(),
+        "the row names no connector between the forgetting and the new match"
+    );
+    assert!(ring_on(&app, CONNECTOR_SELECT), "the select kept focus");
+    press(&app, Key::RightArrow);
+    assert!(ring_on(&app, CONNECTOR_HELP), "Right skips the empty slot");
+    press(&app, Key::LeftArrow);
+    assert!(ring_on(&app, CONNECTOR_SELECT));
+
+    show("pci-0000:01:00.0/HDMI-A-2");
+    assert!(
+        ElementHandle::find_by_accessible_label(&app, "Automatic (HDMI-A-2)")
+            .next()
+            .is_some()
+    );
+    assert!(
+        ring_on(&app, CONNECTOR_SELECT),
+        "a new match moves no focus"
+    );
+    press(&app, Key::RightArrow);
+    assert!(ring_on(&app, CONNECTOR_RESET), "the glyph is back");
+}
+
+/// A connector that is set has the glyph whether or not the PC has that
+/// connector, and a click on it clears the setting.
+#[test]
+fn the_connector_reset_clears_a_set_connector() {
+    i_slint_backend_testing::init_no_event_loop();
+    for matched in ["pci-0000:01:00.0/HDMI-A-3", ""] {
+        let (app, sets) = boot_on_connector_select("pci-0000:01:00.0/HDMI-A-3", matched);
+        let reset = find_by_accessible_id(&app, CONNECTOR_RESET).expect("the glyph renders");
+        reset.invoke_accessible_default_action();
+        settle();
+        assert_eq!(
+            sets.borrow().as_slice(),
+            [("tv-1".to_string(), String::new())],
+            "match in effect: {matched:?}"
+        );
+    }
+}
+
+/// With no connector set and none matched there is nothing to forget:
+/// the row has no glyph, and its slot is no stop.
+#[test]
+fn the_connector_row_has_no_reset_with_nothing_to_forget() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, sets) = boot_on_connector_select("", "");
+    assert!(find_by_accessible_id(&app, CONNECTOR_RESET).is_none());
+    press(&app, Key::RightArrow);
+    assert!(ring_on(&app, CONNECTOR_HELP));
+    assert!(sets.borrow().is_empty());
+}
+
 const INPUTS: [&str; 2] = ["HDMI_1", "HDMI_2"];
 
 /// Every `(tv, input)` a test's input select sent.

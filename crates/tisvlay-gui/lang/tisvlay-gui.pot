@@ -1615,7 +1615,7 @@ msgstr ""
 
 #: crates/tisvlay-gui/ui/components/tvs_pane.slint
 msgctxt "TvDetail"
-msgid "The PC display connector this TV is cabled to; the TV follows that display blanking and waking. Automatic matches by the display's reported identity, which can't tell two TVs of the same make apart."
+msgid "The PC display connector this TV is cabled to; the TV follows that display blanking and waking. Automatic matches by the display's reported identity, once, and keeps the match; that identity can't tell two TVs of the same make apart. Reset forgets the connector, set or matched, and matches again."
 msgstr ""
 
 #: crates/tisvlay-gui/ui/components/tvs_pane.slint
@@ -1626,6 +1626,16 @@ msgstr ""
 #: crates/tisvlay-gui/ui/components/tvs_pane.slint
 msgctxt "display connector"
 msgid "{} (not found)"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "display connector"
+msgid "Forget the connector and match again"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "display connector"
+msgid "Match again"
 msgstr ""
 
 #: crates/tisvlay-gui/ui/components/tvs_pane.slint
