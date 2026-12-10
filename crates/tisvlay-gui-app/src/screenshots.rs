@@ -543,6 +543,7 @@ pub fn run(out: &Path) -> Result<()> {
     app.set_tray_health(ServiceHealth::Ok);
     let tray_global = app.global::<Tray>();
     tray_global.set_available(true);
+    tray_global.set_loading(false);
     tray_global.set_notifications(TrayNotificationSettings {
         tv_connection: true,
         tv_pairing: true,
@@ -550,6 +551,7 @@ pub fn run(out: &Path) -> Result<()> {
         daemon_offline: true,
     });
     app.global::<Profiles>().set_session_available(true);
+    app.global::<Profiles>().set_user_loading(false);
 
     let state = made_up();
     push_snapshot(

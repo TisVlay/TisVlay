@@ -461,7 +461,7 @@ component ProfileList inherits Rectangle {
                     }
                 }
             }
-            if !Profiles.session-available: Rectangle {
+            if !Profiles.session-available && !Profiles.user-loading: Rectangle {
                 height: 56px;
                 VerticalLayout {
                     width: 100%;
@@ -476,7 +476,7 @@ component ProfileList inherits Rectangle {
                     }
                 }
             }
-            if Profiles.session-available && Profiles.user-loading: Rectangle {
+            if Profiles.user-loading: Rectangle {
                 height: 56px;
                 VerticalLayout {
                     width: 100%;

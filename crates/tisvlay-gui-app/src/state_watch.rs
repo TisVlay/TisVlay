@@ -111,7 +111,8 @@ struct Appeared {
 
 /// Run the reconciler for the window's lifetime: render once, then once
 /// per drained burst of events, once per level a slider let go and once
-/// when the daemon's presence becomes known, beside the lifetime fetches.
+/// when each service's presence becomes known, beside the lifetime
+/// fetches.
 pub(crate) async fn watch(
     daemon: Arc<DaemonClient>,
     session: Arc<RwLock<Option<SessionClient>>>,
@@ -135,6 +136,7 @@ pub(crate) async fn watch(
     profiles::seed_layers(&daemon, session.read().await.as_ref(), &editor).await;
     let appeared = Appeared::default();
     let released = reconcilers.released.clone();
+    let (session_client, tray_client) = (session.read().await.clone(), tray.read().await.clone());
     let mut view = View {
         daemon: daemon.clone(),
         session: session.clone(),
@@ -147,8 +149,30 @@ pub(crate) async fn watch(
         tray_settings: None,
     };
     view.render().await;
-    let mut presence = std::pin::pin!(daemon.presence_known());
-    let mut presence_awaited = true;
+    // The answer that a service isn't there comes with no event, and
+    // the view shows that service as loading until it does.
+    let answered = Notify::new();
+    let answers = async {
+        tokio::join!(
+            async {
+                daemon.presence_known().await;
+                answered.notify_one();
+            },
+            async {
+                if let Some(session) = session_client {
+                    session.presence_known().await;
+                    answered.notify_one();
+                }
+            },
+            async {
+                if let Some(tray) = tray_client {
+                    tray.presence_known().await;
+                    answered.notify_one();
+                }
+            },
+        );
+        std::future::pending::<()>().await;
+    };
     let events = async {
         loop {
             tokio::select! {
@@ -165,9 +189,7 @@ pub(crate) async fn watch(
                 // A slider's write failed and its level was let go. No
                 // event says so, and the row may hold that level still.
                 () = released.notified() => {}
-                // The answer that no daemon is there comes with no
-                // event, and the view shows loading until it does.
-                () = &mut presence, if presence_awaited => presence_awaited = false,
+                () = answered.notified() => {}
             }
             view.render().await;
         }
@@ -180,10 +202,12 @@ pub(crate) async fn watch(
         &editor,
         &appeared,
     );
-    // The fetches never end; the events end with the runtime.
+    // The fetches and the answers never end; the events end with the
+    // runtime.
     tokio::select! {
         () = events => {}
         () = fetches => {}
+        () = answers => {}
     }
 }
 
@@ -279,7 +303,7 @@ impl View {
     /// keeps the footer, the panes, the About rows and the banner from
     /// ever disagreeing. A config edit whose TV left the list ends here
     /// too, and the startup access warning comes down once the daemon
-    /// answers. A daemon whose presence the client doesn't know yet is
+    /// answers. A service whose presence its client doesn't know yet is
     /// loading, never offline. Mirror reads only; see the module docs.
     async fn render(&mut self) {
         let session = self.session.read().await;
@@ -299,27 +323,37 @@ impl View {
             Presence::Up => !self.daemon.is_hydrated(),
             Presence::Away => false,
         };
-        let session_loading = match session.as_ref() {
-            Some(client) => client.is_available() && !client.is_hydrated(),
-            None => false,
-        };
-        let session_peer = match session.as_ref() {
-            Some(client) => Peer {
-                presence: Presence::of(client.is_available()),
-                info: client.service_info().map(PeerInfo::from),
-            },
-            None => Peer::default(),
+        // A window with no client for a service shows it as away.
+        let (session_peer, session_loading) = match session.as_ref() {
+            Some(client) => {
+                let known = client.is_presence_known();
+                let peer = Peer {
+                    presence: Presence::read(known, client.is_available()),
+                    info: client.service_info().map(PeerInfo::from),
+                };
+                let loading = match peer.presence {
+                    Presence::Unknown => true,
+                    Presence::Up => !client.is_hydrated(),
+                    Presence::Away => false,
+                };
+                (peer, loading)
+            }
+            None => (Peer::default(), false),
         };
         let (tray_peer, tray_settings) = match tray.as_ref() {
-            Some(client) => (
-                Peer {
-                    presence: Presence::of(client.is_available()),
-                    info: client.service_info().map(PeerInfo::from),
-                },
-                client.notification_settings(),
-            ),
+            Some(client) => {
+                let known = client.is_presence_known();
+                (
+                    Peer {
+                        presence: Presence::read(known, client.is_available()),
+                        info: client.service_info().map(PeerInfo::from),
+                    },
+                    client.notification_settings(),
+                )
+            }
             None => (Peer::default(), None),
         };
+        let tray_loading = tray_peer.presence == Presence::Unknown;
         drop((session, tray));
         // The documented defaults until the tray publishes, and while it's
         // down: the mirror clears then, and the pane dims the switches.
@@ -358,6 +392,7 @@ impl View {
             app.global::<Profiles>().set_system_loading(daemon_loading);
             app.global::<Profiles>().set_user_loading(session_loading);
             app.global::<Tray>().set_available(tray_up);
+            app.global::<Tray>().set_loading(tray_loading);
             app.global::<Profiles>().set_session_available(session_up);
             app.set_daemon_health(daemon_health);
             app.set_session_health(session_health);
@@ -1237,7 +1272,7 @@ mod version_banner_tests {
     #[test]
     fn only_a_live_service_on_another_release_line_is_a_mismatch() {
         let peer = |up, version: Option<&str>| Peer {
-            presence: Presence::of(up),
+            presence: Presence::read(true, up),
             info: version.map(|version| PeerInfo {
                 version: version.into(),
                 config_path: String::new(),

@@ -82,10 +82,10 @@ export component SettingsPane inherits Rectangle {
             font-weight: 700;
         }
 
-        // Inline banner when the tray service is offline. Switches
-        // below stay visible-but-disabled with last-known values so
-        // the user can still see what's configured.
-        if !Tray.available: InlineError {
+        // Inline banner when the tray service is known to be offline.
+        // Switches below stay visible-but-disabled with last-known
+        // values so the user can still see what's configured.
+        if !Tray.available && !Tray.loading: InlineError {
             tone: "warn";
             title: @tr("Tray service is not running");
             message: @tr("Start it to change these settings.");

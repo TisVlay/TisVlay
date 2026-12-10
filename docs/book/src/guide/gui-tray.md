@@ -9,7 +9,7 @@ Launch **TisVlay** from your application menu. Launching it again focuses the ex
 The sidebar has four pages (**TVs**, **Profiles**, **Settings**, **About**). Under them is a line for each managed TV, with the mark for [how its automation stands](./automation.md#how-a-tvs-automation-stands); click one to open that TV from any page. At the bottom:
 
 - **Reload**, which re-reads the configuration files from disk. You only need it if you edit them by hand; see [Hand-editing and reloading](./configuration.md#hand-editing-and-reloading). If a file can't be applied, a banner above the page names the file and the problem until you dismiss it or a later Reload succeeds.
-- Three status dots for the **Daemon**, **Session**, and **Tray** services. A filled dot means the service is running: green if it works with this window, amber if it's on a slightly different patch release (still compatible), red if it can't be used. A hollow red dot means it isn't running, and a hollow gray one that the window is still looking for the daemon.
+- Three status dots for the **Daemon**, **Session**, and **Tray** services. A filled dot means the service is running: green if it works with this window, amber if it's on a slightly different patch release (still compatible), red if it can't be used. A hollow red dot means it isn't running, and a hollow gray one that the window is still looking for it.
 
 Two banners can appear above any page:
 

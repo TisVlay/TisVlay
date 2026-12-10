@@ -194,12 +194,6 @@ impl Presence {
         }
     }
 
-    /// The reading of a client that says only whether its service is
-    /// available.
-    pub(crate) fn of(available: bool) -> Self {
-        Self::read(true, available)
-    }
-
     pub(crate) fn is_up(self) -> bool {
         self == Self::Up
     }
@@ -571,8 +565,6 @@ mod tests {
         assert_eq!(Presence::read(true, true), Presence::Up);
         // Found between the two reads.
         assert_eq!(Presence::read(false, true), Presence::Up);
-        assert_eq!(Presence::of(false), Presence::Away);
-        assert_eq!(Presence::of(true), Presence::Up);
     }
 
     /// A service whose presence isn't known yet has a row that says

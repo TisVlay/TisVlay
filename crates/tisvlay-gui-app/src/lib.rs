@@ -674,13 +674,12 @@ pub fn run() -> Result<()> {
     // The COMPONENTS array is pushed lazily once the daemon/session
     // versions are known — see `push_about_components` below.
     app.set_gui_version(GUI_VERSION.into());
-    // The daemon's client hasn't looked for it yet; the other clients
-    // say only whether their service is available.
+    // No client has looked for its service yet.
     app.set_about_components(ModelRc::new(VecModel::from(make_about_components(
         &endpoints().site,
         (Presence::Unknown, None),
-        (Presence::Away, None),
-        (Presence::Away, None),
+        (Presence::Unknown, None),
+        (Presence::Unknown, None),
         None,
     ))));
     app.on_view_notices_clicked(|| {
@@ -5044,6 +5043,166 @@ mod tests {
             .find(|row| row.name == "tisvlay-daemon")
             .unwrap();
         assert_eq!(daemon_row.chip, "offline");
+    }
+
+    /// Whether the window reads as a session service or a tray that
+    /// isn't running: "Session service unavailable" over the user
+    /// profiles, the settings pane's "Tray service is not running", a
+    /// hollow red dot in the footer, or an "offline" chip on About.
+    fn says_a_user_service_is_not_running(app: &AppWindow) -> bool {
+        let profiles = app.global::<Profiles>();
+        let tray = app.global::<Tray>();
+        (!profiles.get_session_available() && !profiles.get_user_loading())
+            || (!tray.get_available() && !tray.get_loading())
+            || app.get_session_health() == ServiceHealth::Offline
+            || app.get_tray_health() == ServiceHealth::Offline
+            || app.get_about_components().iter().any(|row| {
+                (row.name == "tisvlay-session" || row.name == "tisvlay-tray")
+                    && row.chip == "offline"
+            })
+    }
+
+    /// Start a watch loop on a window of its own over fresh clients of
+    /// the session service and the tray at `user_socket`.
+    async fn watch_user_services(
+        daemon: &Arc<DaemonClient>,
+        user_socket: &std::path::Path,
+    ) -> (
+        AppWindow,
+        SessionClient,
+        TrayClient,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let session = SessionClient::connect(user_socket, "main").await.unwrap();
+        let tray = TrayClient::connect(user_socket, "main").await.unwrap();
+        let app = AppWindow::new().unwrap();
+        let watch = tokio::spawn(state_watch::watch(
+            daemon.clone(),
+            Arc::new(RwLock::new(Some(session.clone()))),
+            Arc::new(RwLock::new(Some(tray.clone()))),
+            Reconcilers::default(),
+            app.as_weak(),
+            Arc::new(std::sync::RwLock::new(Vec::new())),
+            new_editor(),
+        ));
+        (app, session, tray, watch)
+    }
+
+    /// A window started with the session service and the tray already
+    /// up never says either isn't running: until a client knows its
+    /// service's presence, the window shows that service as loading.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_started_after_the_user_services_never_says_they_are_not_running() {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let user_socket = directory.path().join("user.sock");
+        ENDPOINTS.get_or_init(|| Endpoints {
+            system_socket: socket.clone(),
+            user_socket: Some(user_socket.clone()),
+            site: "main".into(),
+        });
+        let _session_stack = tisvlay_session::serve(tisvlay_session::SessionOptions {
+            system_socket: socket.clone(),
+            user_socket: user_socket.clone(),
+            site: "main".into(),
+            store: None,
+            sunshine: tisvlay_session::sunshine::StaticProbe::absent(),
+        })
+        .await
+        .unwrap();
+        let link = zenoh::open(tisvlay_protocol::bootstrap::client_config(&user_socket).unwrap())
+            .await
+            .unwrap();
+        let (notifier, _notifications) = tisvlay_tray::notify::Notifier::capturing(
+            tisvlay_tray::notify::load_settings(&directory.path().join("tray.toml")).unwrap(),
+        );
+        let _tray_service = tokio::spawn(tisvlay_tray::notify::serve_settings(
+            link,
+            "main".into(),
+            directory.path().join("tray.toml"),
+            notifier,
+        ));
+        // The tray's token reaches the session service's hub on its own
+        // time: the windows start once a client has found it there.
+        let found = TrayClient::connect(&user_socket, "main").await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !found.is_available() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the tray's settings service came up");
+        let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
+        // Each window's clients dial links of their own, so each run
+        // races the first renders against the services being found anew.
+        for _ in 0..10 {
+            let (app, _session, _tray, watch) = watch_user_services(&daemon, &user_socket).await;
+            assert!(!says_a_user_service_is_not_running(&app));
+            assert_eq!(app.get_session_health(), ServiceHealth::Unknown);
+            assert_eq!(app.get_tray_health(), ServiceHealth::Unknown);
+            wait_for_ui(&app, |app| {
+                assert!(!says_a_user_service_is_not_running(app));
+                app.global::<Profiles>().get_session_available()
+                    && !app.global::<Profiles>().get_user_loading()
+                    && app.global::<Tray>().get_available()
+                    && !app.global::<Tray>().get_loading()
+            });
+            watch.abort();
+        }
+    }
+
+    /// With no session service and no tray, the window shows both as
+    /// loading until each client's lookup has answered so, and says each
+    /// isn't running from then. No event comes with those answers: the
+    /// render is woken for them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_with_no_user_services_says_so_once_the_lookups_have_answered() {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let user_socket = directory.path().join("user.sock");
+        ENDPOINTS.get_or_init(|| Endpoints {
+            system_socket: socket.clone(),
+            user_socket: Some(user_socket.clone()),
+            site: "main".into(),
+        });
+        let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
+        let (app, session, tray, _watch) = watch_user_services(&daemon, &user_socket).await;
+        assert!(!says_a_user_service_is_not_running(&app));
+        assert!(app.global::<Profiles>().get_user_loading());
+        assert!(app.global::<Tray>().get_loading());
+        wait_for_ui(&app, move |app| {
+            // Read before the view: known stays known.
+            let (session_known, tray_known) =
+                (session.is_presence_known(), tray.is_presence_known());
+            let profiles = app.global::<Profiles>();
+            let session_away = !profiles.get_session_available() && !profiles.get_user_loading();
+            let tray_away =
+                !app.global::<Tray>().get_available() && !app.global::<Tray>().get_loading();
+            assert!(
+                session_known || !session_away,
+                "no session service before its lookup answered"
+            );
+            assert!(
+                tray_known || !tray_away,
+                "no tray before its lookup answered"
+            );
+            assert_eq!(
+                session_away,
+                app.get_session_health() == ServiceHealth::Offline
+            );
+            assert_eq!(tray_away, app.get_tray_health() == ServiceHealth::Offline);
+            session_away && tray_away
+        });
+        for name in ["tisvlay-session", "tisvlay-tray"] {
+            let row = app
+                .get_about_components()
+                .iter()
+                .find(|row| row.name == name)
+                .unwrap();
+            assert_eq!(row.chip, "offline");
+        }
     }
 
     /// Next on a discovered TV while a manual entry's lookup is still out

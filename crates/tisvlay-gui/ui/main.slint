@@ -480,8 +480,8 @@ export component AppWindow inherits Window {
     // TVs pane's empty state). The `*-available` flags above stay
     // presence only.
     in property <ServiceHealth> daemon-health: ServiceHealth.unknown;
-    in property <ServiceHealth> session-health: ServiceHealth.offline;
-    in property <ServiceHealth> tray-health: ServiceHealth.offline;
+    in property <ServiceHealth> session-health: ServiceHealth.unknown;
+    in property <ServiceHealth> tray-health: ServiceHealth.unknown;
     in property <[string]> system-profiles;
     in property <[string]> user-profiles;
     // Each list's profile UUIDs, index for index: a pick sends the UUID,
