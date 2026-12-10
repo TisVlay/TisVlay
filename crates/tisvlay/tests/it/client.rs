@@ -882,3 +882,78 @@ async fn a_deep_pairing_history_leaves_the_session_reading() {
     }
     answered.expect("an rpc beside an unread stream is answered");
 }
+
+/// A new client reads as not available before it has found out either
+/// way. With no daemon, its presence is known once the lookup at the
+/// socket has answered, and the client reads as not available on that
+/// answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn presence_is_known_once_the_lookup_finds_no_daemon() {
+    let dir = tisvlay_test::socket_tempdir();
+    // Once for a socket that was never there, once for one a stopped
+    // daemon left behind.
+    for stale in [false, true] {
+        let socket = dir.path().join(format!("absent-{stale}.sock"));
+        if stale {
+            drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        }
+        let daemon = DaemonClient::connect(&socket, "t").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), daemon.presence_known())
+            .await
+            .expect("the lookup answers for a daemon that isn't there");
+        assert!(daemon.is_presence_known());
+        assert!(!daemon.is_available());
+    }
+}
+
+/// With a daemon up before the client, its presence is never known as
+/// absent: the moment it is known, the client reads as available.
+#[tokio::test(flavor = "multi_thread")]
+async fn presence_is_known_as_available_for_a_daemon_already_up() {
+    let dir = tisvlay_test::socket_tempdir();
+    let socket = dir.path().join("up.sock");
+    let (connector, discovery, _handle) = new_test_parts();
+    let _stack = tisvlay_daemon::serve(
+        &socket,
+        "t",
+        vec![
+            tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                .with_discovery(Arc::new(discovery)),
+        ],
+        None,
+    )
+    .await
+    .unwrap();
+    // Each client dials a link of its own, so each run races the lookup
+    // against the mirror's first lifetime anew.
+    for _ in 0..20 {
+        let daemon = DaemonClient::connect(&socket, "t").await.unwrap();
+        assert!(!daemon.is_available() || daemon.is_presence_known());
+        tokio::time::timeout(Duration::from_secs(10), daemon.presence_known())
+            .await
+            .expect("a running daemon is found");
+        assert!(
+            daemon.is_available(),
+            "known with the daemon up means available"
+        );
+    }
+}
+
+/// A client over a session it was handed looks the daemon up at the
+/// socket it is told.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_over_its_callers_session_looks_up_where_told() {
+    let dir = tisvlay_test::socket_tempdir();
+    let socket = dir.path().join("handed.sock");
+    let session =
+        zenoh::open(tisvlay_protocol::bootstrap::client_config_resilient(&socket).unwrap())
+            .await
+            .unwrap();
+    let daemon = DaemonClient::with_session(session, "t").await.unwrap();
+    assert!(!daemon.is_presence_known(), "nothing has been asked yet");
+    daemon.look_up(&socket);
+    tokio::time::timeout(Duration::from_secs(10), daemon.presence_known())
+        .await
+        .expect("the lookup answers for a daemon that isn't there");
+    assert!(!daemon.is_available());
+}

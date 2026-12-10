@@ -190,6 +190,8 @@ pub async fn run(options: TrayOptions) -> Result<()> {
     let daemon = tisvlay::DaemonClient::with_session(system.clone(), &options.site)
         .await
         .map_err(|e| anyhow!("mirror the daemon: {e}"))?;
+    // So the first view that counts can be one that finds no daemon.
+    daemon.look_up(&options.system_socket);
     let session = match &user {
         Some(user) => {
             match tisvlay::SessionClient::with_session(user.clone(), &options.site).await {
@@ -247,6 +249,10 @@ pub async fn run(options: TrayOptions) -> Result<()> {
 /// menu does too. Each rebuild feeds the TVs' levels to the scroll
 /// reconcilers, and toasts connection changes and the daemon going
 /// offline or coming back.
+///
+/// A view counts for the daemon's presence once the client knows it: a
+/// client that has just started reads no daemon before it has looked,
+/// and neither the tray nor a toast says the daemon is away on that.
 async fn follow_services(
     daemon: tisvlay::DaemonClient,
     session: Option<tisvlay::SessionClient>,
@@ -256,14 +262,16 @@ async fn follow_services(
 ) {
     let mut watcher =
         tisvlay::StateWatcher::new(&daemon, session.as_ref(), None, Default::default());
-    // The daemon's presence before the watcher's first event isn't known
-    // yet, so its first reading is no transition (and an offline toast at
-    // every tray start would be noise).
+    // The first reading of the daemon's presence, once known, is no
+    // transition (and an offline toast at every tray start would be
+    // noise).
     let mut last_alive: Option<bool> = None;
     let mut last_mismatch: Option<String> = None;
     let icons = handle.icons().await;
-    let mut started = false;
+    let mut presence = std::pin::pin!(daemon.presence_known());
     loop {
+        // Before the view is taken: known first, the view then agrees.
+        let known = daemon.is_presence_known();
         let view = snapshot(&daemon, session.as_ref()).await;
         for (id, tv) in &view.tvs {
             // Echoed levels release the scroll-intent gates; an unchanged
@@ -281,7 +289,7 @@ async fn follow_services(
             .update(move |tray| {
                 let changes = view.connection_changes(&tray.view);
                 tray.view = view;
-                tray.heard = true;
+                tray.heard = known;
                 changes
             })
             .await
@@ -331,12 +339,17 @@ async fn follow_services(
         if mismatch.is_some() {
             last_mismatch = mismatch;
         }
-        if started {
+        if known {
             last_alive = Some(alive);
         }
-        started = true;
-        if watcher.next().await.is_none() {
-            return;
+        tokio::select! {
+            event = watcher.next() => {
+                if event.is_none() {
+                    return;
+                }
+            }
+            // The answer that no daemon is there comes with no event.
+            () = &mut presence, if !known => {}
         }
     }
 }
@@ -778,6 +791,89 @@ mod orchestration_tests {
         .await
         .unwrap();
         (stack, daemon)
+    }
+
+    /// A headless tray following `daemon` alone.
+    fn follow_daemon(daemon: &tisvlay::DaemonClient) -> TrayHandle {
+        let (commands, _receiver) = mpsc::unbounded_channel();
+        let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(TvTray::new(
+            commands,
+            Arc::default(),
+        ))));
+        let (notifier, _notifications) = notify::Notifier::capturing(Default::default());
+        tokio::spawn(follow_services(
+            daemon.clone(),
+            None,
+            handle.clone(),
+            Reconcilers::new(),
+            notifier,
+        ));
+        handle
+    }
+
+    /// A tray started with the daemon already up never says it is
+    /// offline: its client reads no daemon until its link is up and its
+    /// keys subscribed, and no view counts before the daemon's presence
+    /// is known.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tray_started_after_the_daemon_never_says_it_is_offline() {
+        let directory = tisvlay_test::socket_tempdir();
+        let socket = directory.path().join("tray.sock");
+        let (connector, discovery, _mock) = tisvlay_mock::new_test_parts();
+        let _stack = tisvlay_daemon::serve(
+            &socket,
+            "test",
+            vec![
+                tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                    .with_discovery(Arc::new(discovery)),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        // Each tray's client dials a link of its own, so each run races
+        // the first views against the daemon being found anew.
+        for _ in 0..10 {
+            let daemon = tisvlay::DaemonClient::connect(&socket, "test")
+                .await
+                .unwrap();
+            let handle = follow_daemon(&daemon);
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let (title, heard, alive) = handle
+                        .update(|tray| {
+                            (ksni::Tray::title(tray), tray.heard, tray.view.daemon_alive)
+                        })
+                        .await
+                        .unwrap();
+                    assert!(!title.contains("offline"), "the tray said {title:?}");
+                    assert!(!heard || alive, "a view counted without the daemon");
+                    if heard {
+                        return;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the tray never counted a view");
+        }
+    }
+
+    /// With no daemon, the tray says it is offline once its client's
+    /// lookup has answered so.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tray_with_no_daemon_says_so_once_the_lookup_has_answered() {
+        let directory = tisvlay_test::socket_tempdir();
+        let socket = directory.path().join("tray.sock");
+        let daemon = tisvlay::DaemonClient::connect(&socket, "test")
+            .await
+            .unwrap();
+        let handle = follow_daemon(&daemon);
+        wait_for_tray(&handle, |tray| {
+            ksni::Tray::title(tray) == "TisVlay [daemon offline]"
+        })
+        .await;
+        assert!(daemon.is_presence_known());
     }
 
     /// A scroll whose write fails lets go of the level it asked for. Kept

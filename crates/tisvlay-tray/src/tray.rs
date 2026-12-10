@@ -115,9 +115,9 @@ pub struct TvTray {
     /// The icon with each mark drawn into it, once
     /// [`compose_icons`](Self::compose_icons) has made them.
     icons: Icons,
-    /// Whether a view has been taken yet: until one has, nothing is
-    /// known of the daemon, and neither the icon nor the title, the
-    /// tooltip or the menu says it is away.
+    /// Whether a view has been taken with the daemon's presence known:
+    /// until one has, neither the icon nor the title, the tooltip or
+    /// the menu says it is away.
     pub heard: bool,
     /// Coalescer for the Settings menu item — set when an `OpenGui`
     /// is enqueued, cleared by the processor once the Activate call
