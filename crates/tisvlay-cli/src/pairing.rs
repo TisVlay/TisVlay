@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 use tisvlay_protocol::caller::{Caller, RpcError};
-use tisvlay_protocol::endpoint::{manager, vendors};
+use tisvlay_protocol::endpoint::{manager, tv, vendors};
 use tisvlay_protocol::error::ErrorCode;
 use tisvlay_protocol::{keys, payload, rpc};
 use tokio::signal::unix::{Signal, SignalKind, signal};
@@ -214,16 +214,89 @@ pub(crate) async fn pair(
     params: &str,
     managed: bool,
 ) -> Result<()> {
+    // Minted here, so a pairing whose reply never came can be named.
+    let id = Uuid::new_v4();
     let request = rpc::AddTv {
-        id: None,
+        id: Some(id),
         name,
         vendor,
         managed,
         config: pairing_config(params)?,
     };
-    let started = call::<manager::Pair>(caller, &(), &request).await?;
+    let started = match caller.call::<manager::Pair>(&(), &request).await {
+        Ok(started) => started,
+        Err(error) => {
+            if unanswered(&error) && !end_unanswered_pairing(caller, id).await {
+                // No session holds the id: the pairing never started, or
+                // it went as far as its TV, which nobody was told of.
+                match caller.call::<tv::Remove>(&id, &()).await {
+                    Ok(rpc::Ack {}) => {
+                        let _ = writeln!(io::stderr(), "removed the TV the pairing enrolled");
+                    }
+                    Err(RpcError::Service(refusal)) if refusal.code == ErrorCode::TvNotFound => {}
+                    Err(removal) => {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "couldn't remove what the pairing may have enrolled: {removal}"
+                        );
+                    }
+                }
+            }
+            return Err(error.into());
+        }
+    };
     let _ = writeln!(io::stderr(), "pairing session {} started", started.id);
     watch_pairing(session, caller, site, started.id, started.attempt).await
+}
+
+/// Re-pair a TV: progress on stderr, its UUID on stdout once paired.
+pub(crate) async fn re_pair(
+    session: &Session,
+    caller: &Caller,
+    site: &str,
+    id: Uuid,
+) -> Result<()> {
+    let started = match caller.call::<tv::RePair>(&id, &()).await {
+        Ok(started) => started,
+        Err(error) => {
+            if unanswered(&error) {
+                end_unanswered_pairing(caller, id).await;
+            }
+            return Err(error.into());
+        }
+    };
+    let _ = writeln!(io::stderr(), "re-pairing session {id} started");
+    watch_pairing(session, caller, site, id, started.attempt).await
+}
+
+/// Whether a call that started a pairing got no answer, which leaves
+/// unknown whether the daemon started it.
+fn unanswered(error: &RpcError) -> bool {
+    matches!(error, RpcError::Timeout { .. } | RpcError::NoReply { .. })
+}
+
+/// Cancel the pairing session a call with no answer may have started for
+/// `id`: the command is about to fail, and a session nobody follows would
+/// keep the TV's prompt up and enroll the TV if someone accepted it.
+/// `false` when the daemon holds no session for it.
+async fn end_unanswered_pairing(caller: &Caller, id: Uuid) -> bool {
+    match caller
+        .call::<manager::CancelPair>(&(), &rpc::TvRef { id })
+        .await
+    {
+        Ok(rpc::Ack {}) => {
+            let _ = writeln!(io::stderr(), "cancelled the pairing the daemon started");
+            true
+        }
+        Err(RpcError::Service(refusal)) if refusal.code == ErrorCode::PairingNotFound => false,
+        Err(error) => {
+            let _ = writeln!(
+                io::stderr(),
+                "couldn't cancel the pairing the daemon may have started: {error}"
+            );
+            true
+        }
+    }
 }
 
 /// One line on what the pairing did with the device-reported link MAC.

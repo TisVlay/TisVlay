@@ -31,7 +31,7 @@ use tisvlay_protocol::rpc;
 use zenoh::Session;
 
 use crate::attributes::Assignment;
-use crate::pairing::{discover, discover_session, pair, vendor, watch_pairing};
+use crate::pairing::{discover, discover_session, pair, re_pair, vendor};
 use crate::profiles::{profile_cmd, user_profile_cmd};
 use crate::reload::reload;
 use crate::status::status;
@@ -193,11 +193,7 @@ async fn run(cli: Cli) -> Result<()> {
             params,
             unmanaged,
         } => pair(&session, &caller, site, name, vendor, &params, !unmanaged).await,
-        Command::Repair { tv } => {
-            let started = call::<tv::RePair>(&caller, &tv, &()).await?;
-            let _ = writeln!(io::stderr(), "re-pairing session {tv} started");
-            watch_pairing(&session, &caller, site, tv, started.attempt).await
-        }
+        Command::Repair { tv } => re_pair(&session, &caller, site, tv).await,
         Command::Reconnect { tv } => ack::<tv::Reconnect>(&caller, &tv, &()).await,
         Command::Remove { tv } => ack::<tv::Remove>(&caller, &tv, &()).await,
         Command::Vendor { vendor: id } => vendor(&caller, id, json_out).await,
