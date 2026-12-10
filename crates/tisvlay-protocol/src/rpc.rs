@@ -122,8 +122,10 @@ pub struct SetDisplayConnector {
     /// the TV mirrors that connector's DPMS state whatever the displays'
     /// EDIDs say. One no connector has now is accepted and matches
     /// nothing until one does; a value that can't spell a connector is
-    /// refused. Omitted clears it, leaving the match to the daemon's
-    /// EDID comparison.
+    /// refused. Omitted clears it and forgets the match in effect, the
+    /// setting's or the one the daemon remembers from its EDID
+    /// comparison: [`Identity::connector`](crate::payload::Identity::connector)
+    /// carries none until the daemon has matched the TV afresh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connector: Option<String>,
 }

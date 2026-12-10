@@ -986,33 +986,7 @@ async fn a_restart_keeps_each_tvs_connector_match() {
     for connector in ["card9-HDMI-A-1", "card9-HDMI-A-2"] {
         std::fs::write(sysfs.path().join(connector).join("edid"), &edid).unwrap();
     }
-    let twin = || tisvlay_core::HardwareId {
-        manufacturer: Some("GSM".into()),
-        model: Some("OLED42C3PUA".into()),
-        serial: None,
-    };
-    let serve = |socket: PathBuf| {
-        let (connector, discovery, handle) = new_test_parts();
-        for address in ["mock://den", "mock://hall"] {
-            handle.set_hardware_id(address, twin());
-        }
-        let vendors = vec![
-            tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
-                .with_discovery(Arc::new(discovery)),
-        ];
-        let (store, displays) = (store.clone(), displays.clone());
-        async move {
-            let stack =
-                tisvlay_daemon::serve_with_displays(&socket, "t", vendors, Some(&store), displays)
-                    .await
-                    .unwrap();
-            let client = zenoh::open(bootstrap::client_config(&socket).unwrap())
-                .await
-                .unwrap();
-            await_daemon_visible(&client, "t").await;
-            (stack, client, handle)
-        }
-    };
+    let serve = |socket: PathBuf| serve_twins(socket, store.clone(), displays.clone());
     let matched = |identity: &Value| identity["connector"].is_string();
     let reported = |identity: &Value| identity["make"] == "GSM";
 
@@ -1080,6 +1054,204 @@ async fn a_restart_keeps_each_tvs_connector_match() {
             .all(|s| power_of(s, low).is_none_or(|state| state != "screenoff")),
         "the TV that is off was left alone"
     );
+}
+
+/// A daemon over `store` and `displays` whose mock TVs at `mock://den` and
+/// `mock://hall` report one make and model and no serial, so no EDID
+/// tells them apart.
+async fn serve_twins(
+    socket: PathBuf,
+    store: PathBuf,
+    displays: tisvlay_daemon::Displays,
+) -> (tisvlay_daemon::Stack, Session, MockHandle) {
+    let (connector, discovery, handle) = new_test_parts();
+    for address in ["mock://den", "mock://hall"] {
+        handle.set_hardware_id(
+            address,
+            tisvlay_core::HardwareId {
+                manufacturer: Some("GSM".into()),
+                model: Some("OLED42C3PUA".into()),
+                serial: None,
+            },
+        );
+    }
+    let vendors = vec![
+        tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+            .with_discovery(Arc::new(discovery)),
+    ];
+    let stack = tisvlay_daemon::serve_with_displays(&socket, "t", vendors, Some(&store), displays)
+        .await
+        .unwrap();
+    let client = zenoh::open(bootstrap::client_config(&socket).unwrap())
+        .await
+        .unwrap();
+    await_daemon_visible(&client, "t").await;
+    (stack, client, handle)
+}
+
+/// The twins of [`serve_twins`] added to a daemon and matched, each to one
+/// of `card9-HDMI-A-1` and `card9-HDMI-A-2`: their ids, lower first, and
+/// the connector each took, which the store holds by the time this
+/// returns.
+async fn matched_twins(client: &Session, store: &std::path::Path) -> [(Uuid, String); 2] {
+    let caller = Caller::new(client.clone(), "t");
+    let mut tvs = Vec::new();
+    for (name, address) in [("Den", "mock://den"), ("Hall", "mock://hall")] {
+        let ok = call::<manager::AddTv>(&caller, &(), &add_body(name, address))
+            .await
+            .expect("add-tv ok");
+        tvs.push(ok.id);
+    }
+    tvs.sort();
+    let first = identities(client, &tvs, |identity| identity["connector"].is_string()).await;
+    let has = |tv: Uuid| first[&tv]["connector"].as_str().unwrap().to_string();
+    let matched = [(tvs[0], has(tvs[0])), (tvs[1], has(tvs[1]))];
+    assert_ne!(matched[0].1, matched[1].1);
+    for (_, connector) in &matched {
+        await_store_contains(store, &format!("matched_connector = \"{connector}\"")).await;
+    }
+    matched
+}
+
+/// Whether a connector's display is up, showing the twins' EDID, or off.
+fn set_display(sysfs: &std::path::Path, connector: &str, up: bool) {
+    let dir = sysfs.join(connector.replace('/', "-"));
+    let (status, edid) = if up {
+        ("connected\n", twin_edid("GSM", "LG TV SSCR2"))
+    } else {
+        ("disconnected\n", Vec::new())
+    };
+    std::fs::write(dir.join("edid"), edid).unwrap();
+    std::fs::write(dir.join("status"), status).unwrap();
+}
+
+/// Wait until the store file no longer mentions `needle`.
+async fn await_store_lacks(store: &std::path::Path, needle: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while std::fs::read_to_string(store).is_ok_and(|t| t.contains(needle)) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the store still mentions {needle}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Clearing a TV's display connector forgets the match the daemon
+/// remembers for it, and the probe matches it afresh. One twin's cable
+/// moves to a third connector, which its standing match doesn't follow.
+/// Cleared, its identity carries no connector, then the one its display is
+/// on now; the store holds the new match in place of the old; the other
+/// twin is untouched; and a restart starts from the new match.
+#[tokio::test(flavor = "multi_thread")]
+async fn clearing_the_display_connector_has_the_tv_matched_afresh() {
+    let dir = tisvlay_test::socket_tempdir();
+    let store = dir.path().join("daemon.toml");
+    let (sysfs, displays) = fake_displays(&["card9-HDMI-A-1", "card9-HDMI-A-2", "card9-HDMI-A-3"]);
+    set_display(sysfs.path(), "card9/HDMI-A-1", true);
+    set_display(sysfs.path(), "card9/HDMI-A-2", true);
+    set_display(sysfs.path(), "card9/HDMI-A-3", false);
+    let (stack, client, _handle) =
+        serve_twins(dir.path().join("a.sock"), store.clone(), displays.clone()).await;
+    let [(low, low_had), (high, high_has)] = matched_twins(&client, &store).await;
+    let tvs = [low, high];
+    let connector_of =
+        |seen: &std::collections::HashMap<Uuid, Value>, tv: Uuid| seen[&tv]["connector"].clone();
+
+    set_display(sysfs.path(), &low_had, false);
+    set_display(sysfs.path(), "card9/HDMI-A-3", true);
+    // The probe has passes to follow the cable in, and doesn't.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let standing = identities(&client, &tvs, |_| true).await;
+    assert_eq!(connector_of(&standing, low), low_had.as_str());
+
+    let sub = history_sub(&client, keys::tv_all("t")).await;
+    let caller = Caller::new(client.clone(), "t");
+    call::<tv::SetDisplayConnector>(&caller, &low, &body(json!({})))
+        .await
+        .expect("clear ok");
+    let identity_of = |s: &Sample, wanted: Uuid| {
+        keys::parse_tv_path("t", s.key_expr().as_str())
+            .is_some_and(|(tv, path)| tv == wanted && path == "meta/identity")
+            .then(|| payload_json(s))
+    };
+    let seen = recv_until(&sub, |s| {
+        identity_of(s, low).is_some_and(|identity| identity["connector"] == "card9/HDMI-A-3")
+    })
+    .await;
+    assert!(
+        seen.iter()
+            .filter_map(|s| identity_of(s, low))
+            .any(|identity| identity.get("connector").is_none()),
+        "no connector shows between the forgetting and the new match"
+    );
+    assert!(
+        seen.iter()
+            .filter_map(|s| identity_of(s, high))
+            .all(|identity| identity["connector"] == high_has.as_str()),
+        "the other twin keeps its connector"
+    );
+    await_store_contains(&store, "matched_connector = \"card9/HDMI-A-3\"").await;
+    let written = std::fs::read_to_string(&store).unwrap();
+    assert!(!written.contains(&low_had), "{written}");
+    assert!(written.contains(&high_has), "{written}");
+    assert!(!written.contains("display_connector"), "{written}");
+    drop(sub);
+    drop(client);
+    stack.daemon.close().await.unwrap();
+
+    let (_stack, client, _handle) =
+        serve_twins(dir.path().join("b.sock"), store.clone(), displays).await;
+    let restarted = identities(&client, &tvs, |identity| identity["make"] == "GSM").await;
+    assert_eq!(connector_of(&restarted, low), "card9/HDMI-A-3");
+    assert_eq!(connector_of(&restarted, high), high_has.as_str());
+    assert_eq!(std::fs::read_to_string(&store).unwrap(), written);
+}
+
+/// A match forgotten while the TV's display is off leaves the TV with
+/// none: the store is written without it, a restart doesn't bring it
+/// back, and the TV isn't given its twin's display. Once its own display
+/// is up it takes that one, the twin's being held, and the match is
+/// remembered again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_match_forgotten_with_the_display_off_stays_forgotten() {
+    let dir = tisvlay_test::socket_tempdir();
+    let store = dir.path().join("daemon.toml");
+    let (sysfs, displays) = fake_displays(&["card9-HDMI-A-1", "card9-HDMI-A-2"]);
+    set_display(sysfs.path(), "card9/HDMI-A-1", true);
+    set_display(sysfs.path(), "card9/HDMI-A-2", true);
+    let (stack, client, _handle) =
+        serve_twins(dir.path().join("a.sock"), store.clone(), displays.clone()).await;
+    let [(low, low_had), (high, high_has)] = matched_twins(&client, &store).await;
+    let tvs = [low, high];
+    let unmatched = |identity: &Value| identity.get("connector").is_none();
+
+    set_display(sysfs.path(), &low_had, false);
+    let caller = Caller::new(client.clone(), "t");
+    call::<tv::SetDisplayConnector>(&caller, &low, &body(json!({})))
+        .await
+        .expect("clear ok");
+    await_store_lacks(&store, &low_had).await;
+    identities(&client, &[low], unmatched).await;
+    drop(client);
+    stack.daemon.close().await.unwrap();
+
+    let (_stack, client, _handle) =
+        serve_twins(dir.path().join("b.sock"), store.clone(), displays).await;
+    // Both report their make, and the probe has passes to act on it.
+    identities(&client, &tvs, |identity| identity["make"] == "GSM").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let restarted = identities(&client, &tvs, |identity| identity["make"] == "GSM").await;
+    assert!(unmatched(&restarted[&low]), "{restarted:#?}");
+    assert_eq!(restarted[&high]["connector"], high_has.as_str());
+
+    set_display(sysfs.path(), &low_had, true);
+    let back = identities(&client, &[low], |identity| {
+        identity["connector"].is_string()
+    })
+    .await;
+    assert_eq!(back[&low]["connector"], low_had.as_str());
+    await_store_contains(&store, &format!("matched_connector = \"{low_had}\"")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
