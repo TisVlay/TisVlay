@@ -44,7 +44,7 @@ A receiver or switch of another make between the PC and the TV contradicts the m
 
 ## A TV whose backend reports no EDID manufacturer
 
-A backend that reports its make in another form than an EDID's manufacturer id (a CEC TV's vendor name) gets no match from the comparison, and a `matched_connector` written by hand for it is contradicted once its display shows. The setting is its route, with or without a reported identity, and it is also what answers the USB-CEC entry in [the CEC follow-ups](cec-followups.md), which still describes that topology as unworked.
+A backend that reports its make in another form than an EDID's manufacturer id (a CEC TV's vendor name) gets no match from the comparison, and a `matched_connector` written by hand for it is contradicted once its display shows. The setting is its route, with or without a reported identity, and it is what the USB-CEC entry in [the CEC follow-ups](cec-followups.md) points to.
 
 ## Removal races between the wire and the outlet
 
