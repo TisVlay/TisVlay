@@ -70,6 +70,28 @@ export global EditPane {
     in-out property <bool> leaving;
     in-out property <string> leave-for;
 
+    /// The move that raised `leaving` is to another pane, where no edit
+    /// shows. Rust holds the move, and `resume-nav` replays it once the
+    /// draft is discarded.
+    in-out property <bool> leaving-by-nav;
+    callback resume-nav();
+
+    /// A move to another pane was asked for. A clean draft is dropped
+    /// and the move goes on; one with changes holds it back (true) and
+    /// the TVs pane asks whether to discard them.
+    public function holds-nav() -> bool {
+        if (self.tv-uuid == "") {
+            return false;
+        }
+        if (!self.dirty) {
+            self.cancel();
+            return false;
+        }
+        self.leaving-by-nav = true;
+        self.leaving = true;
+        return true;
+    }
+
     /// Begin an edit session for the given TV. Rust prefetches
     /// the get-config rpc, populates `name` + `fields` from the
     /// vendor's `config_schema`, and sets `tv-uuid` last so the

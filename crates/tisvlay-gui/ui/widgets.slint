@@ -2391,13 +2391,18 @@ export component ConfirmDialog inherits Rectangle {
     /// `accessible-id`: for an answer that moves the selection out from
     /// under the opener. Read as the dialog closes.
     in property <string> return-to;
+    /// On close, focus goes to the opener's column in place of the
+    /// opener: for an answer that changes the pane, where the opener may
+    /// be a sidebar item, whose focus would bring its own pane back.
+    in property <bool> return-to-column;
     callback confirmed();
     callback cancelled();
 
     // Modal to the keyboard: opening focuses Cancel, the safe choice,
     // Escape cancels, Tab and Shift+Tab cycle the two buttons (Confirm
     // only while enabled), and closing puts focus back on the opener,
-    // through its anchor (`Nav`), or on `return-to`.
+    // through its anchor (`Nav`), or on `return-to`, or in the opener's
+    // column with `return-to-column`.
     property <int> opener-anchor;
     property <string> opener-id;
     property <int> opener-column;
@@ -2410,6 +2415,8 @@ export component ConfirmDialog inherits Rectangle {
     changed open => {
         if (root.open) {
             root.take-focus();
+        } else if (root.return-to-column) {
+            Nav.request-anchor(-1, "", root.opener-column);
         } else if (root.return-to != "") {
             Nav.request-anchor(-1, root.return-to, root.opener-column);
         } else {

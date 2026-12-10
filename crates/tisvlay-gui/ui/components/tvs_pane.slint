@@ -1602,14 +1602,20 @@ export component TvsPane {
     }
 
     // Leaving an edit with unsaved changes asks first (the Escape key
-    // routes here, and so does selecting another TV, through
-    // `EditPane.leaving`); an explicit Cancel is deliberate and doesn't.
-    // Asked for another TV, the answer lands on a list row: the TV asked
-    // for once the changes are discarded, the edited one when they're
-    // kept. The opener is no place to return to: it may be the other
-    // TV's row, where focus would select that TV again.
+    // routes here, and so do selecting another TV and leaving for
+    // another pane, through `EditPane.leaving`); an explicit Cancel is
+    // deliberate and doesn't. Asked for another TV, the answer lands on a
+    // list row: the TV asked for once the changes are discarded, the
+    // edited one when they're kept. The opener is no place to return to:
+    // it may be the other TV's row, where focus would select that TV
+    // again. Asked for another pane, keeping the changes lands on the
+    // edited TV's row the same way, since the opener may be the sidebar's
+    // item for that pane, where focus would ask for it again; discarding
+    // them carries out the move held back, and focus goes to the
+    // opener's column on the pane that shows then.
     property <bool> pending-discard;
     property <string> discard-return;
+    property <bool> discard-to-column;
     public function cancel-edit() {
         if (EditPane.dirty) {
             root.pending-discard = true;
@@ -1734,12 +1740,20 @@ export component TvsPane {
     ConfirmDialog {
         open: root.pending-discard || EditPane.leaving;
         return-to: root.discard-return;
+        return-to-column: root.discard-to-column;
         title: @tr("Discard changes");
         message: @tr("Leave the TV's config without saving the changes?");
         confirm-label: @tr("Discard");
         confirmed => {
             root.pending-discard = false;
-            if (EditPane.leaving) {
+            root.discard-to-column = EditPane.leaving && EditPane.leaving-by-nav;
+            if (EditPane.leaving && EditPane.leaving-by-nav) {
+                root.discard-return = "";
+                EditPane.leaving = false;
+                EditPane.leaving-by-nav = false;
+                EditPane.cancel();
+                EditPane.resume-nav();
+            } else if (EditPane.leaving) {
                 root.discard-return = "tvs-row-" + EditPane.leave-for;
                 EditPane.leaving = false;
                 EditPane.cancel();
@@ -1750,9 +1764,11 @@ export component TvsPane {
             }
         }
         cancelled => {
+            root.discard-to-column = false;
             root.discard-return = EditPane.leaving ? "tvs-row-" + EditPane.tv-uuid : "";
             root.pending-discard = false;
             EditPane.leaving = false;
+            EditPane.leaving-by-nav = false;
         }
     }
 

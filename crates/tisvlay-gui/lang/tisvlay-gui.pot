@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: tisvlay-gui\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09 17:52-0600\n"
+"POT-Creation-Date: 2026-12-09 19:24-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -517,54 +517,54 @@ msgstr ""
 msgid "default"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:711
+#: crates/tisvlay-gui/ui/main.slint:725
 msgctxt "AppWindow"
 msgid "TVs"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:718
+#: crates/tisvlay-gui/ui/main.slint:732
 msgctxt "AppWindow"
 msgid "Profiles"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:725
+#: crates/tisvlay-gui/ui/main.slint:739
 msgctxt "AppWindow"
 msgid "Settings"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:732
+#: crates/tisvlay-gui/ui/main.slint:746
 msgctxt "AppWindow"
 msgid "About"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:799
+#: crates/tisvlay-gui/ui/main.slint:813
 msgctxt "AppWindow"
 msgid "Reload config files"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:827
+#: crates/tisvlay-gui/ui/main.slint:841
 msgctxt "AppWindow"
 msgid "Reload"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:841
+#: crates/tisvlay-gui/ui/main.slint:855
 msgctxt "AppWindow"
 msgid ""
 "Reload the daemon, session and tray config files from disk — applies edits "
 "made outside the app."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:862
+#: crates/tisvlay-gui/ui/main.slint:876
 msgctxt "AppWindow"
 msgid "Daemon"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:868
+#: crates/tisvlay-gui/ui/main.slint:882
 msgctxt "AppWindow"
 msgid "Session"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:874
+#: crates/tisvlay-gui/ui/main.slint:888
 msgctxt "AppWindow"
 msgid "Tray"
 msgstr ""
@@ -637,17 +637,17 @@ msgctxt "ConfirmDialog"
 msgid "OK"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:2515
+#: crates/tisvlay-gui/ui/widgets.slint:2522
 msgctxt "ConfirmDialog"
 msgid "Cancel"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:2547
+#: crates/tisvlay-gui/ui/widgets.slint:2554
 msgctxt "NameInputDialog"
 msgid "Create"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:2688
+#: crates/tisvlay-gui/ui/widgets.slint:2695
 msgctxt "NameInputDialog"
 msgid "Cancel"
 msgstr ""
@@ -1258,44 +1258,44 @@ msgctxt "TvDetailEmpty"
 msgid "Pick a TV from the list, or pair a new one with the + button."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1720
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1726
 msgctxt "TvsPane"
 msgid "Remove TV"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1721
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1727
 msgctxt "TvsPane"
 msgid ""
 "Remove '{}' from the daemon's configuration? Pairing must be redone if you "
 "re-add it."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1722
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1728
 msgctxt "TvsPane"
 msgid "Remove"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1737
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1744
 msgctxt "TvsPane"
 msgid "Discard changes"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1738
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1745
 msgctxt "TvsPane"
 msgid "Leave the TV's config without saving the changes?"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1739
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1746
 msgctxt "TvsPane"
 msgid "Discard"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1761
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1777
 msgctxt "TvsPane"
 msgid "Re-pair TV"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1762
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1778
 msgctxt "TvsPane"
 msgid ""
 "Re-pair '{}'? This will briefly disconnect the TV and prompt you to confirm "
@@ -1303,7 +1303,7 @@ msgid ""
 "preserved."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1763
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint:1779
 msgctxt "TvsPane"
 msgid "Re-pair"
 msgstr ""

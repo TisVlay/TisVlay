@@ -404,9 +404,9 @@ export component AppWindow inherits Window {
             Help.dismiss();
             return true;
         }
-        // The wizard and a config edit live on the TVs pane; left open
-        // while another pane shows, they're out of sight, and Escape
-        // walks the pane shown.
+        // The wizard lives on the TVs pane; left open while another pane
+        // shows, it's out of sight, and Escape walks the pane shown. A
+        // config edit is never open behind another pane.
         if (PairingWizard.active && root.active-pane == Pane.tvs) {
             if (PairingWizard.back-enabled) {
                 PairingWizard.step-back();
@@ -415,7 +415,7 @@ export component AppWindow inherits Window {
             }
             return true;
         }
-        if (EditPane.tv-uuid != "" && root.active-pane == Pane.tvs) {
+        if (EditPane.tv-uuid != "") {
             EditPane.request-cancel();
             return true;
         }
@@ -491,23 +491,36 @@ export component AppWindow inherits Window {
     in property <[AboutComponentRow]> about-components;
     callback view-notices-clicked();
     in-out property <int> selected-tv-index: -1;
-    // A config edit shows in its TV's detail, so the edited TV stays the
-    // one selected: an edit the selection has left (a row focused or
-    // clicked, a history step, the model or the index set from Rust) ends
-    // here, whichever way it left. A clean draft is dropped; one with
-    // changes takes the selection back, and the TVs pane asks before
-    // discarding it for the TV asked for.
+    // A config edit shows in its TV's detail on the TVs pane, so the
+    // edited TV stays the one selected and its pane the one shown: an
+    // edit the selection has left (a row focused or clicked, a history
+    // step, the model or the index set from Rust) ends here, whichever
+    // way it left. A clean draft is dropped; one with changes takes the
+    // selection back, and the TVs pane asks before discarding it for the
+    // TV asked for. A move to another pane is held back before it
+    // happens, where `navigate` and the history's steps are carried out
+    // (`EditPane.holds-nav`). A pane set past them is undone here and
+    // asked for again through `navigate`, and an edit whose form loads
+    // after the pane has changed is dropped.
     property <string> selected-tv-uuid: root.selected-tv-index >= 0 && root.selected-tv-index < root.tvs.length
         ? root.tvs[root.selected-tv-index].uuid : "";
-    property <bool> edit-out-of-sight: EditPane.tv-uuid != "" && EditPane.tv-uuid != root.selected-tv-uuid;
+    property <bool> edit-out-of-sight: EditPane.tv-uuid != ""
+        && (root.active-pane != Pane.tvs || EditPane.tv-uuid != root.selected-tv-uuid);
+    property <Pane> pane-asked;
     changed edit-out-of-sight => {
         if (root.edit-out-of-sight) {
-            if (EditPane.dirty) {
+            if (!EditPane.dirty) {
+                EditPane.cancel();
+            } else if (root.active-pane != Pane.tvs) {
+                root.pane-asked = root.active-pane;
+                root.active-pane = Pane.tvs;
+                root.select-tv(EditPane.tv-uuid);
+                root.navigate(root.pane-asked);
+            } else {
                 EditPane.leave-for = root.selected-tv-uuid;
+                EditPane.leaving-by-nav = false;
                 EditPane.leaving = true;
                 root.select-tv(EditPane.tv-uuid);
-            } else {
-                EditPane.cancel();
             }
         }
     }
@@ -516,6 +529,7 @@ export component AppWindow inherits Window {
     changed edited-tv-uuid => {
         if (root.edited-tv-uuid == "") {
             EditPane.leaving = false;
+            EditPane.leaving-by-nav = false;
         }
     }
     // Select a TV by uuid, or none with an empty one: the sidebar's row

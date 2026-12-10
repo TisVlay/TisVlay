@@ -10,6 +10,7 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use slint::platform::{Key, PointerEventButton};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tisvlay_gui::keys::{bind_key_router, key_seen, recover_if_unhandled};
+use tisvlay_gui::nav::wire_history;
 use tisvlay_gui::{
     AppWindow, Couch, Daemon, EditPane, Help, Nav, PairingWizard, Pane, ProfileFieldEntry,
     ProfileKind, ProfileRow, ProfileTvRef, Profiles, Tray, TvViewModel, WizardDiscoveredTv,
@@ -2321,29 +2322,19 @@ fn return_on_the_about_brand_opens_the_website() {
     assert_eq!(*opened.borrow(), 1);
 }
 
-#[test]
-fn escape_on_another_pane_leaves_a_tv_edit_out_of_sight_alone() {
-    i_slint_backend_testing::init_no_event_loop();
-    let app = boot_tv_in_edit_mode();
-    bind_key_router(&app);
-    // The edit stays open on the TVs pane while Profiles shows.
-    app.set_active_pane(Pane::Profiles);
-    // Nothing has focus yet, so the key goes to the window's
-    // `forward-focus`, nav-scope, whose chain this exercises.
-    press(&app, Key::Escape);
-    assert_eq!(
-        app.global::<EditPane>().get_cancel_tick(),
-        0,
-        "Escape on Profiles doesn't cancel the edit it can't see"
-    );
-}
-
 /// Two TVs with an edit open on the first, which is selected, and a
 /// `cancel` that ends the edit as Rust's does. Returns the count of
 /// cancels.
 fn boot_two_tvs_editing_the_first(dirty: bool) -> (AppWindow, Rc<RefCell<usize>>) {
     let app = boot_tvs(&["tv-1", "tv-2"]);
     bind_key_router(&app);
+    let cancels = edit_the_first_tv(&app, dirty);
+    (app, cancels)
+}
+
+/// Open an edit on the first TV, selected, with a `cancel` that ends the
+/// edit as Rust's does. Returns the count of cancels.
+fn edit_the_first_tv(app: &AppWindow, dirty: bool) -> Rc<RefCell<usize>> {
     app.set_selected_tv_index(0);
     let edit = app.global::<EditPane>();
     let cancels = counter();
@@ -2361,7 +2352,7 @@ fn boot_two_tvs_editing_the_first(dirty: bool) -> (AppWindow, Rc<RefCell<usize>>
     edit.set_tv_uuid(SharedString::from("tv-1"));
     edit.set_dirty(dirty);
     settle();
-    (app, cancels)
+    cancels
 }
 
 /// A way the selection moves, by name.
@@ -2478,67 +2469,215 @@ fn discarding_an_edits_changes_selects_the_tv_asked_for() {
     assert_eq!(*cancels.borrow(), 1);
 }
 
-/// The sidebar's TV rows select from any pane. With an edit's changes
-/// at stake the TVs pane comes up on the edited TV, its discard confirm
-/// open as the pane is created and holding the focus.
-#[test]
-fn a_sidebar_tv_picked_from_another_pane_asks_on_the_edited_tv() {
-    i_slint_backend_testing::init_no_event_loop();
-    let app = AppWindow::new().expect("AppWindow::new");
-    app.set_daemon_available(true);
-    let rows: Vec<TvViewModel> = ["tv-1", "tv-2"]
-        .iter()
-        .map(|uuid| TvViewModel {
-            uuid: SharedString::from(*uuid),
-            name: SharedString::from(format!("TV {uuid}")),
-            connected: true,
-            managed: true,
-            ..Default::default()
-        })
-        .collect();
-    app.set_tvs(ModelRc::new(VecModel::from(rows)));
-    app.set_selected_tv_index(0);
-    app.set_active_pane(Pane::Tvs);
+/// [`boot_two_tvs_editing_the_first`] under the shell's own navigation:
+/// its history, with Settings one step behind the TVs pane, and the
+/// profile click-through a TV's pencil takes.
+fn boot_editing_with_navigation(dirty: bool) -> (AppWindow, Rc<RefCell<usize>>) {
+    let app = boot_tvs(&["tv-1", "tv-2"]);
     bind_key_router(&app);
-    record_navigation(&app);
-    let edit = app.global::<EditPane>();
-    let cancels = counter();
-    let sink = cancels.clone();
+    let nav = wire_history(&app, |_, _, _| {});
     let weak = app.as_weak();
-    edit.on_cancel(move || {
-        *sink.borrow_mut() += 1;
-        if let Some(app) = weak.upgrade() {
-            let edit = app.global::<EditPane>();
-            edit.set_tv_uuid(SharedString::default());
-            edit.set_dirty(false);
-        }
-    });
-    edit.set_tv_uuid(SharedString::from("tv-1"));
-    edit.set_dirty(true);
-    app.set_active_pane(Pane::Profiles);
+    app.global::<Profiles>()
+        .on_open_profile_by_uuid(move |kind, uuid| {
+            if let Some(app) = weak.upgrade() {
+                (nav.go_profile)(&app, kind, uuid);
+            }
+        });
+    app.invoke_navigate(Pane::Settings);
+    app.invoke_navigate(Pane::Tvs);
     settle();
+    let cancels = edit_the_first_tv(&app, dirty);
+    (app, cancels)
+}
 
-    find_by_accessible_id(&app, "sidebar-tv-tv-2")
-        .expect("the sidebar's row for the other TV renders")
-        .mock_single_click(PointerEventButton::Left);
+/// A way out of the TVs pane, by name, with the pane it asks for.
+type PaneMove = (&'static str, fn(&AppWindow), Pane);
+
+/// Each way the pane changes under an edit.
+fn pane_moves() -> Vec<PaneMove> {
+    vec![
+        (
+            "a click on a sidebar item",
+            |app| {
+                find_by_accessible_id(app, "sidebar-profiles")
+                    .expect("the sidebar's Profiles item renders")
+                    .mock_single_click(PointerEventButton::Left);
+                settle();
+            },
+            Pane::Profiles,
+        ),
+        (
+            "Down along the sidebar",
+            |app| {
+                assert!(tab_to(app, "sidebar-tvs"), "Tab reaches the active item");
+                press(app, Key::DownArrow);
+            },
+            Pane::Profiles,
+        ),
+        (
+            "couch mode's Tab",
+            |app| {
+                app.global::<Couch>().set_active(true);
+                press(app, Key::Tab);
+            },
+            Pane::Profiles,
+        ),
+        (
+            "a profile's pencil",
+            |app| {
+                app.global::<Profiles>()
+                    .invoke_open_profile_by_uuid(ProfileKind::System, "profile-1".into());
+                settle();
+            },
+            Pane::Profiles,
+        ),
+        (
+            "a history step",
+            |app| {
+                app.invoke_nav_back();
+                settle();
+            },
+            Pane::Settings,
+        ),
+        (
+            "the pane set from Rust",
+            |app| {
+                app.set_active_pane(Pane::About);
+                settle();
+            },
+            Pane::About,
+        ),
+    ]
+}
+
+#[test]
+fn leaving_the_tvs_pane_cancels_a_clean_edit() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (how, leave, asked) in pane_moves() {
+        let (app, cancels) = boot_editing_with_navigation(false);
+        leave(&app);
+        assert_eq!(*cancels.borrow(), 1, "{how} cancels the clean edit");
+        assert!(
+            app.global::<EditPane>().get_tv_uuid().is_empty(),
+            "{how}: no edit is left open behind the pane"
+        );
+        assert!(app.get_active_pane() == asked, "{how}: the pane changed");
+        assert!(
+            !app.global::<EditPane>().get_leaving(),
+            "{how}: nothing to ask about"
+        );
+    }
+}
+
+#[test]
+fn leaving_the_tvs_pane_with_changes_asks_and_declining_keeps_the_edit() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (how, leave, _) in pane_moves() {
+        let (app, cancels) = boot_editing_with_navigation(true);
+        let edit = app.global::<EditPane>();
+        leave(&app);
+        assert!(edit.get_leaving(), "{how} asks before discarding");
+        assert_eq!(*cancels.borrow(), 0, "{how}: nothing is discarded yet");
+        assert!(
+            app.get_active_pane() == Pane::Tvs,
+            "{how}: the TVs pane still shows"
+        );
+        assert_eq!(app.get_selected_tv_index(), 0, "{how}: on the edited TV");
+        app.global::<Nav>().set_focus_visible(true);
+        settle();
+        assert!(ring_on(&app, "dialog-cancel"), "{how}: Cancel has focus");
+
+        // Declining keeps the edit, with focus on the edited TV's row:
+        // not on the sidebar item that asked, which would ask again.
+        press(&app, Key::Escape);
+        assert!(!edit.get_leaving(), "{how}: the question is answered");
+        assert_eq!(*cancels.borrow(), 0, "{how}: declining discards nothing");
+        assert_eq!(edit.get_tv_uuid(), "tv-1", "{how}: the edit stays open");
+        assert!(edit.get_dirty(), "{how}: with its changes");
+        assert!(app.get_active_pane() == Pane::Tvs, "{how}: on its pane");
+        assert!(
+            ring_on(&app, "tvs-row-tv-1"),
+            "{how}: focus is on the edited TV's row"
+        );
+
+        // The move held back left the history where it was: one step
+        // back is still Settings.
+        edit.set_dirty(false);
+        app.invoke_nav_back();
+        settle();
+        assert!(
+            app.get_active_pane() == Pane::Settings,
+            "{how}: the history didn't move with the question"
+        );
+        assert_eq!(*cancels.borrow(), 1, "{how}: the clean edit ends there");
+    }
+}
+
+#[test]
+fn discarding_an_edits_changes_goes_to_the_pane_asked_for() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (how, leave, asked) in pane_moves() {
+        let (app, cancels) = boot_editing_with_navigation(true);
+        let edit = app.global::<EditPane>();
+        leave(&app);
+        app.global::<Nav>().set_focus_visible(true);
+        settle();
+        assert!(ring_on(&app, "dialog-cancel"), "{how} asks first");
+        press(&app, Key::RightArrow);
+        press(&app, Key::Return);
+        assert_eq!(*cancels.borrow(), 1, "{how}: Discard cancels the edit");
+        assert!(edit.get_tv_uuid().is_empty(), "{how}: the edit is closed");
+        assert!(!edit.get_leaving(), "{how}: the question is answered");
+        assert!(
+            app.get_active_pane() == asked,
+            "{how}: the pane asked for shows"
+        );
+        // A click-through lands in its detail, which this bare Profiles
+        // pane doesn't have; every other move lands on the sidebar item
+        // of the pane it reached.
+        if how != "a profile's pencil" {
+            let item = match asked {
+                Pane::Profiles => "sidebar-profiles",
+                Pane::Settings => "sidebar-settings",
+                _ => "sidebar-about",
+            };
+            assert!(ring_on(&app, item), "{how}: focus is on {item}");
+        }
+    }
+}
+
+/// An edit's form loads in the background: one that arrives after the
+/// pane has changed opens nothing.
+#[test]
+fn an_edit_that_opens_after_the_pane_changed_is_cancelled() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, cancels) = boot_editing_with_navigation(false);
+    let edit = app.global::<EditPane>();
+    edit.set_tv_uuid(SharedString::default());
+    app.invoke_navigate(Pane::Profiles);
     settle();
-    assert_eq!(app.get_active_pane(), Pane::Tvs);
-    assert_eq!(
-        app.get_selected_tv_index(),
-        0,
-        "the pane shows the edited TV"
-    );
     assert_eq!(*cancels.borrow(), 0);
-    app.global::<Nav>().set_focus_visible(true);
+    edit.set_tv_uuid(SharedString::from("tv-1"));
     settle();
-    assert!(
-        ring_on(&app, "dialog-cancel"),
-        "the discard confirm holds the focus"
-    );
-    press(&app, Key::RightArrow);
-    press(&app, Key::Return);
-    assert_eq!(*cancels.borrow(), 1, "Discard cancels the edit");
-    assert_eq!(app.get_selected_tv_index(), 1, "and selects the TV picked");
+    assert_eq!(*cancels.borrow(), 1);
+    assert!(edit.get_tv_uuid().is_empty());
+    assert!(app.get_active_pane() == Pane::Profiles);
+}
+
+/// The pairing wizard is no edit: left open, it stays open behind
+/// another pane.
+#[test]
+fn leaving_the_tvs_pane_leaves_the_wizard_open() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-1"]);
+    wire_history(&app, |_, _, _| {});
+    app.global::<PairingWizard>().set_active(true);
+    settle();
+    app.invoke_navigate(Pane::Profiles);
+    settle();
+    assert!(app.get_active_pane() == Pane::Profiles);
+    assert!(app.global::<PairingWizard>().get_active());
+    assert!(!app.global::<EditPane>().get_leaving());
 }
 
 /// An edit's form loads in the background: one that arrives for a TV the

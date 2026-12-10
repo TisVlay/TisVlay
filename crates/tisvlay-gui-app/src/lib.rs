@@ -16,7 +16,7 @@ mod file_manager;
 mod fonts;
 mod icon_theme;
 pub mod keys;
-mod nav;
+pub mod nav;
 mod power_cycle;
 mod profiles;
 mod schema_form;
