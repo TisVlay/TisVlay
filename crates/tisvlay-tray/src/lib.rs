@@ -210,6 +210,7 @@ pub async fn run(options: TrayOptions) -> Result<()> {
         handle.clone(),
         reconcilers.clone(),
         notifier.clone(),
+        tisvlay::StateWatcherConfig::default(),
     ));
     // Menu clicks and scroll writes go through the same clients: their
     // rpcs wait out route propagation instead of dropping the action, and
@@ -248,27 +249,38 @@ pub async fn run(options: TrayOptions) -> Result<()> {
 /// lifetimes (subscribing per token lifetime, clearing on loss), so the
 /// menu does too. Each rebuild feeds the TVs' levels to the scroll
 /// reconcilers, and toasts connection changes and the daemon going
-/// offline or coming back.
-///
-/// A view counts for the daemon's presence once the client knows it: a
-/// client that has just started reads no daemon before it has looked,
-/// and neither the tray nor a toast says the daemon is away on that.
+/// offline or coming back. `watching` is how the events are watched for:
+/// its fallback poll is a rebuild like any other, with nothing heard.
 async fn follow_services(
     daemon: tisvlay::DaemonClient,
     session: Option<tisvlay::SessionClient>,
     handle: TrayHandle,
     reconcilers: Reconcilers,
     notifier: notify::Notifier,
+    watching: tisvlay::StateWatcherConfig,
 ) {
-    let mut watcher =
-        tisvlay::StateWatcher::new(&daemon, session.as_ref(), None, Default::default());
-    // The first reading of the daemon's presence, once known, is no
-    // transition (and an offline toast at every tray start would be
-    // noise).
+    let mut watcher = tisvlay::StateWatcher::new(&daemon, session.as_ref(), None, watching);
+    // The daemon's presence at the last rebuild, from the rebuild that
+    // first found it there. Until then nothing is known of it, however
+    // many rebuilds found it absent: the first appearance of a daemon the
+    // tray started without is no transition (and an offline toast at
+    // every tray start would be noise), and its going after that is one.
     let mut last_alive: Option<bool> = None;
+    // The tray says the daemon is away only once the client knows its
+    // presence: a client that has just started reads no daemon before it
+    // has looked. The answer that none is there comes with no event to
+    // rebuild the view on, so it is said from here.
+    tokio::spawn({
+        let (daemon, handle) = (daemon.clone(), handle.clone());
+        async move {
+            daemon.presence_known().await;
+            if !daemon.is_available() {
+                handle.update(|tray| tray.heard = true).await;
+            }
+        }
+    });
     let mut last_mismatch: Option<String> = None;
     let icons = handle.icons().await;
-    let mut presence = std::pin::pin!(daemon.presence_known());
     loop {
         // Before the view is taken: known first, the view then agrees.
         let known = daemon.is_presence_known();
@@ -289,7 +301,7 @@ async fn follow_services(
             .update(move |tray| {
                 let changes = view.connection_changes(&tray.view);
                 tray.view = view;
-                tray.heard = known;
+                tray.heard |= known;
                 changes
             })
             .await
@@ -339,17 +351,11 @@ async fn follow_services(
         if mismatch.is_some() {
             last_mismatch = mismatch;
         }
-        if known {
+        if alive || last_alive.is_some() {
             last_alive = Some(alive);
         }
-        tokio::select! {
-            event = watcher.next() => {
-                if event.is_none() {
-                    return;
-                }
-            }
-            // The answer that no daemon is there comes with no event.
-            () = &mut presence, if !known => {}
+        if watcher.next().await.is_none() {
+            return;
         }
     }
 }
@@ -807,6 +813,7 @@ mod orchestration_tests {
             handle.clone(),
             Reconcilers::new(),
             notifier,
+            Default::default(),
         ));
         handle
     }
@@ -1228,6 +1235,7 @@ mod orchestration_tests {
             handle.clone(),
             reconcilers.clone(),
             notifier.clone(),
+            Default::default(),
         ));
         spawn_pairing_toasts(&system, "test", handle.clone(), notifier.clone())
             .await
@@ -1432,5 +1440,79 @@ mod orchestration_tests {
         .unwrap();
         restarted.run_until(std::future::ready(())).await.unwrap();
         system.close().await.unwrap();
+    }
+
+    async fn mock_daemon(socket: &std::path::Path) -> tisvlay_daemon::Stack {
+        let (connector, discovery, _mock) = tisvlay_mock::new_test_parts();
+        tisvlay_daemon::serve(
+            socket,
+            "test",
+            vec![
+                tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                    .with_discovery(Arc::new(discovery)),
+            ],
+            None,
+        )
+        .await
+        .unwrap()
+    }
+
+    /// A tray that starts before the daemon says nothing of the daemon's
+    /// first appearance, however often it rebuilt its view while there
+    /// was none: at the watcher's fallback poll here, set short. Once it
+    /// has seen the daemon, its going and its return are said.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_daemons_first_appearance_is_no_news_however_late_and_its_return_is() {
+        let directory = tisvlay_test::socket_tempdir();
+        let socket = directory.path().join("tray.sock");
+        let daemon = tisvlay::DaemonClient::connect(&socket, "test")
+            .await
+            .unwrap();
+        let (commands, _receiver) = mpsc::unbounded_channel();
+        let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(TvTray::new(
+            commands,
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        ))));
+        let (notifier, mut notifications) = notify::Notifier::capturing(Default::default());
+        let poll = Duration::from_millis(20);
+        let mut watching = tisvlay::StateWatcherConfig::default();
+        watching.fallback_poll_interval = poll;
+        tokio::spawn(follow_services(
+            daemon,
+            None,
+            handle.clone(),
+            Reconcilers::new(),
+            notifier,
+            watching,
+        ));
+        // Long enough for the poll to have the view rebuilt again and
+        // again with no daemon there.
+        wait_for_tray(&handle, |tray| tray.heard).await;
+        tokio::time::sleep(poll * 10).await;
+
+        let stack = mock_daemon(&socket).await;
+        wait_for_tray(&handle, |tray| tray.view.daemon_alive).await;
+        stack.run_until(std::future::ready(())).await.unwrap();
+        wait_for_tray(&handle, |tray| !tray.view.daemon_alive).await;
+        let restarted = mock_daemon(&socket).await;
+        wait_for_tray(&handle, |tray| tray.view.daemon_alive).await;
+
+        let said = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut said = Vec::new();
+            while said.len() < 2 {
+                said.push(notifications.recv().await.unwrap().summary);
+            }
+            said
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            said,
+            [
+                "TisVlay daemon went offline",
+                "TisVlay daemon is back online"
+            ]
+        );
+        restarted.run_until(std::future::ready(())).await.unwrap();
     }
 }
