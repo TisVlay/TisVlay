@@ -170,21 +170,53 @@ fn release_health(theirs: &str) -> ServiceHealth {
     }
 }
 
+/// Whether a service runs, as far as its client can tell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Presence {
+    /// The client hasn't found out yet: it reads as not available
+    /// before it has looked.
+    Unknown,
+    /// Not running.
+    #[default]
+    Away,
+    /// Its liveliness token is up.
+    Up,
+}
+
+impl Presence {
+    /// A client's reading. Read `known` before `available`: a service
+    /// found between the two reads then reads as up.
+    pub(crate) fn read(known: bool, available: bool) -> Self {
+        match (available, known) {
+            (true, _) => Self::Up,
+            (false, true) => Self::Away,
+            (false, false) => Self::Unknown,
+        }
+    }
+
+    pub(crate) fn is_up(self) -> bool {
+        self == Self::Up
+    }
+}
+
 /// A service's health, rendered by the sidebar dot and its About row:
-/// offline unless its liveliness token is up, then decided by its
-/// release. A live service whose release isn't read yet counts as ok,
-/// since nothing says otherwise.
-pub(crate) fn service_health(online: bool, info: Option<&PeerInfo>) -> ServiceHealth {
-    match (online, info) {
-        (false, _) => ServiceHealth::Offline,
-        (true, Some(info)) => release_health(&info.version),
-        (true, None) => ServiceHealth::Ok,
+/// unknown until its client knows whether it runs, offline unless its
+/// liveliness token is up, then decided by its release. A live service
+/// whose release isn't read yet counts as ok, since nothing says
+/// otherwise.
+pub(crate) fn service_health(presence: Presence, info: Option<&PeerInfo>) -> ServiceHealth {
+    match (presence, info) {
+        (Presence::Unknown, _) => ServiceHealth::Unknown,
+        (Presence::Away, _) => ServiceHealth::Offline,
+        (Presence::Up, Some(info)) => release_health(&info.version),
+        (Presence::Up, None) => ServiceHealth::Ok,
     }
 }
 
 /// The hover tip for a service row's version chip.
 fn service_tip(health: ServiceHealth, theirs: Option<&str>) -> String {
     match (health, theirs) {
+        (ServiceHealth::Unknown, _) => gettext("Checking whether it runs"),
         (ServiceHealth::Offline, _) => gettext("Not running"),
         (ServiceHealth::Ok, Some(_)) => gettext("Same release as this GUI"),
         (ServiceHealth::Ok, None) => gettext("Release not read yet"),
@@ -234,17 +266,18 @@ pub(crate) async fn probe_cli_version() -> Option<String> {
 /// Build the COMPONENTS-table model for the About pane. Each row
 /// gets a status circle on the left and a version chip on the right,
 /// both colored by the row's health. Presence is liveliness, only:
-/// each peer's `online` comes from its liveliness flag, the same
-/// source as the sidebar footer, while the release check's `PeerInfo` fills
+/// each peer's `online` comes from its [`Presence`], the same source
+/// as the sidebar footer (a presence not known yet is neither online
+/// nor offline), while the release check's `PeerInfo` fills
 /// version/config *content* ("—" until the check lands; an unanswered check
 /// never renders offline). GUI is hardcoded online with its
 /// compile-time `CARGO_PKG_VERSION`; the CLI row reflects the
 /// `--version` shell-out, compared against this GUI's release.
 pub(crate) fn make_about_components(
     site: &str,
-    daemon: (bool, Option<&PeerInfo>),
-    session: (bool, Option<&PeerInfo>),
-    tray: (bool, Option<&PeerInfo>),
+    daemon: (Presence, Option<&PeerInfo>),
+    session: (Presence, Option<&PeerInfo>),
+    tray: (Presence, Option<&PeerInfo>),
     cli_version: Option<&str>,
 ) -> Vec<AboutComponentRow> {
     struct Cells {
@@ -255,21 +288,22 @@ pub(crate) fn make_about_components(
         tip: String,
         config_path: String,
     }
-    let peer_row = |(online, info): (bool, Option<&PeerInfo>)| {
-        let health = service_health(online, info);
+    let peer_row = |(presence, info): (Presence, Option<&PeerInfo>)| {
+        let health = service_health(presence, info);
         let theirs = info.map(|info| info.version.as_str());
         Cells {
-            version: match (online, theirs) {
-                (true, Some(v)) => v.to_string(),
-                (true, None) => "—".to_string(),
-                (false, _) => String::new(),
+            version: match (presence, theirs) {
+                (Presence::Up, Some(v)) => v.to_string(),
+                (Presence::Up, None) => "—".to_string(),
+                (Presence::Away | Presence::Unknown, _) => String::new(),
             },
             health,
-            online,
-            chip: match (online, theirs) {
-                (true, Some(v)) => format!("v{v}"),
-                (true, None) => "—".to_string(),
-                (false, _) => gettext("offline"),
+            online: presence.is_up(),
+            chip: match (presence, theirs) {
+                (Presence::Up, Some(v)) => format!("v{v}"),
+                (Presence::Up, None) => "—".to_string(),
+                (Presence::Away, _) => gettext("offline"),
+                (Presence::Unknown, _) => "…".to_string(),
             },
             tip: service_tip(health, theirs),
             config_path: info
@@ -415,7 +449,13 @@ mod tests {
     /// rpc must never read as offline.
     #[test]
     fn live_peer_with_failed_probe_renders_online_with_placeholder() {
-        let rows = make_about_components("t", (true, None), (false, None), (true, None), None);
+        let rows = make_about_components(
+            "t",
+            (Presence::Up, None),
+            (Presence::Away, None),
+            (Presence::Up, None),
+            None,
+        );
         let row = |name: &str| {
             rows.iter()
                 .find(|row| row.name == name)
@@ -440,8 +480,13 @@ mod tests {
             version: "9.9.9".into(),
             config_path: "/tmp/x.toml".into(),
         };
-        let rows =
-            make_about_components("t", (true, Some(&info)), (false, None), (false, None), None);
+        let rows = make_about_components(
+            "t",
+            (Presence::Up, Some(&info)),
+            (Presence::Away, None),
+            (Presence::Away, None),
+            None,
+        );
         let daemon = rows
             .iter()
             .find(|row| row.name == "tisvlay-daemon")
@@ -485,26 +530,62 @@ mod tests {
     #[test]
     fn service_health_tiers() {
         assert_eq!(
-            service_health(true, Some(&info(GUI_VERSION))),
+            service_health(Presence::Up, Some(&info(GUI_VERSION))),
             ServiceHealth::Ok
         );
         assert_eq!(
-            service_health(true, Some(&info(&patch_bump()))),
+            service_health(Presence::Up, Some(&info(&patch_bump()))),
             ServiceHealth::Skew
         );
         assert_eq!(
-            service_health(true, Some(&info(&minor_bump()))),
+            service_health(Presence::Up, Some(&info(&minor_bump()))),
             ServiceHealth::Incompatible
         );
         assert_eq!(
-            service_health(true, Some(&info("0.0.1"))),
+            service_health(Presence::Up, Some(&info("0.0.1"))),
             ServiceHealth::Incompatible
         );
-        assert_eq!(service_health(true, None), ServiceHealth::Ok);
+        assert_eq!(service_health(Presence::Up, None), ServiceHealth::Ok);
         assert_eq!(
-            service_health(false, Some(&info(GUI_VERSION))),
+            service_health(Presence::Away, Some(&info(GUI_VERSION))),
             ServiceHealth::Offline
         );
+        assert_eq!(
+            service_health(Presence::Unknown, Some(&info(GUI_VERSION))),
+            ServiceHealth::Unknown
+        );
+    }
+
+    /// A client that hasn't found out yet reads as neither: only one
+    /// that knows its service is away reads as away.
+    #[test]
+    fn a_presence_is_away_only_once_known() {
+        assert_eq!(Presence::read(false, false), Presence::Unknown);
+        assert_eq!(Presence::read(true, false), Presence::Away);
+        assert_eq!(Presence::read(true, true), Presence::Up);
+        // Found between the two reads.
+        assert_eq!(Presence::read(false, true), Presence::Up);
+    }
+
+    /// A service whose presence isn't known yet has a row that says
+    /// neither that it runs nor that it doesn't.
+    #[test]
+    fn an_unknown_presence_reads_neither_online_nor_offline() {
+        let rows = make_about_components(
+            "t",
+            (Presence::Unknown, None),
+            (Presence::Away, None),
+            (Presence::Away, None),
+            None,
+        );
+        let daemon = rows
+            .iter()
+            .find(|row| row.name == "tisvlay-daemon")
+            .expect("row present");
+        assert_eq!(daemon.health, ServiceHealth::Unknown);
+        assert!(!daemon.online);
+        assert_eq!(daemon.chip, "…");
+        assert_eq!(daemon.tip, "Checking whether it runs");
     }
 
     /// Rows carry the health, the chip label and a tip naming both
@@ -514,9 +595,9 @@ mod tests {
         let minor = minor_bump();
         let rows = make_about_components(
             "t",
-            (true, Some(&info(&minor))),
-            (true, None),
-            (false, None),
+            (Presence::Up, Some(&info(&minor))),
+            (Presence::Up, None),
+            (Presence::Away, None),
             Some(&patch_bump()),
         );
         let row = |name: &str| {
@@ -545,7 +626,13 @@ mod tests {
     /// A CLI missing from PATH is offline, labeled "not found".
     #[test]
     fn missing_cli_reads_not_found() {
-        let rows = make_about_components("t", (false, None), (false, None), (false, None), None);
+        let rows = make_about_components(
+            "t",
+            (Presence::Away, None),
+            (Presence::Away, None),
+            (Presence::Away, None),
+            None,
+        );
         let cli = rows
             .iter()
             .find(|row| row.name == "tisvlay")

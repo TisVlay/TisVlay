@@ -14,12 +14,12 @@
 #
 # Version bumps + CHANGELOGs come from `release-plz update`, run locally and
 # merged as a PR before tagging; the release-PR workflow (release-plz.yml)
-# stays off, since its PRs wouldn't trigger CI. The publish phase uses
-# crates.io trusted publishing, with no stored token: GitHub's OIDC token
-# for this workflow, in the `crates-io` environment, is exchanged for a
-# short-lived publish token. Trusted publishing can't create a crate, so
-# each crate's first publish is by hand, per docs/build.md "First-publish
-# checklist".
+# runs only when started by hand, since its PRs wouldn't trigger CI. The
+# publish phase uses crates.io trusted publishing, with no stored token:
+# GitHub's OIDC token for this workflow, in the `crates-io` environment, is
+# exchanged for a short-lived publish token. Trusted publishing can't
+# create a crate, so each crate's first publish is by hand, per
+# docs/build.md "First-publish checklist".
 name: Release
 
 on:

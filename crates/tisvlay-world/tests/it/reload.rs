@@ -121,6 +121,7 @@ async fn a_reload_applies_the_hand_edit() {
     let mut edited = tv_record(kept, "Den (edited)", mock_config("mock://kept"));
     edited.managed = false;
     edited.primary_input = Some("HDMI_2".into());
+    edited.display_connector = Some("pci-0000:01:00.0/HDMI-A-2".into());
     edited.system_profile = Some(evening);
     let disk = snapshot(
         vec![
@@ -140,6 +141,7 @@ async fn a_reload_applies_the_hand_edit() {
     assert_eq!(view["name"], "Den (edited)");
     assert_eq!(view["managed"], false);
     assert_eq!(view["primary_input"], "HDMI_2");
+    assert_eq!(view["display_connector"], "pci-0000:01:00.0/HDMI-A-2");
     assert_eq!(view["system_profile"], evening.to_string());
     assert_eq!(w.config(added, 103).await["name"], "Hall");
     w.client.command(Command::GetConfig {
@@ -307,6 +309,7 @@ async fn an_invalid_edit_is_refused_whole() {
 
     // Assigning a profile the file doesn't hold, as set-system-profile
     // would refuse it.
+    let unchanged = assigned.clone();
     let mut dangling = assigned;
     dangling.system_profile = Some(Uuid::new_v4());
     let disk = snapshot(vec![dangling], vec![profile(evening, "Evening")]);
@@ -314,6 +317,17 @@ async fn an_invalid_edit_is_refused_whole() {
     assert_eq!(
         seen.iter().find_map(|e| reply_err_code(e, 100)),
         Some(ErrorCode::ProfileNotFound)
+    );
+
+    // A display connector that can't spell one, as set-display-connector
+    // would refuse it: the kernel's directory name.
+    let mut misspelled = unchanged.clone();
+    misspelled.display_connector = Some("card1-HDMI-A-1".into());
+    let disk = snapshot(vec![misspelled], vec![profile(evening, "Evening")]);
+    let seen = w.reload(&base, &disk).await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 100)),
+        Some(ErrorCode::InvalidField)
     );
 
     // update-config refuses it the same way.

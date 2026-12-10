@@ -11,6 +11,7 @@
 * [`tisvlay repair`↴](#tisvlay-repair)
 * [`tisvlay reconnect`↴](#tisvlay-reconnect)
 * [`tisvlay remove`↴](#tisvlay-remove)
+* [`tisvlay displays`↴](#tisvlay-displays)
 * [`tisvlay vendor`↴](#tisvlay-vendor)
 * [`tisvlay power`↴](#tisvlay-power)
 * [`tisvlay screen`↴](#tisvlay-screen)
@@ -21,6 +22,7 @@
 * [`tisvlay backlight`↴](#tisvlay-backlight)
 * [`tisvlay input`↴](#tisvlay-input)
 * [`tisvlay primary-input`↴](#tisvlay-primary-input)
+* [`tisvlay display-connector`↴](#tisvlay-display-connector)
 * [`tisvlay name`↴](#tisvlay-name)
 * [`tisvlay config`↴](#tisvlay-config)
 * [`tisvlay system-profile`↴](#tisvlay-system-profile)
@@ -70,6 +72,7 @@ A TV setting or state reads when its value is left out and sets when it's given:
 * `repair` — Re-run the pairing handshake for an existing TV
 * `reconnect` — Ask a downed TV to reconnect
 * `remove` — Remove a TV (deletes all its keys)
+* `displays` — List the PC's display connectors as the daemon sees them: the value `display-connector` takes for each, and what is connected to it
 * `vendor` — List the vendor backends, or show one's capabilities and pairing fields
 * `power` — Power a TV on or off, or print whether it's on (connected and awake)
 * `screen` — Blank or wake a TV's screen, or print whether it shows a picture
@@ -80,6 +83,7 @@ A TV setting or state reads when its value is left out and sets when it's given:
 * `backlight` — Set a TV's backlight level, or print it
 * `input` — Switch a TV's input, or print the current one
 * `primary-input` — Set a TV's primary input (the one automation restores and compares against), or print it
+* `display-connector` — Set the PC display connector a TV is cabled to, or print it
 * `name` — Rename a TV, or print its name
 * `config` — Patch a TV's config, or print it (vendor secrets redacted)
 * `system-profile` — Assign a TV's system profile, or print the assigned one
@@ -90,8 +94,8 @@ A TV setting or state reads when its value is left out and sets when it's given:
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — Daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
-* `--user-socket <USER_SOCKET>` — Session-service user socket for the `profile user`, `user-profile`, `stream` and `reload` verbs (default: $XDG_RUNTIME_DIR/tisvlay/session.sock)
+* `--socket <SOCKET>` — Daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
+* `--user-socket <USER_SOCKET>` — Session-service user socket for the `profile user`, `user-profile`, `stream` and `reload` verbs (default: $XDG_RUNTIME_DIR/tisvlay/session.sock; none when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions; leave it unless you run more than one daemon
 
   Default value: `main`
@@ -141,7 +145,9 @@ Stream every data key: history first, then live samples
 
 ## `tisvlay discover`
 
-Scan for TVs: a bounded window, or with `--watch` until ctrl-c
+Scan for TVs: a bounded window, or with `--watch` until ctrl-c.
+
+A bounded scan prints the TVs the daemon found, or `nothing found` when it finished with none. A daemon that sends nothing for the whole window fails the command as timed out.
 
 **Usage:** `tisvlay discover [OPTIONS]`
 
@@ -204,6 +210,16 @@ Remove a TV (deletes all its keys)
 ###### **Arguments:**
 
 * `<TV>` — The TV's UUID (`tisvlay list` shows it; tab-completes from the daemon)
+
+
+
+## `tisvlay displays`
+
+List the PC's display connectors as the daemon sees them: the value `display-connector` takes for each, and what is connected to it.
+
+A connector is spelled by the device its graphics card hangs off and the connector's own name, which stays the same when the kernel numbers the cards differently on another boot.
+
+**Usage:** `tisvlay displays`
 
 
 
@@ -367,6 +383,25 @@ Set a TV's primary input (the one automation restores and compares against), or 
 
 
 
+## `tisvlay display-connector`
+
+Set the PC display connector a TV is cabled to, or print it.
+
+The TV mirrors that connector's display blanking and waking (DPMS). Unset, the daemon matches the TV to a connector by the display's reported identity (EDID), which can't tell two TVs of the same make apart.
+
+**Usage:** `tisvlay display-connector [OPTIONS] <TV> [CONNECTOR]`
+
+###### **Arguments:**
+
+* `<TV>` — The TV's UUID (`tisvlay list` shows it; tab-completes from the daemon)
+* `<CONNECTOR>` — The connector, as `tisvlay displays` spells it (`pci-0000:01:00.0/HDMI-A-1`); leave it out to print the one set
+
+###### **Options:**
+
+* `--clear` — Unset it, leaving the match to the daemon
+
+
+
 ## `tisvlay name`
 
 Rename a TV, or print its name
@@ -454,7 +489,7 @@ System profiles (daemon-side)
 * `create` — Create a profile, printing its UUID: `--body` is a SystemProfileConfig body
 * `update` — Replace a profile's body (full JSON body; name required inside)
 * `duplicate` — Copy a profile under a new name, printing the copy's UUID
-* `delete` — Delete a profile (assignments referring to it fall back to default)
+* `delete` — Delete a profile; refused while a TV is assigned to it (`system-profile <TV> --clear` unassigns)
 * `defaults` — The stock mapping unset fields inherit
 
 
@@ -511,7 +546,7 @@ Copy a profile under a new name, printing the copy's UUID
 
 ## `tisvlay profile system delete`
 
-Delete a profile (assignments referring to it fall back to default)
+Delete a profile; refused while a TV is assigned to it (`system-profile <TV> --clear` unassigns)
 
 **Usage:** `tisvlay profile system delete <ID>`
 
@@ -541,7 +576,7 @@ User profiles (session-service side, via --user-socket)
 * `create` — Create a profile, printing its UUID: `--body` is a UserProfileConfig body
 * `update` — Replace a profile's body (full JSON body; name required inside)
 * `duplicate` — Copy a profile under a new name, printing the copy's UUID
-* `delete` — Delete a profile (assignments referring to it fall back to default)
+* `delete` — Delete a profile; refused while a TV is assigned to it (`user-profile <TV> --clear` unassigns)
 * `defaults` — The stock mapping unset fields inherit
 
 
@@ -598,7 +633,7 @@ Copy a profile under a new name, printing the copy's UUID
 
 ## `tisvlay profile user delete`
 
-Delete a profile (assignments referring to it fall back to default)
+Delete a profile; refused while a TV is assigned to it (`user-profile <TV> --clear` unassigns)
 
 **Usage:** `tisvlay profile user delete <ID>`
 
@@ -689,14 +724,14 @@ The system daemon: owns the TVs and the system socket
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — Unix socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock)
+* `--socket <SOCKET>` — Unix socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock; required when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`
 * `--config <CONFIG>` — The daemon's own file — persisted TV table with credentials (default: $XDG_CONFIG_HOME/tisvlay/daemon.toml); --ephemeral disables
 * `--ephemeral` — Run without persistence (state lives only in the world)
 * `--seed <SEED>` — Seed config (TOML): declaratively provisioned TVs, re-applied each start; ids already in the daemon's own file win
-* `--dpms-connector <DPMS_CONNECTOR>` — Watch this DRM connector's DPMS state in addition to the EDID-matched ones the daemon watches automatically; its transitions dispatch to every eligible TV — the override for setups where the EDID match fails (e.g. card1-HDMI-A-1)
+* `--dpms-connector <DPMS_CONNECTOR>` — Watch this display connector's DPMS state in addition to the ones the daemon matches to TVs, spelled as `tisvlay displays` lists it (e.g. pci-0000:01:00.0/HDMI-A-1); its transitions dispatch to every eligible TV, matched or not. Prefer a TV's display connector setting (`tisvlay display-connector`), which scopes a connector to its TV and which this flag overrides
 * `--ssdp-port <SSDP_PORT>` — SSDP source port for LG discovery — replies return to this port, so it must match your firewall rule (see the user guide's Firewall & Discovery page); 0 = ephemeral
 
   Default value: `1901`
@@ -719,8 +754,8 @@ The per-user session service: user profiles, lock, idle and stream handling, on 
 
 ###### **Options:**
 
-* `--system-socket <SYSTEM_SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
-* `--user-socket <USER_SOCKET>` — Per-user socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock)
+* `--system-socket <SYSTEM_SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
+* `--user-socket <USER_SOCKET>` — Per-user socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock; required when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`
@@ -740,8 +775,8 @@ The system tray
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
-* `--user-socket <USER_SOCKET>` — Session-service user socket (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock). Missing socket just hides user profiles
+* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
+* `--user-socket <USER_SOCKET>` — Session-service user socket (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock; required when XDG_RUNTIME_DIR is unset). While nothing answers there the menu has no user profiles
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`
@@ -757,7 +792,7 @@ The login-screen idle client, run inside the greeter session
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
+* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`

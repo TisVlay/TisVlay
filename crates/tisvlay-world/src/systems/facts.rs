@@ -63,6 +63,12 @@ pub(super) fn apply_backend_events(
     // TVs this run rolled back: the index keeps them until `Commands`
     // flush, but later events of the batch must not touch them.
     let mut rolled_back = HashSet::new();
+    // What earlier events of this run did to a TV's dial, for a
+    // `Disconnected` later in it: the components still read as they were
+    // before the batch. `rearmed` holds the TVs whose lost power-on became
+    // a wake dial, `connected_now` those whose dial just connected.
+    let mut rearmed = HashSet::new();
+    let mut connected_now = HashSet::new();
     for msg in reader.read() {
         // The PC woke: restart every power-off expectation's window, since
         // the world's clock stood still while it slept and a report the TV
@@ -108,10 +114,13 @@ pub(super) fn apply_backend_events(
         // A superseded dial (one a re-pair overtook) has no say: its
         // outcome can't settle a verification, and its task's trailing
         // pushes can't touch the live link.
-        if latest.get(entity).map(|l| l.0) != Ok(*dial) {
+        let Some(spawned) = latest.get(entity).ok().filter(|l| l.id == *dial) else {
             tracing::debug!(%tv, dial, ?event, "event from a superseded dial dropped");
             continue;
-        }
+        };
+        // A power-on that found this TV's plain dial in flight asked for a
+        // wake that dial didn't carry: it is still owed when the dial ends.
+        let owed_wake = !spawned.wake && writes.pending.get(entity).is_ok_and(|p| p.wake);
         match event {
             BackendEvent::Connected {
                 cmd_tx,
@@ -123,7 +132,8 @@ pub(super) fn apply_backend_events(
                 link_mac,
             } => {
                 tracing::debug!(%tv, "connected event applying");
-                let wake_dial = writes.pending.get(entity).is_ok_and(|p| p.wake);
+                connected_now.insert(*tv);
+                let wake_dial = spawned.wake;
                 let attempts = writes.pending.get(entity).map_or(0, |p| p.attempts);
                 if writes.in_outage.get(entity).is_ok() {
                     tracing::info!(%tv, attempts, "link back after an outage");
@@ -146,6 +156,7 @@ pub(super) fn apply_backend_events(
                         RetryPromptly,
                         Outage,
                         Parked,
+                        Unanswered,
                     )>();
                 apply_state(&mut commands, entity, state, &mut writes);
                 edges.0.entry(*tv).or_default().connected(state.power_state);
@@ -216,11 +227,61 @@ pub(super) fn apply_backend_events(
                         tracing::info!(%tv, power = ?state.power_state, "the TV didn't act on the wake");
                         let mut e = commands.entity(entity);
                         e.remove::<DesiredInput>();
-                        action_failed(&mut e);
+                        wake_ended(&mut e, WakeEnd::StayedOff);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                     } else {
-                        action_took(&mut commands.entity(entity));
+                        wake_ended(&mut commands.entity(entity), WakeEnd::Landed);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Connected);
+                    }
+                }
+                // The owed wake runs over the fresh link, as a power-on
+                // finding it live would: in place on a standby-reachable
+                // bus, so its device isn't opened a second time, and as a
+                // wake dial for a network TV that isn't awake.
+                if owed_wake {
+                    let handle = ConnectionHandle {
+                        cmd_tx: cmd_tx.clone(),
+                    };
+                    let power = State(payload::Power::from(&**state));
+                    let route = power_on_over_link(
+                        &mut commands,
+                        entity,
+                        *tv,
+                        &handle,
+                        writes.traits.get(entity).ok(),
+                        writes.link.get(entity).is_ok_and(|l| l.supports_wake),
+                        Some(&power),
+                    );
+                    match route {
+                        Ok(OverLink::InPlace) => {
+                            tracing::info!(%tv, "the power-on asked for during the dial runs in place");
+                        }
+                        Ok(OverLink::WakeDial) => {
+                            // The link is given up for the dial, which
+                            // carries the screen intent from here: nothing
+                            // re-asserts over this one, and its task's
+                            // parting `Disconnected` finds a dial pending.
+                            tracing::info!(%tv, power = ?state.power_state, "the power-on asked for during the dial redials as a wake");
+                            rearmed.insert(*tv);
+                            continue;
+                        }
+                        // Already on, as asked.
+                        Ok(OverLink::AlreadyOn) => action_took(&mut commands.entity(entity)),
+                        Err(error) => {
+                            // The link closed already, or the TV can no
+                            // longer be woken: the wake ends here, reported.
+                            tracing::info!(%tv, error = %error.message, "the power-on asked for during the dial can't run");
+                            let mut e = commands.entity(entity);
+                            e.remove::<DesiredInput>();
+                            drop_screen_on_intent(&mut e);
+                            action_failed(&mut e);
+                            publish_power_phase(
+                                &mut outbox,
+                                &site,
+                                tv,
+                                payload::PowerPhase::Failed,
+                            );
+                        }
                     }
                 }
                 // A screen intent that survived the dial (elevation or
@@ -267,11 +328,16 @@ pub(super) fn apply_backend_events(
                 }));
             }
             BackendEvent::Disconnected { after_power_off } => {
-                let pending = writes.pending.get(entity).is_ok();
+                // A dial that connected earlier in this run is spent, and
+                // its link is the one that dropped.
+                let fresh = connected_now.remove(tv);
+                let pending =
+                    rearmed.contains(tv) || (!fresh && writes.pending.get(entity).is_ok());
                 let local = writes.traits.get(entity).is_ok_and(|t| t.0.local_device);
                 // A parked connection was taken down here, not lost, and one
                 // with no handle left was already replaced.
-                let lost = writes.live.get(entity).is_ok() && writes.parked.get(entity).is_err();
+                let lost = fresh
+                    || (writes.live.get(entity).is_ok() && writes.parked.get(entity).is_err());
                 let last = writes.power.get(entity).ok().map(|p| p.0.state);
                 let mut e = commands.entity(entity);
                 e.remove::<ConnectionHandle>();
@@ -319,13 +385,15 @@ pub(super) fn apply_backend_events(
                 // dial, held while the device or route is missing,
                 // cancelled by a later off, and reported on
                 // `progress/power`. The task's `Disconnected` follows and
-                // finds the dial pending, so it leaves the intent alone.
+                // finds the dial pending, so it leaves the intent alone:
+                // through `rearmed` when it lands in this same run.
                 let mut e = commands.entity(entity);
                 e.remove::<WakingInPlace>();
                 if writes.link.get(entity).is_ok_and(|l| l.supports_wake) {
                     tracing::info!(%tv, "power-on lost to a closing link, re-armed as a wake");
                     e.remove::<(ConnectionHandle, RetryAt)>();
                     redial(&mut e, true);
+                    rearmed.insert(*tv);
                 }
             }
             BackendEvent::PowerOnDone { abandoned, power } => {
@@ -344,12 +412,12 @@ pub(super) fn apply_backend_events(
                 let failed = power.is_some_and(wake_failed);
                 if failed {
                     tracing::info!(%tv, "the in-place wake didn't land");
-                    action_failed(&mut e);
+                    wake_ended(&mut e, WakeEnd::StayedOff);
                     publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                 } else if *abandoned {
                     tracing::info!(%tv, "an off interrupted the in-place wake");
                 } else {
-                    action_took(&mut e);
+                    wake_ended(&mut e, WakeEnd::Landed);
                 }
                 if failed || *abandoned {
                     drop_screen_on_intent(&mut e);
@@ -409,6 +477,16 @@ pub(super) fn apply_backend_events(
                         .insert(RetryAt(clock.0 + CONNECT_BACKOFF));
                     continue;
                 }
+                // The owed wake has a budget of its own, and this plain
+                // dial was none of it: the wake dials now, with no backoff
+                // and no failure reported for a dial it replaced.
+                if owed_wake {
+                    tracing::debug!(%tv, error = %reason.message, "a plain dial failed with a power-on waiting on it; dialing the wake");
+                    commands
+                        .entity(entity)
+                        .remove::<(Reconnecting, RetryPromptly)>();
+                    continue;
+                }
                 let (attempts, wake_dial) = writes
                     .pending
                     .get(entity)
@@ -427,9 +505,14 @@ pub(super) fn apply_backend_events(
                 // forgotten prompts for pairing each time).
                 let local = writes.traits.get(entity).is_ok_and(|t| t.0.local_device);
                 let was_in_outage = writes.in_outage.get(entity).is_ok();
-                let unanswered = reason.cause == DialFailureCause::NoAnswer;
+                let no_answer = reason.cause == DialFailureCause::NoAnswer;
                 let (enters_outage, ends_outage) =
-                    outage_change(unanswered, attempts, local, was_in_outage);
+                    outage_change(no_answer, attempts, local, was_in_outage);
+                // A dial the TV turned down is an answer, on any attempt.
+                let refused = reason.cause == DialFailureCause::Refused;
+                if refused {
+                    commands.entity(entity).remove::<Unanswered>();
+                }
                 if enters_outage {
                     tracing::info!(%tv, attempts, "no answer within the dial budget; redialing until the TV is back");
                     // Nothing is held through an outage: a screen request
@@ -466,7 +549,7 @@ pub(super) fn apply_backend_events(
                     // the TV goes on as a plain reconnect, which never powers
                     // it on.
                     if wake_dial {
-                        action_failed(&mut e);
+                        wake_ended(&mut e, WakeEnd::Unanswered);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                         e.insert(PendingConnect {
                             attempts,
@@ -479,11 +562,26 @@ pub(super) fn apply_backend_events(
                             e.remove::<DesiredInput>();
                         }
                     }
+                    // The outage says a network TV can't be reached; a
+                    // device that can't be opened has only this to say it.
+                    if !(enters_outage || was_in_outage) {
+                        e.insert(Unanswered);
+                    }
                     e.insert(RetryAt(clock.0 + retry_delay(attempts)));
                 } else {
                     e.remove::<(PendingConnect, AwaitingDependency)>();
+                    // The budget is spent. Unless the TV turned the dial
+                    // down, nothing answered it.
+                    if !refused {
+                        e.insert(Unanswered);
+                    }
                     if wake_dial {
-                        action_failed(&mut e);
+                        let end = if refused {
+                            WakeEnd::StayedOff
+                        } else {
+                            WakeEnd::Unanswered
+                        };
+                        wake_ended(&mut e, end);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                     }
                     tracing::warn!(%tv, attempts, "dialing gave up; `tisvlay reconnect` retries");
@@ -609,6 +707,12 @@ pub(super) fn apply_pairing_updates(
             continue;
         };
         let Some(entity) = pairing.index.get(id).filter(|_| !ended.contains(id)) else {
+            // A vendor session reporting in for a pairing that is gone
+            // (its TV was removed first) is told to stop, or it would
+            // keep the TV's prompt up with nobody following it.
+            if let PairingUpdate::Handle(tx) = update {
+                let _ = tx.try_send(PairingCommand::Cancel);
+            }
             tracing::debug!(%id, ?update, "pairing update for unknown session dropped");
             continue;
         };
@@ -670,6 +774,8 @@ pub(super) fn apply_pairing_updates(
                                 managed: enroll.managed,
                                 system_profile: None,
                                 primary_input: None,
+                                display_connector: None,
+                                matched_connector: None,
                                 config: config.clone(),
                             };
                             let tv_entity = spawn_tv(&mut commands, &mut outbox, &record);
@@ -943,30 +1049,62 @@ pub(super) fn apply_device_availability(
     }
 }
 
-/// Attach desktop-probe matches: the TV's identity gains its DRM
-/// connector, and DPMS events scope to it.
+/// Apply desktop-probe matches: the TV's identity gains its DRM connector
+/// and DPMS events scope to it, or loses both when the match ended. A
+/// match the probe made itself is also remembered for the store, unless
+/// the TV has gained a setting the probe hadn't heard of when it sent
+/// the match.
 pub(super) fn apply_connector_matches(
     mut reader: MessageReader<InEvent>,
     mut commands: Commands,
     index: Res<TvIndex>,
-    mut identities: Query<&mut State<payload::Identity>>,
+    mut identities: Query<(&mut State<payload::Identity>, &State<payload::Meta>)>,
 ) {
     for msg in reader.read() {
-        let InEvent::ConnectorMatched { tv, connector } = msg else {
+        let InEvent::ConnectorMatched {
+            tv,
+            connector,
+            remembered,
+        } = msg
+        else {
             continue;
         };
         let Some(entity) = index.get(tv) else {
             continue;
         };
-        if let Ok(mut identity) = identities.get_mut(entity)
-            && identity.connector.as_deref() != Some(connector)
-        {
-            tracing::info!(%tv, connector, "TV matched to DRM connector");
-            identity.connector = Some(connector.clone());
+        if let Ok((mut identity, meta)) = identities.get_mut(entity) {
+            if identity.connector != *connector {
+                tracing::info!(%tv, ?connector, "TV's DRM connector match changed");
+            }
+            set_connector_match(
+                &mut commands.entity(entity),
+                &mut identity,
+                connector.as_deref(),
+                *remembered && meta.display_connector.is_none(),
+            );
         }
-        commands
-            .entity(entity)
-            .insert(MirrorsConnector(connector.clone()));
+    }
+}
+
+/// A TV has a display connector setting or a remembered match, never
+/// both: the setting replaces the match the probe made, whichever of a
+/// client, a config patch or a reload set it, and without waiting for the
+/// probe to say so.
+#[expect(
+    clippy::type_complexity,
+    reason = "bevy system: its Query types spell out the components it reads"
+)]
+pub(super) fn forget_match_under_setting(
+    mut commands: Commands,
+    set: Query<
+        (Entity, &State<payload::Meta>),
+        (With<RememberedConnector>, Changed<State<payload::Meta>>),
+    >,
+) {
+    for (entity, meta) in &set {
+        if meta.display_connector.is_some() {
+            commands.entity(entity).remove::<RememberedConnector>();
+        }
     }
 }
 
@@ -1046,9 +1184,9 @@ pub(super) fn apply_stream(mut reader: MessageReader<InEvent>, mut armed: ResMut
 /// network TV that has spent a whole budget with nothing answering enters
 /// one, and an answer that turns the dial down ends one, since that isn't
 /// the network's doing.
-fn outage_change(unanswered: bool, attempts: u8, local: bool, in_outage: bool) -> (bool, bool) {
-    let enters = unanswered && attempts >= CONNECT_MAX_ATTEMPTS && !local && !in_outage;
-    let ends = in_outage && !unanswered;
+fn outage_change(no_answer: bool, attempts: u8, local: bool, in_outage: bool) -> (bool, bool) {
+    let enters = no_answer && attempts >= CONNECT_MAX_ATTEMPTS && !local && !in_outage;
+    let ends = in_outage && !no_answer;
     (enters, ends)
 }
 
@@ -1153,7 +1291,7 @@ pub(super) fn reconcile_connections(
                         // hours later, on a TV someone is watching.
                         e.remove::<(HeldWake, DesiredInput)>();
                         drop_screen_on_intent(&mut e);
-                        action_failed(&mut e);
+                        wake_ended(&mut e, WakeEnd::Unanswered);
                         publish_power_phase(&mut outbox, &site, &id.0, payload::PowerPhase::Failed);
                     }
                     Some(_) => {}
@@ -1171,7 +1309,13 @@ pub(super) fn reconcile_connections(
         tracing::debug!(tv = %id.0, attempt = pending.attempts, wake = pending.wake, dial, "dialing");
         commands
             .entity(entity)
-            .insert((Reconnecting, LatestDial(dial)))
+            .insert((
+                Reconnecting,
+                LatestDial {
+                    id: dial,
+                    wake: pending.wake,
+                },
+            ))
             .remove::<(RetryAt, AwaitingDependency, HeldWake)>();
         outbox.0.push(Effect::SpawnConnect {
             tv: id.0,

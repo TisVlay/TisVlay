@@ -1,6 +1,6 @@
 # A typed `update-config` request
 
-`tv/<id>/rpc/update-config` takes `rpc::UpdateConfig`, a newtype over a JSON map that mixes the TV's own settings (`name`, `managed`, `system_profile`, `primary_input`) with vendor keys. The world's `apply_config_patch` dispatches on key-name strings: known names apply to settings, `id`/`vendor` are refused as immutable, and everything else merges into the vendor table with `null` unsetting. It is the last stringly-dispatched request after the typed-endpoint work, and the settings half duplicates the dedicated setters (`set-name`, `set-managed`, `set-system-profile`, `set-primary-input`).
+`tv/<id>/rpc/update-config` takes `rpc::UpdateConfig`, a newtype over a JSON map that mixes the TV's own settings (`name`, `managed`, `system_profile`, `primary_input`, `display_connector`) with vendor keys. The world's `apply_config_patch` dispatches on key-name strings: known names apply to settings, `id`/`vendor` are refused as immutable, and everything else merges into the vendor table with `null` unsetting. It is the last stringly-dispatched request after the typed-endpoint work, and the settings half duplicates the dedicated setters (`set-name`, `set-managed`, `set-system-profile`, `set-primary-input`).
 
 ## Path forward
 
@@ -12,6 +12,7 @@ pub struct UpdateConfig {
     pub managed: Option<bool>,
     pub system_profile: Option<Option<Uuid>>,
     pub primary_input: Option<Option<String>>,
+    pub display_connector: Option<Option<String>>,
     #[serde(flatten)]
     pub vendor: serde_json::Map<String, serde_json::Value>,
 }

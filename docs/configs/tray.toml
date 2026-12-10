@@ -6,3 +6,4 @@ tv_connection = true
 tv_pairing = true
 tv_wake = true
 daemon_offline = true
+tv_automation = true

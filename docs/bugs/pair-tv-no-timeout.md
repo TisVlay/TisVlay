@@ -8,7 +8,7 @@
 
 `pairing_task` in `crates/tisvlay-world/src/backend.rs` forwards a `PairingSession`'s states to the world until one is terminal, waiting on `rx.changed()` with no deadline. If the device never answers (powered off mid-pair, the network drops, a firmware bug), the session never reaches a terminal state: no `failed` phase is published on `pairing/<uuid>/progress`, and the session holds its slot until it's cancelled or the daemon stops.
 
-LG bounds itself: its handshake gives the TV's prompt `PAIRING_MS` (60 s) before failing. A vendor without such a bound inherits the open-ended wait. The mock's `pairing = "manual"` mode is one: it waits for a test handle that production doesn't have ([concerns/cli-pair-vendor-fields.md](../concerns/cli-pair-vendor-fields.md)).
+LG bounds itself: its handshake gives the TV's prompt `PAIRING_MS` (60 s) before failing. A vendor without such a bound inherits the open-ended wait. The mock's `pairing = "manual"` mode is one: with no outcome seeded before the session starts, which only a test's handle can do, it waits until it's cancelled ([concerns/cli-pair-vendor-fields.md](../concerns/cli-pair-vendor-fields.md)).
 
 `PairingSession` deliberately has no built-in timeout, since how long a prompt deserves is the caller's call. The caller here doesn't apply one.
 

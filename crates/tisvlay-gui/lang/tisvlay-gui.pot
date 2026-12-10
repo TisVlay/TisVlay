@@ -56,6 +56,10 @@ msgid "Command-line interface for TisVlay management."
 msgstr ""
 
 #: crates/tisvlay-gui-app/src/about.rs
+msgid "Checking whether it runs"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/about.rs
 msgid "Not running"
 msgstr ""
 
@@ -99,6 +103,18 @@ msgid "not found"
 msgstr ""
 
 #: crates/tisvlay-gui-app/src/lib.rs
+msgid "TV control access needed"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/lib.rs
+msgid "You're not in the group that controls the TVs, so the app can't reach them. Grant access, then log out and back in."
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/lib.rs
+msgid "Enable TV control"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "No changes on disk"
 msgstr ""
 
@@ -123,18 +139,6 @@ msgstr ""
 
 #: crates/tisvlay-gui-app/src/lib.rs
 msgid "diagnostic info"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/lib.rs
-msgid "TV control access needed"
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/lib.rs
-msgid "You're not in the group that controls the TVs, so the app can't reach them. Grant access, then log out and back in."
-msgstr ""
-
-#: crates/tisvlay-gui-app/src/lib.rs
-msgid "Enable TV control"
 msgstr ""
 
 #: crates/tisvlay-gui-app/src/lib.rs
@@ -258,6 +262,10 @@ msgid "Couldn't change primary input"
 msgstr ""
 
 #: crates/tisvlay-gui-app/src/lib.rs
+msgid "Couldn't change display connector"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/lib.rs
 msgid "Couldn't remove TV"
 msgstr ""
 
@@ -276,6 +284,22 @@ msgstr ""
 #: crates/tisvlay-gui-app/src/lib.rs
 #, rust-format
 msgid "Couldn't update the MAC: {0}"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/lib.rs
+msgid "Couldn't open the TV's config"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/lib.rs
+msgid "Automatic"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/lib.rs
+msgid "connected"
+msgstr ""
+
+#: crates/tisvlay-gui-app/src/lib.rs
+msgid "disconnected"
 msgstr ""
 
 #: crates/tisvlay-gui-app/src/profiles.rs
@@ -428,7 +452,7 @@ msgid "The TV waits for the network, so the next action can't reach it."
 msgstr ""
 
 #: crates/tisvlay-gui-app/src/state.rs
-msgid "The TV dropped its connection and isn't answering. It is tried again until it does."
+msgid "The TV isn't answering, so the next action can't reach it."
 msgstr ""
 
 #: crates/tisvlay-gui-app/src/state.rs
@@ -1198,6 +1222,16 @@ msgstr ""
 
 #: crates/tisvlay-gui/ui/components/settings_pane.slint
 msgctxt "SettingsPane"
+msgid "TV automation"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
+msgid "Notify when a TV becomes unreachable or unresponsive."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/settings_pane.slint
+msgctxt "SettingsPane"
 msgid "Test notification"
 msgstr ""
 
@@ -1571,6 +1605,31 @@ msgstr ""
 
 #: crates/tisvlay-gui/ui/components/tvs_pane.slint
 msgctxt "TvDetail"
+msgid "DISPLAY"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "display connector"
+msgid "Connector"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
+msgid "The PC display connector this TV is cabled to; the TV follows that display blanking and waking. Automatic matches by the display's reported identity, which can't tell two TVs of the same make apart."
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "display connector"
+msgid "Automatic ({})"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "display connector"
+msgid "{} (not found)"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetail"
 msgid "CONFIG"
 msgstr ""
 
@@ -1622,11 +1681,6 @@ msgstr ""
 #: crates/tisvlay-gui/ui/components/tvs_pane.slint
 msgctxt "TvDetail"
 msgid "Serial"
-msgstr ""
-
-#: crates/tisvlay-gui/ui/components/tvs_pane.slint
-msgctxt "TvDetail"
-msgid "Connector"
 msgstr ""
 
 #: crates/tisvlay-gui/ui/components/tvs_pane.slint
@@ -1732,6 +1786,11 @@ msgstr ""
 #: crates/tisvlay-gui/ui/globals/automation.slint
 msgctxt "automation"
 msgid "Unmanaged"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/globals/daemon.slint
+msgctxt "display connector"
+msgid "Automatic"
 msgstr ""
 
 #: crates/tisvlay-gui/ui/main.slint

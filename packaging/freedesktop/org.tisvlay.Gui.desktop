@@ -13,4 +13,4 @@ StartupNotify=true
 StartupWMClass=org.tisvlay.Gui
 DBusActivatable=true
 SingleMainWindow=true
-Implements=org.freedesktop.Application;
+Implements=org.freedesktop.Application

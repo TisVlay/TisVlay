@@ -31,7 +31,8 @@ export global Errors {
     /// App-level access banner — unlike the per-pane slots above,
     /// this renders above every pane. Set by Rust when the user
     /// isn't in the daemon's socket group (so nothing can reach the
-    /// daemon); the action enrolls them via a polkit `usermod`.
+    /// daemon); the action enrolls them via a polkit `usermod`. Rust
+    /// takes that startup warning down once the daemon answers.
     in-out property <ErrorState> access;
     /// App-level reload banner — the sidebar's Reload belongs to no
     /// pane, so a file it couldn't apply shows above every pane, under

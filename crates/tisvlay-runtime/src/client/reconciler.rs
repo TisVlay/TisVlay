@@ -144,8 +144,9 @@ impl<V: std::fmt::Debug> std::fmt::Debug for Reconciler<V> {
 
 /// Per-key wrapper around [`Reconciler<V>`] — a `HashMap<K,
 /// Reconciler<V>>` with the small set of methods every consumer
-/// actually uses (observe / dispatch / current). Reconcilers are
-/// created lazily on first use per key.
+/// actually uses (observe / dispatch / current, and release for a
+/// dispatch whose write failed). Reconcilers are created lazily on
+/// first use per key.
 ///
 /// Used by both the tray (per `tv_id`, one map per writable property
 /// like volume / backlight) and the GUI (same shape, different
@@ -214,6 +215,17 @@ where
             .entry(key.clone())
             .or_insert_with(|| Reconciler::new(target));
         r.dispatch(target);
+    }
+
+    /// Let go of the intent for `key` after a dispatch whose write
+    /// failed. The gate opens only on an observation of the dispatched
+    /// value, and a write that didn't happen has none coming: left
+    /// pending, the intent would outlive every later observation. The
+    /// key is forgotten, so `current` answers with its fallback until
+    /// the next observation seeds it again. Not for a write still in
+    /// flight: its ramp would then read as external changes.
+    pub fn release(&self, key: &K) {
+        self.inner.lock().remove(key);
     }
 }
 
@@ -379,5 +391,22 @@ mod reconciler_map_tests {
         assert_eq!(m.current(&a, 0), 50);
         let after_stale = m.observe(&a, 30);
         assert_eq!(after_stale, 50, "a still pending at 50, 30 is stale");
+    }
+
+    #[test]
+    fn release_forgets_a_pending_intent_and_leaves_other_keys() {
+        let m: ReconcilerMap<String, u8> = ReconcilerMap::new();
+        let a = "tv_a".to_string();
+        let b = "tv_b".to_string();
+        let _ = m.observe(&a, 20);
+        m.dispatch(&a, 30);
+        m.dispatch(&b, 80);
+        // The write of 30 failed: no echo of it will come.
+        m.release(&a);
+        assert_eq!(m.current(&a, 20), 20, "the fallback, not the intent");
+        // What the authority reports next is taken as it is, where the
+        // pending intent would have dropped it.
+        assert_eq!(m.observe(&a, 8), 8);
+        assert_eq!(m.current(&b, 0), 80, "b is still pending at 80");
     }
 }

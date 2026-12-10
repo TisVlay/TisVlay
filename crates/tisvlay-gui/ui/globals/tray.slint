@@ -16,6 +16,7 @@ export struct TrayNotificationSettings {
     tv-pairing: bool,
     tv-wake: bool,
     daemon-offline: bool,
+    tv-automation: bool,
 }
 
 export global Tray {
@@ -23,6 +24,10 @@ export global Tray {
     /// socket. Drives the settings pane's empty-state vs
     /// switches-enabled rendering.
     in property <bool> available: false;
+
+    /// True until it is known whether the tray runs: the settings pane
+    /// says the tray isn't running only with this false.
+    in property <bool> loading: true;
 
     /// Last-known notification settings. Seeded Rust-side from
     /// `NotificationSettings::default()` before any successful
@@ -33,8 +38,8 @@ export global Tray {
     /// Flip a single category. Rust packs the (category, enabled)
     /// pair into a one-field `NotificationSettingsPatch` and calls
     /// `TrayClient::update_notification_settings`. The `category`
-    /// string is the snake_case wire identifier
-    /// (`tv_connection`, `tv_pairing`, `tv_wake`, `daemon_offline`).
+    /// string is the snake_case wire identifier, a key of the SDK's
+    /// `NotificationCategory`.
     callback set-notification(string, bool);
 
     /// Fire one test notification. Rust calls

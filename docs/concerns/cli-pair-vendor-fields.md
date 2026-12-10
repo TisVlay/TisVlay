@@ -7,7 +7,7 @@
 
 `tisvlay pair <name> --vendor <v> --params '<json>'` sends its `--params` object as the pairing config, and the daemon's pair command passes that through to the connector's `start_pairing` verbatim, merging **no** defaults from the vendor's `config_schema()`. Any field can be carried, but every field whose default matters has to be spelled out.
 
-The concrete victim is the mock backend: its `pairing` shorthand serde-defaults to `"manual"`, which waits for a `MockHandle` call that only exists in tests (`new_production_parts` deliberately creates no handle). So `tisvlay pair <name> --vendor mock --params '{"address":"mock://x"}'` hangs in production; the mock health check in the [troubleshooting page](../book/src/operations/troubleshooting.md) passes `"pairing":"accept"` explicitly for that reason. The GUI is unaffected: the wizard's schema-driven form prefills the schema default (`"accept"`).
+The concrete victim is the mock backend: its `pairing` shorthand serde-defaults to `"manual"`, which has no outcome unless a `MockHandle` call seeded one before the pairing started, and the handle only exists in tests (`new_production_parts` deliberately creates none): the session waits until it's cancelled. So `tisvlay pair <name> --vendor mock --params '{"address":"mock://x"}'` hangs in production; the mock health check in the [troubleshooting page](../book/src/operations/troubleshooting.md) passes `"pairing":"accept"` explicitly for that reason. The GUI is unaffected: the wizard's schema-driven form prefills the schema default (`"accept"`).
 
 ### Risk
 

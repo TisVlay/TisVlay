@@ -50,7 +50,7 @@ Next to each dropdown are two small icon toggles:
 - **Land on primary input** (the remote icon): after this action, switch the TV to your PC's input. This needs the TV's *Primary* input set on its page, and a TV that can switch inputs (not HDMI-CEC).
 - **Suppressed / fires while streaming** (the network icon): whether this event still happens while a stream has the TV armed. See [Streaming](./streaming.md).
 
-The idle events have two timers, **Idle timeout (locked)** and **Idle timeout (unlocked)**, each in seconds, where `0` turns the timer off. The first applies at the lock screen, the second while you're logged in and active. The same timer is how long a TV whose screen comes on while the PC is idle (a stray remote press, or a TV back from a network outage with its screen on) is left before the idle action goes out again, so with that timer off such a TV stays on. The **On idle timeout** and **On idle resume** actions say what happens when either timer fires and when activity returns.
+The idle events have two timers, **Idle timeout (locked)** and **Idle timeout (unlocked)**, each in seconds, where `0` turns the timer off. The first applies at the lock screen, the second while you're logged in and active. The same timer is how long a TV whose screen comes on while the PC is idle (a stray remote press, a TV back from a network outage with its screen on, or one you switch to the PC's input when **Automate when** had left it alone) is left before the idle action goes out again, so with that timer off such a TV stays on. The **On idle timeout** and **On idle resume** actions say what happens when either timer fires and when activity returns.
 
 ### Creating, duplicating, and assigning profiles
 
@@ -86,6 +86,8 @@ The idle events have two timers, **Idle timeout (locked)** and **Idle timeout (u
 ### The machine (system profiles)
 
 On startup, on shutdown, on reboot, on sleep, and on wake are handled by the system service, with no one logged in. **On DPMS off** and **On DPMS on** mirror your host display's power state onto the TV that shares its connector, so the TV follows your monitor blanking even before you log in. When a session is running, the lock and idle events can fire for the same blank; that overlap is harmless.
+
+TisVlay works out which connector a TV is on by comparing what each connected display reports about itself with what the TV reports. It does that once and remembers the result, so the match is the same on every start after the first, whichever TVs are on. Two TVs of the same make can report the same thing on their connectors, and then that first match is a guess: one TV may blank or wake with the other's display, and keeps doing so. The same goes for a TV beside a monitor of its own make. If that happens, tell TisVlay where each TV is plugged in with the **Connector** setting on the TV's page (see [The Window & Tray](./gui-tray.md)) or `tisvlay display-connector`; a TV with the setting follows that connector whatever the displays report, and the other TV is matched again to what is left. `tisvlay displays` lists the connectors, each as the value to set, and what is on each. Turning one TV off and listing them again shows which connector went quiet.
 
 ### Login-screen idle
 
@@ -123,13 +125,15 @@ TisVlay sums up, for each TV, whether its profiles can do their job right now, i
 |---------|------|---------|------------|
 | **Automated** | Green play | The profiles act on this TV, and nothing is in the way. | Nothing. |
 | **Paused** | Blue pause | The automation is standing down on purpose: a stream has the TV armed, or the TV is on another input than its primary and **Automate when** leaves it alone there. | Nothing; it resumes by itself when the stream ends or the TV is back on its input. |
-| **Unreachable** | Amber disconnected plug | The TV is waiting for its network or its adapter, or dropped its connection while it was on and isn't answering, so the next action can't reach it. A TV that is simply off isn't unreachable: a wake reaches it. | It's tried again until it answers. See [A TV shows Disconnected](../operations/troubleshooting.md#a-tv-shows-disconnected) if it stays that way. |
-| **Unresponsive** | Red warning sign | The last action a profile took on this TV was sent and didn't take effect: a screen that stayed lit, a wake the TV didn't act on. | It clears when the next action on the TV works, yours or a profile's: changing its volume from the tray is enough. Turning **Managed** off and on clears it too. If it keeps coming back, see [Troubleshooting](../operations/troubleshooting.md). |
+| **Unreachable** | Amber disconnected plug | The TV is waiting for its network or its adapter, or isn't answering: it dropped its connection while it was on, or a wake got no answer at all, as from a TV that is unplugged. The next action can't reach it. A TV that is simply off isn't unreachable: a wake reaches it. | A network TV is tried again until it answers; any TV is tried again at the next wake. See [A TV shows Disconnected](../operations/troubleshooting.md#a-tv-shows-disconnected) if it stays that way. |
+| **Unresponsive** | Red warning sign | The last action a profile took on this TV reached it and didn't take effect: a screen that stayed lit, a wake the TV answered and didn't act on. | It clears when the next action on the TV works, yours or a profile's: changing its volume from the tray is enough. Turning **Managed** off and on clears it too. If it keeps coming back, see [Troubleshooting](../operations/troubleshooting.md). |
 | **Unmanaged** | The display alone | The TV's **Managed** switch is off, so its profiles don't act on it. | Turn **Managed** on if you want it automated. |
 
 When more than one applies, the one that most wants a look wins: Unresponsive, then Unreachable, then Paused. An unmanaged TV is never any of them.
 
 Only an action a profile took makes a TV Unresponsive. When something you asked for yourself fails, the window, the tray or the command line tells you there and then.
+
+The tray can [notify you](./gui-tray.md#notifications) when a TV becomes Unreachable or Unresponsive.
 
 ## How profiles resolve
 

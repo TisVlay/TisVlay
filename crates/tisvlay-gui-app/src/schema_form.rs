@@ -114,7 +114,6 @@ pub(crate) fn validate_value(
         default: String::new(),
         autofill: String::new(),
         options: options.to_vec(),
-        validation: None,
         visibility: Default::default(),
     };
     match field.validate(value) {

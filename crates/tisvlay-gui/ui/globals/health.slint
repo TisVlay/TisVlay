@@ -6,9 +6,12 @@ import { Theme } from "../theme.slint";
 // render from it, so the three can never disagree.
 //
 // The encoding is shape for presence and color for usability: a filled
-// dot is a running service, a hollow one an absent service; green is
-// usable, amber usable with a patch-release difference, red unusable.
+// dot is a running service, a hollow one a service that isn't known to
+// run; green is usable, amber usable with a patch-release difference,
+// red unusable, and gray not known yet.
 export enum ServiceHealth {
+    // Not known yet whether it runs: its client hasn't found out.
+    unknown,
     // Not running (the CLI: not found on PATH).
     offline,
     // Running, but on a release this GUI can't talk to (a different
@@ -30,6 +33,9 @@ export global Health {
         if health == ServiceHealth.skew {
             return Theme.warn;
         }
+        if health == ServiceHealth.unknown {
+            return Theme.text-faint;
+        }
         return Theme.danger;
     }
 
@@ -40,6 +46,9 @@ export global Health {
         }
         if health == ServiceHealth.skew {
             return Theme.warn-soft;
+        }
+        if health == ServiceHealth.unknown {
+            return Theme.chip;
         }
         return Theme.danger-soft;
     }
@@ -52,6 +61,9 @@ export global Health {
         if health == ServiceHealth.skew {
             return Theme.warn-text;
         }
+        if health == ServiceHealth.unknown {
+            return Theme.chip-text;
+        }
         return Theme.danger-text;
     }
 
@@ -63,12 +75,15 @@ export global Health {
         if health == ServiceHealth.skew {
             return "warn";
         }
+        if health == ServiceHealth.unknown {
+            return "neutral";
+        }
         return "danger";
     }
 
     // Sidebar dot glyph: filled while the service runs.
     public pure function dot(health: ServiceHealth) -> string {
-        return health == ServiceHealth.offline ? "○" : "●";
+        return health == ServiceHealth.offline || health == ServiceHealth.unknown ? "○" : "●";
     }
 
     // Status-circle glyph.
@@ -78,6 +93,9 @@ export global Health {
         }
         if health == ServiceHealth.offline {
             return "✗";
+        }
+        if health == ServiceHealth.unknown {
+            return "…";
         }
         return "!";
     }

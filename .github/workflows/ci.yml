@@ -65,8 +65,8 @@ jobs:
           built=false; grep -qE "$packaging" <<< "$files" && built=true
           printf 'packaging=%s\n' "$built" >> "$GITHUB_OUTPUT"
 
-  # File checks, typos and the workflow linters on every run, drafts and
-  # docs-only PRs included. On code changes the ci job's lint step repeats
+  # File checks, typos, the workflow linters and the desktop entry's
+  # validation on every run, drafts and docs-only PRs included. On code changes the ci job's lint step repeats
   # the file checks and typos with the Rust hooks.
   checks:
     runs-on: ubuntu-latest
@@ -79,13 +79,13 @@ jobs:
 
       # Pinned to the flake's versions, like the ci job's tools.
       - name: Setup
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: |
             just
             shellcheck@0.11.0
-            typos@1.51.1
-            zizmor@1.31.0
+            typos@1.52.2
+            zizmor@1.33.1
 
       # actionlint isn't in install-action's manifest, and it's a Go program,
       # not a crate, so the cargo-binstall fallback can't install it. Fetch
@@ -104,6 +104,16 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/bin" actionlint
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      # desktop-file-validate, for the desktop-entry hook, from the
+      # runner's distribution: not pinned to the flake's release, and an
+      # older one checks less (0.27 passes a list's stray trailing
+      # semicolon in `Implements=`, which 0.28 refuses).
+      - name: desktop-file-utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            desktop-file-utils
+
       - name: File checks
         uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
         env:
@@ -115,7 +125,7 @@ jobs:
             --all-files
             check-added-large-files check-merge-conflict check-toml
             check-yaml end-of-file-fixer trailing-whitespace typos
-            actionlint zizmor
+            actionlint zizmor desktop-entry
 
   ci:
     needs: changes
@@ -150,17 +160,17 @@ jobs:
       # dictionaries) are pinned to the flake's versions so local and CI
       # agree; bump them together after a `nix flake update`.
       - name: Setup
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: |
             cargo-about@0.9.1
-            cargo-deny@0.20.2
+            cargo-deny@0.22.2
             cargo-llvm-cov
             cargo-nextest
-            cargo-shear@1.14.0
+            cargo-shear@1.14.1
             just
             tombi@1.11.3
-            typos@1.51.1
+            typos@1.52.2
 
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -170,8 +180,9 @@ jobs:
           # target/ tarball and the next run pays the full cold cost.
           cache-on-failure: true
 
-      # The workflow linters are skipped here: the checks job runs them on
-      # every change, and this job doesn't install them.
+      # The workflow linters and the desktop entry's validation are skipped
+      # here: the checks job runs them on every change, and this job doesn't
+      # install them.
       # i18n-check is skipped everywhere in CI: the templates come from the
       # dev shell's xgettext, and the runner's can't read Rust.
       - name: Lint
@@ -185,6 +196,7 @@ jobs:
             --skip actionlint
             --skip zizmor
             --skip i18n-check
+            --skip desktop-entry
 
       # Single instrumented build for clippy + tests + doc tests +
       # coverage report — see `just test-ci` and `docs/build.md`
@@ -400,7 +412,7 @@ jobs:
       - name: Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          version: 0.16.0
+          version: 0.17.1
           use-cache: false
 
       - name: Package

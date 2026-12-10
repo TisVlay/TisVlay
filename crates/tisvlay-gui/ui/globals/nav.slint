@@ -71,8 +71,8 @@ export global Nav {
     /// request served, and the shell falls back to the column when
     /// none does (the opener is gone, or wasn't a focusable).
     in-out property <int> focus-seq: 0;
-    /// The focused stop's `accessible-id` (a focusable's; empty for the
-    /// rest), the anchor that survives a pane's re-creation: history
+    /// The focused stop's `accessible-id` (empty for a slider, which
+    /// reports none), the anchor that survives a pane's re-creation: history
     /// back finds the stop that clicked through by it, since the count
     /// names an instance the pane switch destroyed.
     in-out property <string> focus-id;

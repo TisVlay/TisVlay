@@ -30,24 +30,44 @@ export global Select {
     in-out property <bool> open;
     in-out property <[string]> options;
     in-out property <string> current-value;
+    // What each option stands for, parallel to `options`, and the one in
+    // effect: given by a select whose shown text is not an option's
+    // label. Empty for a select marked by its label.
+    in-out property <[string]> keys;
+    in-out property <string> current-key;
     in-out property <OverlayAnchor> anchor;
     // Which button owns the open list (routes the pick back to it).
     in-out property <int> owner;
-    // Keyboard cursor within the open list.
+    // Keyboard cursor within the open list; -1 while no row has it.
     in-out property <int> highlight;
+    // The row the list opened on, the current value's: what places the
+    // list at first. The cursor moves on with the keys and the pointer;
+    // this stays.
+    in-out property <int> open-at;
     // Bumped on a pick; the owning button reads `picked-index` in its change
     // handler and re-emits `selected` / `selected-index`. The value is
     // derived from `options[picked-index]` — no separate stored copy.
     in-out property <int> pick-tick;
     in-out property <int> picked-index;
 
-    public function open-for(id: int, opts: [string], current: string, a: OverlayAnchor) {
+    public function open-for(id: int, opts: [string], current: string, keys: [string], current-key: string, a: OverlayAnchor) {
         root.owner = id;
         root.options = opts;
         root.current-value = current;
+        root.keys = keys;
+        root.current-key = current-key;
         root.anchor = a;
-        root.highlight = 0;
+        // The current row claims the cursor as it is created. A keyed
+        // list whose key is no option opens with no cursor, so Return
+        // closes it without a pick; a list marked by label starts on its
+        // first row.
+        root.highlight = keys.length > 0 ? -1 : 0;
+        root.open-at = 0;
         root.open = true;
+    }
+
+    public pure function is-current(index: int, label: string) -> bool {
+        root.keys.length > 0 ? root.keys[index] == root.current-key : label == root.current-value
     }
 
     public function move(delta: int) {
@@ -92,6 +112,7 @@ component SelectRow inherits Rectangle {
     init => {
         if (root.is-current) {
             Select.highlight = root.index;
+            Select.open-at = root.index;
         }
     }
     // A keyboard step keeps the cursor in view, including after a wheel
@@ -107,14 +128,13 @@ component SelectRow inherits Rectangle {
 
     // Accent bar marks the current selection — the native ComboBox's
     // ListItem uses a left bar, not a check glyph.
-    Rectangle {
+    if root.is-current: mark := Rectangle {
         x: 4px;
         y: (parent.height - self.height) / 2;
         width: 3px;
         height: 16px;
         background: Theme.accent;
         border-radius: 1.5px;
-        visible: root.is-current;
     }
 
     HorizontalLayout {
@@ -179,6 +199,16 @@ export component SelectOverlay inherits Rectangle {
         root.margin,
         max(root.margin, root.height - root.list-h - root.margin));
 
+    // The owning button keeps focus while its list is open and takes
+    // every key, so nothing asks for a column then. A request means a
+    // landing: the button went away under the list (its TV or profile
+    // removed, the TVs gone with the daemon), where it can't close the
+    // list itself, and focus is being placed elsewhere.
+    property <int> column-mirror: Nav.column-tick;
+    changed column-mirror => {
+        Select.close();
+    }
+
     // Scrim: dismiss on click outside, and swallow wheel scroll so the
     // list stays anchored (the background can't scroll out from under it).
     if Select.open: TouchArea {
@@ -212,18 +242,20 @@ export component SelectOverlay inherits Rectangle {
         // focus put means Tab traversal survives the popup and needs no
         // focus hand-back. The ScrollView keeps a list longer than
         // `max-visible` inside the flyout; this binding shows the current
-        // value when the list opens (the rows are created and the cursor
-        // set in that same pass), and the cursor row keeps itself in
-        // view as it moves.
+        // value when the list opens (the rows are created and the row
+        // it opens on set in that same pass), and the cursor row keeps
+        // itself in view as it moves. Bound to the row it opened on, not
+        // the cursor, which the pointer moves too: the list must not
+        // scroll under a pointer that is only passing over it.
         ScrollView {
             content-width: self.visible-width;
-            content-y: -max(0px, (Select.highlight - root.vis + 1) * root.row-h);
+            content-y: -max(0px, (Select.open-at - root.vis + 1) * root.row-h);
             VerticalLayout {
                 padding: root.pad;
                 for opt[i] in Select.options: SelectRow {
                     label: opt;
                     index: i;
-                    is-current: opt == Select.current-value;
+                    is-current: Select.is-current(i, opt);
                     is-cursor: i == Select.highlight;
                     clicked => {
                         Select.pick(i);
@@ -241,6 +273,15 @@ export component ThemedSelect inherits Rectangle {
     in property <int> nav-row: 0;
     in property <[string]> model;
     in property <string> current-value;
+    // For a select whose shown `current-value` is not an option's label
+    // (it says more than the option does, or names a value that is no
+    // option): what each option stands for, parallel to `model`, and the
+    // one in effect. The open list then marks, and starts its cursor on,
+    // the option whose key is `current-key`, and on none when no option
+    // has it. Left empty, the option labeled `current-value` is the
+    // current one.
+    in property <[string]> keys;
+    in property <string> current-key;
     // Emitted on pick with the chosen value; `selected-index` carries the
     // same pick as a model index (for index-bound consumers like the
     // pairing wizard's `current-index <=> ...` vendor selector).
@@ -295,6 +336,8 @@ export component ThemedSelect inherits Rectangle {
             root.id,
             root.model,
             root.current-value,
+            root.keys,
+            root.current-key,
             { x: root.absolute-position.x, y: root.absolute-position.y, width: root.width, height: root.height });
     }
 

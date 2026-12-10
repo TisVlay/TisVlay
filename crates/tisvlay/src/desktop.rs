@@ -1,9 +1,9 @@
 //! Desktop-side identity for a single TV.
 //!
-//! The daemon runs a DRM-EDID probe in-process whenever a managed TV's
-//! `HardwareId` becomes available, matches each TV to a physical
-//! connector, and caches the result in memory only — there is no
-//! on-disk persistence and no cross-process push.
+//! The daemon's desktop probe matches each TV to a DRM connector: the one
+//! its display connector setting names, or else the one whose display's
+//! EDID best fits the TV's `HardwareId`. The match is held in memory
+//! only; the setting is what persists.
 //!
 //! The mapping carries the matching outcome only — the connector —
 //! not the underlying EDID detail. Tooling that needs richer EDID
@@ -13,12 +13,12 @@
 //! wire: the EDID is readable without privileges, so the daemon only
 //! publishes the matching decision, the one thing that needs it.
 //!
-//! Empty string represents "unknown / not yet probed".
+//! Empty string represents "no match".
 
 /// Resolved desktop mapping for a TV.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DesktopMapping {
-    /// DRM connector name (e.g. `HDMI-A-2`). Empty = unknown / not
-    /// yet probed.
+    /// The connector, in its stable spelling (e.g.
+    /// `pci-0000:01:00.0/HDMI-A-2`). Empty = no match.
     pub connector: String,
 }

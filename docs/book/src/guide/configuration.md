@@ -8,7 +8,7 @@ TisVlay is configured with TOML, spread across a few files:
 |------|-------|---------|
 | `/var/lib/tisvlay/daemon.toml` | the daemon (`tisvlay` user) | TV definitions, discovery, and **system** profiles, the daemon's own persisted store |
 | `~/.config/tisvlay/session.toml` | each desktop user | **user** profiles and per-user TV profile assignments |
-| `~/.config/tisvlay/tray.toml` | each desktop user | tray notification preferences |
+| `~/.config/tisvlay/tray.toml` | each desktop user | tray notification preferences, one switch per [kind of notification](./gui-tray.md#notifications). The file holds every switch: if one is missing the tray refuses the file, starts with every notification on, and says why in its log |
 | `~/.config/tisvlay/gui.toml` | each desktop user | the window's own preferences: [couch mode](./gui-tray.md#from-a-remote-or-gamepad) and its scale |
 
 Each service rewrites its own file as state changes, so changes you make in the app, the tray, or the command line are persisted without any file editing. You can also [edit a file by hand and reload it](#hand-editing-and-reloading). The window's `gui.toml` is the exception: it's read when the window opens and written by the **Settings** page, and a reload leaves it alone. If it can't be read when the window opens, it's moved aside to `gui.toml.edited` and the window starts with its defaults; a scale outside the **Scale** control's range is brought back into it.
@@ -27,6 +27,8 @@ id = "9a3f1b22-c4d8-4e90-b21f-7f1a2c8e5b40"   # assigned at pair time (optional 
 name = "Office"
 vendor = "lg"
 primary_input = "HDMI_1"   # the input this PC uses (for input-aware automation)
+display_connector = "pci-0000:01:00.0/HDMI-A-1"   # the PC connector the TV is cabled to (optional; see below)
+# matched_connector = "…"  # written by TisVlay instead, for a TV with no display_connector
 managed = true             # participate in automation
 
 [tv.profile]
@@ -38,6 +40,8 @@ mac = "84:90:0a:63:a9:94"  # Wake-on-LAN; read from the TV at pair time if left 
 # LG also stores, set automatically during pairing:
 #   client_key = "…"   scheme = "wss"
 ```
+
+`display_connector` is the PC display connector whose blanking and waking the TV follows, spelled as `tisvlay displays` lists it: the device the graphics card hangs off, then the connector's own name. That spelling stays the same from one boot to the next, where the names under `/sys/class/drm` (`card1-HDMI-A-1`) can change with two graphics cards or a dock. Leave it out and TisVlay matches the TV to a connector by what the display reports about itself, which is enough unless two displays report the same; [Automation](./automation.md#the-machine-system-profiles) says when to set it. TisVlay writes the match it made as `matched_connector` and uses it again on later starts. That line is its own record, not a setting: to correct a match, set `display_connector`, and to have a TV matched afresh, remove the line. A connector this PC doesn't have at the moment is kept, and the TV follows no connector until it does. A graphics card moved to another slot gets a new spelling, as a USB display adapter can when the order its USB controllers are found in changes; set the connector again then.
 
 A CEC TV uses the same shape with CEC keys instead:
 

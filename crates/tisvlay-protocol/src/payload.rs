@@ -66,7 +66,8 @@ pub struct Link {
     /// the first dial.
     pub supports_wake: bool,
     /// What a disconnected TV is waiting for, when it's known gone: its
-    /// network route, or the local device its connection runs through
+    /// network (the route to it, or the carrier of the interface that
+    /// route runs over), or the local device its connection runs through
     /// (a USB CEC adapter). `None` while nothing is known missing.
     pub waiting_for: Option<LinkWait>,
 }
@@ -160,7 +161,10 @@ pub struct Identity {
     /// The connected backend's lowercase capability names (`power`,
     /// `volume`, ...); empty until the first connect.
     pub capabilities: Vec<String>,
-    /// DRM connector this TV mirrors, once the desktop probe matches it.
+    /// The PC display connector this TV mirrors, in its stable spelling
+    /// (`pci-0000:01:00.0/HDMI-A-1`): the match in effect, from the TV's
+    /// display connector setting or the desktop probe's EDID comparison.
+    /// Absent while the TV has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connector: Option<String>,
     /// The vendor's primary identifying descriptor (LG: IP; CEC:
@@ -225,6 +229,12 @@ pub struct Meta {
     /// against, an id from `state/input`; absent when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub primary_input: Option<String>,
+    /// The PC display connector the user says the TV is cabled to, in
+    /// its stable spelling (`pci-0000:01:00.0/HDMI-A-1`); absent leaves
+    /// the match to the daemon's EDID comparison. The match in effect is
+    /// [`Identity::connector`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_connector: Option<String>,
     /// Read-only projection of the resolved profile-chain
     /// `automate_when` policy (assigned profile - default profile -
     /// always); the world's derive pass is the only writer.
@@ -262,11 +272,12 @@ pub enum Automation {
     /// the TV is on another input than its primary.
     Paused,
     /// The next action can't land: an eligible TV waits for its network
-    /// or its device, or dropped its link unannounced and hasn't been
-    /// reached since.
+    /// or its device, dropped its link unannounced and hasn't been
+    /// reached since, or didn't answer a dial at all, a wake's included.
     Unreachable,
-    /// The last action a profile took on the TV didn't take effect. It
-    /// lasts until an action on the TV does.
+    /// The last action a profile took on the TV reached it and didn't
+    /// take effect. It lasts until an action on the TV does, or until a
+    /// wake finds nothing answering, which is [`Self::Unreachable`].
     Unresponsive,
 }
 
@@ -284,13 +295,15 @@ impl Automation {
 }
 
 impl Meta {
-    /// A fresh TV's settings: no profile or primary input assigned,
+    /// A fresh TV's settings: no profile, primary input or display
+    /// connector assigned,
     /// the `always` policy, and eligible exactly when managed.
     pub fn new(managed: bool) -> Self {
         Self {
             managed,
             system_profile: None,
             primary_input: None,
+            display_connector: None,
             automate_when: tisvlay_core::AutomateWhen::Always,
             // `should_automate` gives unknown inputs the benefit of
             // the doubt, so a fresh managed TV starts eligible.
@@ -696,7 +709,8 @@ mod tests {
     use tisvlay_core::{Credentials, InputType, PairingError, PairingState};
 
     /// Each code's wire token matches core's `as_str()`, so clients
-    /// print the reason names core defines.
+    /// print the reason names core defines, and serde writes each code
+    /// as the token its own `as_str()` gives.
     #[test]
     fn failure_codes_keep_core_tokens() {
         use tisvlay_core::PairingErrorCode as P;
@@ -714,12 +728,49 @@ mod tests {
         assert_eq!(FailureCode::from(device).as_str(), device.as_str());
         for code in [
             FailureCode::PairingRejected,
+            FailureCode::PairingTimeout,
+            FailureCode::PairingConnectionFailed,
+            FailureCode::PairingInvalidInput,
+            FailureCode::PairingCancelled,
+            FailureCode::PairingUnknown,
             FailureCode::DevicePermissionDenied,
             FailureCode::DeviceUnknown,
         ] {
             let json = serde_json::to_value(code).unwrap();
             assert_eq!(json, code.as_str());
             assert_eq!(serde_json::from_value::<FailureCode>(json).unwrap(), code);
+        }
+    }
+
+    #[test]
+    fn automation_states_round_trip_their_tokens() {
+        for automation in [
+            Automation::Unmanaged,
+            Automation::Automated,
+            Automation::Paused,
+            Automation::Unreachable,
+            Automation::Unresponsive,
+        ] {
+            let json = serde_json::to_value(automation).unwrap();
+            assert_eq!(json, automation.as_str());
+            assert_eq!(
+                serde_json::from_value::<Automation>(json).unwrap(),
+                automation
+            );
+        }
+    }
+
+    #[test]
+    fn pairing_phases_round_trip_their_tokens() {
+        for phase in [
+            PairingPhase::AwaitingTv,
+            PairingPhase::AwaitingInput,
+            PairingPhase::Complete,
+            PairingPhase::Failed,
+        ] {
+            let json = serde_json::to_value(phase).unwrap();
+            assert_eq!(json, phase.as_str());
+            assert_eq!(serde_json::from_value::<PairingPhase>(json).unwrap(), phase);
         }
     }
 

@@ -27,7 +27,7 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::detector::{Backoff, Fault};
-use crate::logind::{Login1ManagerProxy, own_uid};
+use crate::logind::{Login1ManagerProxy, SessionRemovedStream, own_uid};
 use crate::{SessionClient, SessionEvent};
 
 #[zbus::proxy(
@@ -172,7 +172,8 @@ async fn watch(
 
     // Acquire this user's seat session: hydrate from the live list, else
     // wait for one to appear (the service can start before the session).
-    let (session_id, session) = acquire_session(connection, &manager, own_uid).await?;
+    let (session_id, session) =
+        acquire_session(connection, &manager, &mut gone_stream, own_uid).await?;
 
     // Seed the foreground state for active-session arbitration first: the
     // lock edge below is dispatched against it. Unlike the lock seed this
@@ -245,9 +246,16 @@ async fn watch(
 /// `ListSessions` first (foreground session preferred), then waiting on
 /// `SessionNew` until one qualifies. The `SessionNew` subscription is taken
 /// before the list so a session appearing during hydration is not missed.
+///
+/// The wait also takes what `gone_stream` yields. The caller opened that
+/// stream first, so the session acquired here can't end unseen, and an
+/// unread signal stream stalls the whole connection once its queue is
+/// full: with enough other sessions ending, `SessionNew` would never
+/// arrive.
 async fn acquire_session(
     connection: &zbus::Connection,
     manager: &Login1ManagerProxy<'_>,
+    gone_stream: &mut SessionRemovedStream,
     own_uid: u32,
 ) -> Result<(String, Login1SessionProxy<'static>), Fault> {
     let mut new_stream = manager.receive_session_new().await?;
@@ -261,7 +269,15 @@ async fn acquire_session(
     }
     // None yet — this user's session may start after the service.
     loop {
-        let Some(signal) = new_stream.next().await else {
+        let signal = tokio::select! {
+            signal = new_stream.next() => signal,
+            // No session is held yet, so a removal is never ours.
+            gone = gone_stream.next() => match gone {
+                Some(_) => continue,
+                None => None,
+            },
+        };
+        let Some(signal) = signal else {
             // Manager signal stream ended — treat as a bus drop to reconnect.
             return Err(Fault::Bus(zbus::Error::InvalidReply));
         };

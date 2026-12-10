@@ -180,7 +180,8 @@ let
       machine.succeed(as_alice(
           "mkdir -p ~/.config/tisvlay && printf '%s\\n'"
           " 'tv_connection = false' 'tv_pairing = false'"
-          " 'tv_wake = false' 'daemon_offline = false' > ~/.config/tisvlay/tray.toml"
+          " 'tv_wake = false' 'daemon_offline = false' 'tv_automation = false'"
+          " > ~/.config/tisvlay/tray.toml"
       ))
       machine.succeed(as_alice("systemctl --user restart tisvlay-tray"))
 

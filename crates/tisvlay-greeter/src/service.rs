@@ -7,7 +7,8 @@ use std::path::PathBuf;
 #[derive(clap::Args, Debug)]
 pub struct Args {
     /// System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock,
-    /// falling back to the packaged /run/tisvlay/zenoh.sock).
+    /// falling back to the packaged /run/tisvlay/zenoh.sock, the only
+    /// default when XDG_RUNTIME_DIR is unset).
     #[arg(long)]
     socket: Option<PathBuf>,
 

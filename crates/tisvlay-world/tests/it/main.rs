@@ -10,6 +10,7 @@ mod support;
 
 mod automation;
 mod carrier;
+mod connector_match;
 mod device;
 mod dispatch;
 mod held_wake;

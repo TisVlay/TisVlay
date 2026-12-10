@@ -19,8 +19,8 @@
 //! owns the connection and pumps registry/node events into the pure
 //! [`Tracker`], whose emitted [`StreamReport`] deltas cross into the
 //! session core over the detector-report channel. Everything with any
-//! logic is a pure function here; the thread body is the thin,
-//! CI-untestable strip.
+//! logic is a pure function here; the thread body is the thin strip CI
+//! can't drive through a live graph.
 //!
 //! Resilience: PipeWire may be absent (headless CI, tests) or restart.
 //! The connect loop retries with backoff and stays quiet after the first
@@ -293,7 +293,7 @@ fn run(client: StreamClient) {
     ffi::init();
     let mut backoff = Backoff::default();
     loop {
-        match ffi::run_session(&client) {
+        match ffi::run_session(&client, None) {
             Ok(()) => {
                 // Clean session end (server disconnect). Reset backoff —
                 // a returning server reconnects promptly.
@@ -428,8 +428,9 @@ fn spa_candidates(
 
 /// The FFI-facing strip: the only code that touches `pipewire-native`.
 /// Deliberately thin — it wires registry/node events to the pure
-/// [`Tracker`] and forwards its reports. Not exercised by CI (needs a
-/// live PipeWire server); verified manually.
+/// [`Tracker`] and forwards its reports. Its graph handling isn't
+/// exercised by CI (that needs a live PipeWire server) and is verified
+/// manually; a test covers a server that hangs up.
 mod ffi {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -496,8 +497,9 @@ mod ffi {
         }
     }
 
-    /// Shared flags the callbacks flip: `done` on a broken pipe (server
-    /// gone), `core_gone` when the session core loop has dropped the
+    /// Shared flags the callbacks flip: `done` on an error on the core's
+    /// proxy (the connection is lost, or the server faulted the core
+    /// object), `core_gone` when the session core loop has dropped the
     /// report channel (stop supervising entirely).
     #[derive(Clone, Default)]
     struct Flags {
@@ -533,7 +535,10 @@ mod ffi {
     ///
     /// The enumeration (registry `global` for already-present nodes)
     /// provides startup hydration for free.
-    pub(super) fn run_session(client: &StreamClient) -> Result<(), FfiError> {
+    ///
+    /// `remote` names the server's socket. `None` leaves the choice to
+    /// PipeWire: `PIPEWIRE_REMOTE`, else the user's default server.
+    pub(super) fn run_session(client: &StreamClient, remote: Option<&str>) -> Result<(), FfiError> {
         let tracker = Arc::new(Mutex::new(Tracker::default()));
         let flags = Flags::default();
 
@@ -546,26 +551,28 @@ mod ffi {
         // config. PIPEWIRE_CONFIG_NAME still overrides this.
         let mut context_props = Properties::new();
         context_props.set(pipewire_native::keys::CONFIG_NAME, "null".into());
+        if let Some(remote) = remote {
+            context_props.set(pipewire_native::keys::REMOTE_NAME, remote.into());
+        }
         let context = Context::new(main_loop.main_loop(), context_props)?;
         // The Core keeps only a Weak to the Context, and later callbacks
         // deref it — hold the Context alive alongside for the session.
         let core = context.connect(None)?;
 
-        // A broken pipe (server gone) flips `done` so the supervisor can
-        // reconnect.
+        // An error on the core's own proxy flips `done` so the supervisor
+        // can reconnect. A lost connection is reported there, and only
+        // there, once the client has dropped its socket, so nothing more
+        // would arrive. An error the server addresses to the core object
+        // lands on the same hook and reconnects too, which enumerates the
+        // graph afresh.
         {
             let done = &flags.done;
-            core.add_listener(pipewire_native::core::CoreEvents::new(
-                None,
-                None,
-                some_closure!([^(done)] _id, _seq, res, _msg, {
-                    if std::io::Error::from_raw_os_error(res as i32).kind()
-                        == std::io::ErrorKind::BrokenPipe
-                    {
-                        done.store(true, Ordering::Relaxed);
-                    }
+            core.proxy().add_listener(ProxyEvents {
+                error: some_closure!([^(done)] _seq, _res, _msg, {
+                    done.store(true, Ordering::Relaxed);
                 }),
-            ));
+                ..Default::default()
+            });
         }
 
         let registry = core.registry()?;
@@ -591,7 +598,7 @@ mod ffi {
         });
 
         main_loop.run();
-        // Park until a broken pipe or a dead core; poll cheaply so a
+        // Park until a lost connection or a dead core; poll cheaply so a
         // returning server is picked up without a persistent busy-wait.
         while !flags.done.load(Ordering::Relaxed) && !flags.core_gone.load(Ordering::Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(250));
@@ -934,5 +941,52 @@ mod tests {
             .expect_err("no candidate holds the plugin");
         assert_eq!(missing.searched, vec![PathBuf::from("/bad")]);
         assert!(missing.to_string().contains("SPA_PLUGIN_DIR"));
+    }
+
+    /// Whether the PipeWire client can run in this process against a
+    /// socket the test names: it panics without its support plugin, which
+    /// it looks for where the build's pkg-config said (a build host
+    /// without PipeWire has none), and the runner's `PIPEWIRE_REMOTE` or
+    /// `SPA_PLUGIN_DIR` would point it elsewhere.
+    fn pipewire_client_usable() -> bool {
+        std::env::var_os("PIPEWIRE_REMOTE").is_none()
+            && std::env::var_os("SPA_PLUGIN_DIR").is_none()
+            && option_env!("TISVLAY_SPA_PLUGINDIR")
+                .is_some_and(|dir| Path::new(dir).join("support/libspa-support.so").is_file())
+    }
+
+    /// A server that goes away ends the session cleanly, which is what
+    /// lets the supervisor clear the source and reconnect. The server here
+    /// is a socket that takes the client's connection, reads the start of
+    /// its greeting (so the client's loop is running) and hangs up.
+    #[test]
+    fn a_server_that_hangs_up_ends_the_session() {
+        use std::io::Read as _;
+
+        if !pipewire_client_usable() {
+            return;
+        }
+        let dir = tisvlay_test::socket_tempdir();
+        let socket = dir.path().join("pipewire-0");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.read_exact(&mut [0u8; 16]).unwrap();
+        });
+
+        let (tx, _core) = tokio::sync::mpsc::unbounded_channel();
+        let client = StreamClient { tx };
+        let (ended_tx, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            ffi::init();
+            let remote = socket.to_str().expect("a temp path is UTF-8");
+            let _ = ended_tx.send(ffi::run_session(&client, Some(remote)).is_ok());
+        });
+
+        let clean = ended
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the session ends once its server has hung up");
+        assert!(clean, "a lost connection is a clean end, not a fault");
+        server.join().unwrap();
     }
 }

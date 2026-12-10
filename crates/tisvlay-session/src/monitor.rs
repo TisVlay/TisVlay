@@ -359,13 +359,22 @@ async fn session(
     // A dedicated connection becomes the monitor; the main connection
     // stays a normal session bus for the name→PID lookups.
     let monitor = zbus::Connection::session().await?;
+    // The stream opens before the connection turns monitor: a connection
+    // drops what arrives while no stream is open on it, and a call or a
+    // vanished owner lost during the bootstrap below would leave a session
+    // unconfirmed, or tracked after it ended. What the stream sees besides
+    // the monitored messages (the reply to `BecomeMonitor`, the bus's
+    // signals to this connection) classifies to nothing.
+    let mut stream = zbus::MessageStream::from(&monitor);
     let proxy = zbus::fdo::MonitoringProxy::new(&monitor).await?;
     proxy.become_monitor(&match_rules(), 0).await?;
 
     // Bootstrap: enumerate the sessions already live, attributing each
     // allow-listed owner provisionally (the aggregator gates admission on
     // a corroborating screencast signal). A failed walk is non-fatal —
-    // the live stream still catches new sessions.
+    // the live stream still catches new sessions. What the monitor sees
+    // meanwhile waits in the stream and is read after the walk, so a
+    // session it saw open is confirmed over the walk's guess.
     match bootstrap_sessions(main_bus).await {
         Ok(owners) => {
             for (owner, sessions) in owners {
@@ -379,7 +388,6 @@ async fn session(
         Err(e) => debug!(%e, "portal monitor: bootstrap walk failed"),
     }
 
-    let mut stream = zbus::MessageStream::from(monitor);
     while let Some(msg) = stream.next().await {
         let Ok(msg) = msg else { continue };
         let Some(event) = classify(&reduce(&msg)) else {

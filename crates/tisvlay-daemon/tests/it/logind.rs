@@ -9,12 +9,14 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tisvlay_mock::new_test_parts;
 use tisvlay_protocol::caller::Caller;
-use tisvlay_protocol::endpoint::manager;
+use tisvlay_protocol::endpoint::{manager, profile, tv};
 use tisvlay_protocol::{bootstrap, keys, rpc};
 use tisvlay_test::PrivateBus;
 use tisvlay_test::fake_logind::FakeLogind;
 use uuid::Uuid;
 use zenoh_ext::{AdvancedSubscriberBuilderExt, HistoryConfig};
+
+use crate::support::body;
 
 type PowerSub =
     zenoh_ext::AdvancedSubscriber<zenoh::handlers::FifoChannelHandler<zenoh::sample::Sample>>;
@@ -216,6 +218,52 @@ async fn watcher_takes_one_inhibitor_per_kind() {
     }
 }
 
+/// A reboot runs the profile's `on_reboot`, not its `on_shutdown`, on a
+/// watcher that has been through a sleep. The sleep's read of logind's
+/// inhibit delay is the watcher's first property read, and logind doesn't
+/// announce the kind it sets as a shutdown begins: a watcher answering
+/// from what it read back then would take every shutdown for a power-off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reboot_after_a_sleep_runs_the_reboot_action() {
+    let f = fixture().await;
+    // A reboot that blanks the screen, so the action that ran shows on
+    // the wire: the stock `on_reboot` does nothing, and `on_shutdown`
+    // powers the TV off.
+    let caller = Caller::new(f._client.clone(), "t");
+    let profile = caller
+        .call::<profile::Create>(
+            &(),
+            &body(json!({ "body": { "name": "Reboot", "on_reboot": "screen_off" } })),
+        )
+        .await
+        .expect("create ok")
+        .id;
+    caller
+        .call::<tv::SetSystemProfile>(&f.id, &body(json!({ "profile": profile })))
+        .await
+        .expect("assign ok");
+
+    let watcher_conn = f.bus.connect().await.expect("watcher conn");
+    let world = f.stack.world.clone();
+    tokio::spawn(async move {
+        let _ = tisvlay_daemon::watch_logind(watcher_conn, world).await;
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    f.fake.emit_prepare_for_sleep(true).await.unwrap();
+    wait_power(&f.sub, f.id, "standby").await;
+    f.fake.emit_prepare_for_sleep(false).await.unwrap();
+    wait_power(&f.sub, f.id, "active").await;
+
+    f.fake.set_scheduled_shutdown("reboot").await;
+    f.fake.emit_prepare_for_shutdown(true).await.unwrap();
+    assert_eq!(
+        next_power_after(&f.sub, f.id, "active").await,
+        "screenoff",
+        "the reboot ran another event's action"
+    );
+}
+
 /// When the first inhibitor the fake handed out was released, polled to
 /// a deadline.
 async fn first_release(fake: &FakeLogind) -> std::time::Instant {
@@ -288,6 +336,22 @@ async fn wait_connections(opened: &Mutex<Vec<zbus::Connection>>, n: usize) -> zb
 
 async fn wait_power(sub: &PowerSub, id: Uuid, want: &str) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while next_power(sub, id, deadline).await != want {}
+}
+
+/// The first power state the TV publishes that isn't `current`.
+async fn next_power_after(sub: &PowerSub, id: Uuid, current: &str) -> String {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let state = next_power(sub, id, deadline).await;
+        if state != current {
+            return state;
+        }
+    }
+}
+
+/// The state in the TV's next `state/power` sample, by `deadline`.
+async fn next_power(sub: &PowerSub, id: Uuid, deadline: tokio::time::Instant) -> String {
     loop {
         let sample = tokio::time::timeout_at(deadline, sub.recv_async())
             .await
@@ -299,9 +363,7 @@ async fn wait_power(sub: &PowerSub, id: Uuid, want: &str) {
         {
             let value: Value =
                 serde_json::from_slice(&sample.payload().to_bytes()).unwrap_or(Value::Null);
-            if value["state"] == want {
-                return;
-            }
+            return value["state"].as_str().unwrap_or_default().to_owned();
         }
     }
 }

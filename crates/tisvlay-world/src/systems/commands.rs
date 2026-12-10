@@ -134,33 +134,60 @@ pub(crate) fn add_tv(
 }
 
 /// Remove a TV. Despawning it unindexes it, deletes its keys, and
-/// releases its route and device monitoring (`TvId`'s hooks).
+/// releases its route and device monitoring (`TvId`'s hooks). A pairing
+/// still under way for it (a re-pair's session, or the first dial
+/// verifying one) ends with the TV, and says so with a terminal sample:
+/// nothing that would have published one has anywhere left to land.
 pub(crate) fn remove_tv(
     In(id): In<Uuid>,
     mut commands: Commands,
     index: Res<TvIndex>,
-    mut pairing: PairingParams,
+    pairing: PairingParams,
+    verifying: Query<&PairVerifying>,
+    site: Res<Site>,
+    mut outbox: ResMut<Outbox>,
 ) -> Result<Ack, WireError> {
     let entity = tv_entity(&index, id)?;
-    despawn_tv(&mut commands, &mut pairing, id, entity);
+    let session = pairing
+        .index
+        .get(&id)
+        .and_then(|session| pairing.refs.get(session).ok())
+        .map(|session| session.attempt);
+    let attempt = session.or_else(|| verifying.get(entity).ok().map(|pair| pair.attempt));
+    despawn_tv(&mut commands, &pairing, id, entity);
+    if let Some(attempt) = attempt {
+        publish_pairing_progress(
+            &mut outbox,
+            &site,
+            &id,
+            &payload::PairingProgress {
+                attempt,
+                phase: payload::PairingPhase::Failed,
+                message: "The TV was removed".into(),
+                code: Some(payload::FailureCode::PairingCancelled),
+                path: None,
+                link_mac: None,
+            },
+        );
+    }
     Ok(Ack {})
 }
 
 /// Despawn TV `id`; a pairing session for it (a re-pair in flight) dies
-/// with it.
+/// with it. A vendor session that hasn't handed over its cancel handle
+/// yet is cancelled when it does, having no session to hand it to.
 pub(super) fn despawn_tv(
     commands: &mut Commands,
-    pairing: &mut PairingParams,
+    pairing: &PairingParams,
     id: Uuid,
     entity: Entity,
 ) {
     commands.entity(entity).despawn();
     if let Some(session) = pairing.index.get(&id) {
-        if let Ok(mut session_ref) = pairing.refs.get_mut(session)
+        if let Ok(session_ref) = pairing.refs.get(session)
             && let Some(tx) = &session_ref.cancel_tx
         {
             let _ = tx.try_send(PairingCommand::Cancel);
-            session_ref.cancel_requested = true;
         }
         commands.entity(session).despawn();
     }
@@ -282,6 +309,36 @@ pub(crate) fn set_primary_input(
     Ok(Ack {})
 }
 
+pub(crate) fn set_display_connector(
+    In((id, connector)): In<(Uuid, Option<String>)>,
+    index: Res<TvIndex>,
+    mut metas: Query<&mut State<payload::Meta>>,
+) -> Result<Ack, WireError> {
+    let entity = tv_entity(&index, id)?;
+    if let Some(name) = &connector {
+        check_display_connector("display_connector", name)?;
+    }
+    if let Ok(mut meta) = metas.get_mut(entity)
+        && meta.display_connector != connector
+    {
+        meta.display_connector = connector;
+    }
+    Ok(Ack {})
+}
+
+/// Refuse a value for `field` (the display connector setting, or a
+/// record's connector match) that can't name a connector.
+pub(crate) fn check_display_connector(field: &str, name: &str) -> Result<(), WireError> {
+    if crate::is_display_connector(name) {
+        Ok(())
+    } else {
+        Err(WireError::invalid_field(
+            field,
+            "not a display connector, like pci-0000:01:00.0/HDMI-A-1",
+        ))
+    }
+}
+
 /// Route a backend command to a TV's live connection task. The reply
 /// rides inside the command and is answered from the connection task once
 /// the TV acknowledges (`CommandDone`) — the enqueue itself is not the
@@ -303,7 +360,8 @@ pub(crate) fn backend_command(
 /// the whole of the job (it stays off), so the rpc is answered here. One
 /// behind an outage has its pending wake cancelled too, but isn't off for
 /// that: the caller is told it couldn't be reached. Otherwise the TV isn't
-/// connected.
+/// connected, and a power-on waiting on its plain dial in flight is
+/// cancelled.
 pub(crate) fn power_off(
     In((id, reply)): In<(Uuid, Option<AckReply>)>,
     mut commands: Commands,
@@ -327,7 +385,13 @@ pub(crate) fn power_off(
             reply_ok(&mut outbox, reply);
             Ok(())
         }
-        _ => Err(WireError::not_connected(id)),
+        // A power-on owed behind a plain dial in flight is cancelled: the
+        // off is the last word, though it couldn't be sent.
+        None => {
+            cancel_held_wake(&mut commands, entity);
+            Err(WireError::not_connected(id))
+        }
+        Some(_) => Err(WireError::not_connected(id)),
     }
 }
 
@@ -394,6 +458,8 @@ pub(crate) fn get_config(
         managed: meta.managed,
         system_profile: meta.system_profile,
         primary_input: meta.primary_input.clone(),
+        display_connector: meta.display_connector.clone(),
+        matched_connector: None,
         config: vendor.config.clone(),
     })
 }
@@ -501,8 +567,24 @@ pub(super) fn apply_config_patch(
                     ));
                 }
             }
+            "display_connector" => match value {
+                serde_json::Value::Null => {}
+                serde_json::Value::String(name) => {
+                    check_display_connector("display_connector", name)?;
+                }
+                _ => {
+                    return Err(WireError::bad_request(
+                        "display_connector must be a string or null",
+                    ));
+                }
+            },
             "id" | "vendor" => {
                 return Err(WireError::bad_request(format!("{key} is immutable")));
+            }
+            "matched_connector" => {
+                return Err(WireError::bad_request(
+                    "matched_connector is the daemon's own record; set display_connector",
+                ));
             }
             _ => {
                 if !value.is_null() && toml::Value::try_from(value).is_err() {
@@ -540,6 +622,11 @@ pub(super) fn apply_config_patch(
             "primary_input" => {
                 if let Ok(mut meta) = writes.meta.get_mut(entity) {
                     meta.primary_input = value.as_str().map(str::to_string);
+                }
+            }
+            "display_connector" => {
+                if let Ok(mut meta) = writes.meta.get_mut(entity) {
+                    meta.display_connector = value.as_str().map(str::to_string);
                 }
             }
             _ => {
