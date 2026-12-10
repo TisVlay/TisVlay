@@ -33,13 +33,14 @@ use crate::components::{
     KnownVendors, LastPersisted, LatestDial, Managed, MirrorsConnector, MonitoredInterface, Outage,
     Outbox, PairVerifying, PairingEnroll, PairingFor, PairingIndex, PairingRef, Parked,
     PendingConnect, PowerEdges, ProfileAction, ProfileBody, ProfileId, ProfileIndex, ProfileIntent,
-    Reconnecting, RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending, State, StreamArmed,
-    TransportTraits, TvId, TvIndex, Unresponsive, VendorRef, WakingInPlace, dependency_absent,
+    Reconnecting, RememberedConnector, RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending,
+    State, StreamArmed, TransportTraits, TvId, TvIndex, Unresponsive, VendorRef, WakingInPlace,
+    dependency_absent,
 };
 use crate::events::{
     AckReply, AnyReply, BackendCmd, BackendEvent, DialFailureCause, InEvent, PairingUpdate,
-    ProfileRecord, SleepMode, SleepRequest, StoreSnapshot, SystemEvent, TvRecord, WakeList,
-    WireEffect, WireError,
+    ProfileRecord, SleepMode, SleepRequest, StoreSnapshot, StoredMatch, SystemEvent, TvRecord,
+    WakeList, WireEffect, WireError,
 };
 
 /// Dial attempts per connect request before giving up.
@@ -82,6 +83,7 @@ pub(crate) fn build_schedule() -> Schedule {
         (
             apply_backend_events,
             apply_connector_matches,
+            forget_match_under_setting,
             apply_transport_facts,
             apply_pairing_updates,
             apply_route_resolutions,
@@ -252,7 +254,8 @@ fn cancel_held_wake(commands: &mut Commands, entity: Entity) {
 /// Emits `Effect::Facts` so the reactor evaluates the connector-derived
 /// statics (wake support, primary descriptor, display rows) at
 /// enrollment — a deferred-dial (routeless) TV still publishes them
-/// without waiting for its first dial spawn. Returns the new entity: the
+/// without waiting for its first dial spawn. A record's connector match
+/// goes to the desktop probe as `Effect::StoredMatch`. Returns the new entity: the
 /// index only learns it when `Commands` flush.
 fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> Entity {
     outbox.0.push(Effect::Facts {
@@ -260,8 +263,28 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
         vendor: record.vendor.clone(),
         config: record.config.clone(),
     });
+    // The match the probe made for this TV on an earlier run is in effect
+    // from here, before the probe's first pass. The setting wins over a
+    // record that holds both.
+    let matched = record
+        .matched_connector
+        .as_ref()
+        .filter(|_| record.display_connector.is_none())
+        .filter(|name| {
+            let usable = crate::is_display_connector(name);
+            if !usable {
+                tracing::warn!(tv = %record.id, matched_connector = %name, "ignoring a stored connector match that can't name a connector");
+            }
+            usable
+        });
+    if let Some(connector) = matched {
+        outbox.0.push(Effect::StoredMatch(StoredMatch {
+            tv: record.id,
+            connector: Some(connector.clone()),
+        }));
+    }
     let mut identity = payload::Identity::new(record.name.clone(), record.vendor.clone());
-    identity.connector = None;
+    identity.connector = matched.cloned();
     let mut entity = commands.spawn((
         TvId(record.id),
         VendorRef {
@@ -273,6 +296,7 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
             managed: record.managed,
             system_profile: record.system_profile,
             primary_input: record.primary_input.clone(),
+            display_connector: record.display_connector.clone(),
             // Read-only projection of the resolved profile policy;
             // derive_eligible overwrites it every frame.
             automate_when: tisvlay_core::AutomateWhen::Always,
@@ -302,7 +326,40 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
     if record.managed {
         entity.insert(Managed);
     }
+    if let Some(connector) = matched {
+        entity.insert((
+            MirrorsConnector(connector.clone()),
+            RememberedConnector(connector.clone()),
+        ));
+    }
     entity.id()
+}
+
+/// Put a connector match into effect for a TV, or end it (`None`): its
+/// identity's connector and the scope of its DPMS events. `remembered`
+/// keeps the match for the TV's record.
+fn set_connector_match(
+    entity: &mut EntityCommands,
+    identity: &mut Mut<State<payload::Identity>>,
+    connector: Option<&str>,
+    remembered: bool,
+) {
+    if identity.connector.as_deref() != connector {
+        identity.connector = connector.map(str::to_string);
+    }
+    match connector {
+        Some(connector) => {
+            entity.insert(MirrorsConnector(connector.to_string()));
+            if remembered {
+                entity.insert(RememberedConnector(connector.to_string()));
+            } else {
+                entity.remove::<RememberedConnector>();
+            }
+        }
+        None => {
+            entity.remove::<(MirrorsConnector, RememberedConnector)>();
+        }
+    }
 }
 
 /// Pairing-session state shared by the command and update handlers.

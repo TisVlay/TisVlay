@@ -14,3 +14,4 @@ Deferred work parked when the `tisvlay` shell-completion feature merged. The fea
 ## Value coverage
 
 - **Input IDs for `input` and `primary-input`.** A TV's `state/input` lists its inputs, so `<TAB>` could offer them, but the completers run before clap parses argv and can't see which TV the command names; offering every TV's inputs at once would mislead. Needs a completer that receives the already-typed arguments (or reads them from the raw argv the engine passes). Trigger: clap_complete gains context-aware completers, or a user asks for it.
+- **Connector names for `display-connector`.** `manager/rpc/displays` lists them, and unlike input IDs they don't depend on which TV is named, so a completer like the vendor one can offer them.

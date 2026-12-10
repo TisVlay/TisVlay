@@ -200,6 +200,7 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Reconnect { tv } => ack::<tv::Reconnect>(&caller, &tv, &()).await,
         Command::Remove { tv } => ack::<tv::Remove>(&caller, &tv, &()).await,
         Command::Vendor { vendor: id } => vendor(&caller, id, json_out).await,
+        Command::Displays => attributes::displays(&caller, json_out).await,
         Command::Power { tv, switch } => {
             attributes::power(&session, &caller, site, tv, switch, json_out).await
         }
@@ -225,6 +226,11 @@ async fn run(cli: Cli) -> Result<()> {
         Command::PrimaryInput { tv, input, clear } => {
             attributes::primary_input(&caller, tv, input, clear, json_out).await
         }
+        Command::DisplayConnector {
+            tv,
+            connector,
+            clear,
+        } => attributes::display_connector(&caller, tv, connector, clear, json_out).await,
         Command::Name { tv, name } => attributes::name(&caller, tv, name, json_out).await,
         Command::Config { tv, patch } => attributes::config_cmd(&caller, tv, patch, json_out).await,
         Command::SystemProfile {

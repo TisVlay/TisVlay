@@ -80,6 +80,8 @@ pub(crate) struct TvViewRaw {
     pub user_profile: SharedString,
     pub user_profile_uuid: SharedString,
     pub primary_input: SharedString,
+    pub display_connector: SharedString,
+    pub connector_name: SharedString,
     pub managed: bool,
     pub eligible: bool,
     /// How the TV's automation stands, as the daemon judges it
@@ -292,6 +294,15 @@ fn power_state_token(state: PowerState) -> String {
         .unwrap_or_default()
 }
 
+/// A connector's own name, for a row with no room for its whole
+/// spelling: what follows the slash (`HDMI-A-1` of
+/// `pci-0000:01:00.0/HDMI-A-1`).
+pub(crate) fn connector_name(connector: &str) -> &str {
+    connector
+        .split_once('/')
+        .map_or(connector, |(_, name)| name)
+}
+
 /// Pure renderer: shape `SnapshotInputs` into the `StateSnapshot` the
 /// GUI consumes. No IO; testable without an event loop.
 pub(crate) fn convert_snapshot(inputs: SnapshotInputs) -> StateSnapshot {
@@ -379,6 +390,14 @@ pub(crate) fn convert_snapshot(inputs: SnapshotInputs) -> StateSnapshot {
             )),
             user_profile_uuid: SharedString::from(user_profile_uuid),
             primary_input: SharedString::from(tv.primary_input.as_str()),
+            display_connector: SharedString::from(tv.display_connector.as_str()),
+            connector_name: SharedString::from(connector_name(
+                if tv.display_connector.is_empty() {
+                    &tv.desktop.connector
+                } else {
+                    &tv.display_connector
+                },
+            )),
             managed: tv.managed,
             eligible: tv.eligible,
             automation: SharedString::from(tv.automation.as_str()),

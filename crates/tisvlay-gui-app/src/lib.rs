@@ -1984,6 +1984,32 @@ fn register_callbacks(
 
     let d = daemon.clone();
     let app_weak = app.as_weak();
+    daemon_global.on_set_display_connector(move |tv_id, connector| {
+        let d = d.clone();
+        let app_weak = app_weak.clone();
+        let tv_id = tv_id.to_string();
+        let connector = connector.to_string();
+        tokio::spawn(async move {
+            let set = (!connector.is_empty()).then_some(connector.as_str());
+            if let Err(e) = with_id(&tv_id, |tv| d.set_tv_display_connector(tv, set)).await {
+                let msg = error_text(&*e);
+                warn!(tv_id = %tv_id, connector = %connector, error = %msg, "set_display_connector failed");
+                push_tvs_error(&app_weak, gettext("Couldn't change display connector"), msg);
+            }
+            refresh_displays(&d, &app_weak).await;
+        });
+    });
+
+    let d = daemon.clone();
+    let app_weak = app.as_weak();
+    daemon_global.on_refresh_displays(move || {
+        let d = d.clone();
+        let app_weak = app_weak.clone();
+        tokio::spawn(async move { refresh_displays(&d, &app_weak).await });
+    });
+
+    let d = daemon.clone();
+    let app_weak = app.as_weak();
     daemon_global.on_remove_tv(move |tv_id| {
         let d = d.clone();
         let tv_id = tv_id.to_string();
@@ -2900,6 +2926,46 @@ fn register_callbacks(
 /// not a panic — the wire identifiers are settings-pane–controlled,
 /// so an unrecognized string here would indicate a missed Slint /
 /// Rust sync we'd want to log rather than crash on.
+/// The Connector select's choices from the daemon's display list: the
+/// connectors a pick sets, in their stable spelling, and their labels,
+/// each led by the automatic choice. A label is the daemon's short name
+/// for the connector and, for a connected display, the display's own
+/// name, since the connector names alone don't say what is plugged in
+/// where.
+fn display_choices(displays: &[tisvlay::Display]) -> (Vec<SharedString>, Vec<SharedString>) {
+    let mut names = vec![SharedString::default()];
+    let mut labels = vec![SharedString::from(gettext("Automatic"))];
+    for display in displays {
+        let shown = match (display.connected, &display.name) {
+            (true, Some(name)) => name.clone(),
+            (true, None) => gettext("connected"),
+            (false, _) => gettext("disconnected"),
+        };
+        names.push(SharedString::from(display.connector.as_str()));
+        labels.push(SharedString::from(format!("{} · {shown}", display.label)));
+    }
+    (names, labels)
+}
+
+/// Fetch the daemon's display list into the `Daemon` global, on the
+/// caller's task: the row renders from the mirrored setting meanwhile.
+/// A failed fetch keeps the last list.
+async fn refresh_displays(daemon: &DaemonClient, app_weak: &slint::Weak<AppWindow>) {
+    let displays = match daemon.displays().await {
+        Ok(displays) => displays,
+        Err(e) => {
+            warn!(error = %error_text(&e), "couldn't list the displays");
+            return;
+        }
+    };
+    let (names, labels) = display_choices(&displays);
+    on_ui(app_weak, move |app| {
+        let global = app.global::<Daemon>();
+        global.set_display_names(ModelRc::new(VecModel::from(names)));
+        global.set_display_labels(ModelRc::new(VecModel::from(labels)));
+    });
+}
+
 fn build_notification_update(category: &str, enabled: bool) -> NotificationSettingsPatch {
     let mut patch = NotificationSettingsPatch::default();
     match NotificationCategory::from_key(category) {
@@ -3760,6 +3826,29 @@ mod tests {
                 .any(|info| info.uuid == tv && info.primary_input == input)
         })
         .await;
+        controls.invoke_set_display_connector(
+            tv.to_string().into(),
+            "pci-0000:01:00.0/HDMI-A-1".into(),
+        );
+        wait_for_tvs(&daemon, |tvs| {
+            tvs.iter().any(|info| {
+                info.uuid == tv && info.display_connector == "pci-0000:01:00.0/HDMI-A-1"
+            })
+        })
+        .await;
+        controls.invoke_set_display_connector(tv.to_string().into(), "".into());
+        wait_for_tvs(&daemon, |tvs| {
+            tvs.iter()
+                .any(|info| info.uuid == tv && info.display_connector.is_empty())
+        })
+        .await;
+        // The rig's daemon watches no displays: the automatic choice alone.
+        controls.invoke_refresh_displays();
+        wait_for_ui(&app, |app| {
+            let global = app.global::<Daemon>();
+            global.get_display_names().row_count() == 1
+                && global.get_display_labels().row_data(0).as_deref() == Some("Automatic")
+        });
 
         // A power-on to an off TV rides a wake: the row follows its phases
         // to the terminal one, holds it, then clears.
@@ -4274,6 +4363,11 @@ mod tests {
             &app,
             || controls.invoke_set_primary_input(missing.clone(), "HDMI_1".into()),
             "Couldn't change primary input",
+        );
+        expect_tv_error(
+            &app,
+            || controls.invoke_set_display_connector(missing.clone(), "card0/HDMI-A-1".into()),
+            "Couldn't change display connector",
         );
         expect_tv_error(
             &app,
@@ -5399,6 +5493,49 @@ mod tests {
                 "daemon".into()
             ),
             "daemon"
+        );
+    }
+
+    #[test]
+    fn display_choices_lead_with_automatic_and_label_each_connector() {
+        let display = |connector: &str, label: &str, connected, name: Option<&str>| {
+            serde_json::from_value::<tisvlay::Display>(serde_json::json!({
+                "connector": connector,
+                "label": label,
+                "connected": connected,
+                "name": name,
+            }))
+            .unwrap()
+        };
+        // Two cards each have an HDMI-A-1, which the daemon labels by
+        // their directory names.
+        let (names, labels) = display_choices(&[
+            display("pci-0000:00:02.0/HDMI-A-1", "card0-HDMI-A-1", false, None),
+            display("pci-0000:01:00.0/DP-1", "DP-1", true, None),
+            display(
+                "pci-0000:01:00.0/HDMI-A-1",
+                "card1-HDMI-A-1",
+                true,
+                Some("LG TV SSCR2"),
+            ),
+        ]);
+        assert_eq!(
+            names,
+            [
+                "",
+                "pci-0000:00:02.0/HDMI-A-1",
+                "pci-0000:01:00.0/DP-1",
+                "pci-0000:01:00.0/HDMI-A-1"
+            ]
+        );
+        assert_eq!(
+            labels,
+            [
+                "Automatic",
+                "card0-HDMI-A-1 · disconnected",
+                "DP-1 · connected",
+                "card1-HDMI-A-1 · LG TV SSCR2",
+            ]
         );
     }
 

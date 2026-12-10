@@ -309,6 +309,36 @@ pub(crate) fn set_primary_input(
     Ok(Ack {})
 }
 
+pub(crate) fn set_display_connector(
+    In((id, connector)): In<(Uuid, Option<String>)>,
+    index: Res<TvIndex>,
+    mut metas: Query<&mut State<payload::Meta>>,
+) -> Result<Ack, WireError> {
+    let entity = tv_entity(&index, id)?;
+    if let Some(name) = &connector {
+        check_display_connector("display_connector", name)?;
+    }
+    if let Ok(mut meta) = metas.get_mut(entity)
+        && meta.display_connector != connector
+    {
+        meta.display_connector = connector;
+    }
+    Ok(Ack {})
+}
+
+/// Refuse a value for `field` (the display connector setting, or a
+/// record's connector match) that can't name a connector.
+pub(crate) fn check_display_connector(field: &str, name: &str) -> Result<(), WireError> {
+    if crate::is_display_connector(name) {
+        Ok(())
+    } else {
+        Err(WireError::invalid_field(
+            field,
+            "not a display connector, like pci-0000:01:00.0/HDMI-A-1",
+        ))
+    }
+}
+
 /// Route a backend command to a TV's live connection task. The reply
 /// rides inside the command and is answered from the connection task once
 /// the TV acknowledges (`CommandDone`) — the enqueue itself is not the
@@ -428,6 +458,8 @@ pub(crate) fn get_config(
         managed: meta.managed,
         system_profile: meta.system_profile,
         primary_input: meta.primary_input.clone(),
+        display_connector: meta.display_connector.clone(),
+        matched_connector: None,
         config: vendor.config.clone(),
     })
 }
@@ -535,8 +567,24 @@ pub(super) fn apply_config_patch(
                     ));
                 }
             }
+            "display_connector" => match value {
+                serde_json::Value::Null => {}
+                serde_json::Value::String(name) => {
+                    check_display_connector("display_connector", name)?;
+                }
+                _ => {
+                    return Err(WireError::bad_request(
+                        "display_connector must be a string or null",
+                    ));
+                }
+            },
             "id" | "vendor" => {
                 return Err(WireError::bad_request(format!("{key} is immutable")));
+            }
+            "matched_connector" => {
+                return Err(WireError::bad_request(
+                    "matched_connector is the daemon's own record; set display_connector",
+                ));
             }
             _ => {
                 if !value.is_null() && toml::Value::try_from(value).is_err() {
@@ -574,6 +622,11 @@ pub(super) fn apply_config_patch(
             "primary_input" => {
                 if let Ok(mut meta) = writes.meta.get_mut(entity) {
                     meta.primary_input = value.as_str().map(str::to_string);
+                }
+            }
+            "display_connector" => {
+                if let Ok(mut meta) = writes.meta.get_mut(entity) {
+                    meta.display_connector = value.as_str().map(str::to_string);
                 }
             }
             _ => {

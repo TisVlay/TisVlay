@@ -244,6 +244,7 @@ pub(super) fn snapshot_store(
         &VendorRef,
         &State<payload::Identity>,
         &State<payload::Meta>,
+        Option<&RememberedConnector>,
         Option<&PairVerifying>,
     )>,
     profiles: Query<(&ProfileId, &ProfileBody)>,
@@ -252,13 +253,15 @@ pub(super) fn snapshot_store(
     let mut tv: Vec<TvRecord> = q
         .iter()
         .filter(|(.., verifying)| verifying.is_none_or(|v| !v.rollback))
-        .map(|(id, vendor, identity, meta, _)| TvRecord {
+        .map(|(id, vendor, identity, meta, remembered, _)| TvRecord {
             id: id.0,
             name: identity.name.clone(),
             vendor: vendor.vendor.clone(),
             managed: meta.managed,
             system_profile: meta.system_profile,
             primary_input: meta.primary_input.clone(),
+            display_connector: meta.display_connector.clone(),
+            matched_connector: remembered.map(|RememberedConnector(connector)| connector.clone()),
             config: vendor.config.clone(),
         })
         .collect();

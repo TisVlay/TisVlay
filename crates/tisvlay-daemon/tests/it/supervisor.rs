@@ -58,6 +58,8 @@ fn record(id: Uuid, vendor: &str, config: VendorConfig) -> TvRecord {
         managed: true,
         system_profile: None,
         primary_input: None,
+        display_connector: None,
+        matched_connector: None,
         config,
     }
 }

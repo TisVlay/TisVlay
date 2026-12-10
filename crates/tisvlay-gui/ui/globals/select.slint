@@ -30,10 +30,15 @@ export global Select {
     in-out property <bool> open;
     in-out property <[string]> options;
     in-out property <string> current-value;
+    // What each option stands for, parallel to `options`, and the one in
+    // effect: given by a select whose shown text is not an option's
+    // label. Empty for a select marked by its label.
+    in-out property <[string]> keys;
+    in-out property <string> current-key;
     in-out property <OverlayAnchor> anchor;
     // Which button owns the open list (routes the pick back to it).
     in-out property <int> owner;
-    // Keyboard cursor within the open list.
+    // Keyboard cursor within the open list; -1 while no row has it.
     in-out property <int> highlight;
     // The row the list opened on, the current value's: what places the
     // list at first. The cursor moves on with the keys and the pointer;
@@ -45,14 +50,24 @@ export global Select {
     in-out property <int> pick-tick;
     in-out property <int> picked-index;
 
-    public function open-for(id: int, opts: [string], current: string, a: OverlayAnchor) {
+    public function open-for(id: int, opts: [string], current: string, keys: [string], current-key: string, a: OverlayAnchor) {
         root.owner = id;
         root.options = opts;
         root.current-value = current;
+        root.keys = keys;
+        root.current-key = current-key;
         root.anchor = a;
-        root.highlight = 0;
+        // The current row claims the cursor as it is created. A keyed
+        // list whose key is no option opens with no cursor, so Return
+        // closes it without a pick; a list marked by label starts on its
+        // first row.
+        root.highlight = keys.length > 0 ? -1 : 0;
         root.open-at = 0;
         root.open = true;
+    }
+
+    public pure function is-current(index: int, label: string) -> bool {
+        root.keys.length > 0 ? root.keys[index] == root.current-key : label == root.current-value
     }
 
     public function move(delta: int) {
@@ -113,14 +128,13 @@ component SelectRow inherits Rectangle {
 
     // Accent bar marks the current selection — the native ComboBox's
     // ListItem uses a left bar, not a check glyph.
-    Rectangle {
+    if root.is-current: mark := Rectangle {
         x: 4px;
         y: (parent.height - self.height) / 2;
         width: 3px;
         height: 16px;
         background: Theme.accent;
         border-radius: 1.5px;
-        visible: root.is-current;
     }
 
     HorizontalLayout {
@@ -241,7 +255,7 @@ export component SelectOverlay inherits Rectangle {
                 for opt[i] in Select.options: SelectRow {
                     label: opt;
                     index: i;
-                    is-current: opt == Select.current-value;
+                    is-current: Select.is-current(i, opt);
                     is-cursor: i == Select.highlight;
                     clicked => {
                         Select.pick(i);
@@ -259,6 +273,15 @@ export component ThemedSelect inherits Rectangle {
     in property <int> nav-row: 0;
     in property <[string]> model;
     in property <string> current-value;
+    // For a select whose shown `current-value` is not an option's label
+    // (it says more than the option does, or names a value that is no
+    // option): what each option stands for, parallel to `model`, and the
+    // one in effect. The open list then marks, and starts its cursor on,
+    // the option whose key is `current-key`, and on none when no option
+    // has it. Left empty, the option labeled `current-value` is the
+    // current one.
+    in property <[string]> keys;
+    in property <string> current-key;
     // Emitted on pick with the chosen value; `selected-index` carries the
     // same pick as a model index (for index-bound consumers like the
     // pairing wizard's `current-index <=> ...` vendor selector).
@@ -313,6 +336,8 @@ export component ThemedSelect inherits Rectangle {
             root.id,
             root.model,
             root.current-value,
+            root.keys,
+            root.current-key,
             { x: root.absolute-position.x, y: root.absolute-position.y, width: root.width, height: root.height });
     }
 

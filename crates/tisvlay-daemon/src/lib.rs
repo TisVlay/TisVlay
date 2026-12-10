@@ -41,6 +41,7 @@ use zenoh_ext::{AdvancedSubscriberBuilderExt, HistoryConfig, RecoveryConfig};
 pub use discovery::DynDiscovery;
 pub use dpms::watch_dpms;
 pub use logind::{run_sleeper, supervise_logind, watch_logind};
+pub use probe::Displays;
 pub use store::load_store;
 
 /// An open daemon session: zenoh peer listening on a Unix socket, with the
@@ -432,24 +433,65 @@ pub async fn serve(
     vendors: Vec<VendorReg>,
     store_path: Option<&Path>,
 ) -> Result<Stack> {
-    serve_stack(socket, site, vendors, store_path, false, None, None).await
+    serve_stack(socket, site, vendors, store_path, Host::default()).await
 }
 
-/// [`serve`], optionally attaching the device watcher's outlet before the
-/// boot dials. With it attached, a local-device TV's dial waits for the
-/// watcher's first report, so only an entry point that then spawns the
-/// watcher ([`run`]) attaches it; the wire tests serve without one and dial
-/// their CEC fakes as before. With `greeter`, the socket's ACL is grounded
-/// as it is bound; without, no ACL is touched.
+/// [`serve`], also running the desktop probe over `displays`: the stack
+/// matches TVs to the connectors under that sysfs root and watches their
+/// DPMS state, as [`run`] does for the real one.
+pub async fn serve_with_displays(
+    socket: &Path,
+    site: &str,
+    vendors: Vec<VendorReg>,
+    store_path: Option<&Path>,
+    displays: Displays,
+) -> Result<Stack> {
+    serve_stack(
+        socket,
+        site,
+        vendors,
+        store_path,
+        Host {
+            displays: Some(displays),
+            ..Host::default()
+        },
+    )
+    .await
+}
+
+/// What a stack takes from the machine it runs on. The default is none of
+/// it, as [`serve`] boots one.
+#[derive(Default)]
+struct Host<'a> {
+    /// Attach the device watcher's outlet before the boot dials. With it
+    /// attached, a local-device TV's dial waits for the watcher's first
+    /// report, so only an entry point that then spawns the watcher
+    /// ([`run`]) attaches it; the wire tests serve without one and dial
+    /// their CEC fakes as before.
+    watch_devices: bool,
+    /// The sleep modes logind grants, for the info reply.
+    sleep: Option<tisvlay_protocol::rpc::SleepSupport>,
+    /// With it, the socket's ACL is grounded as it is bound; without, no
+    /// ACL is touched.
+    greeter: Option<&'a GreeterAccess>,
+    /// With it, the desktop probe runs over these displays.
+    displays: Option<Displays>,
+}
+
+/// [`serve`], with what `host` gives the stack.
 async fn serve_stack(
     socket: &Path,
     site: &str,
     vendors: Vec<VendorReg>,
     store_path: Option<&Path>,
-    watch_devices: bool,
-    sleep: Option<tisvlay_protocol::rpc::SleepSupport>,
-    greeter: Option<&GreeterAccess>,
+    host: Host<'_>,
 ) -> Result<Stack> {
+    let Host {
+        watch_devices,
+        sleep,
+        greeter,
+        displays,
+    } = host;
     let session = open_socket(socket, greeter).await?;
     let connectors: Vec<(&str, Arc<dyn TvConnector>)> = vendors
         .iter()
@@ -488,6 +530,13 @@ async fn serve_stack(
     let (wake_tx, wake_rx) = mpsc::unbounded_channel();
     reactor.set_wake_list(wake_tx);
     tokio::spawn(wakeup::write_lists(wakeup::list_path(socket), wake_rx));
+    // The probe's matches from the store: attached before the boot state
+    // applies, so each stored TV's match is queued before the probe starts.
+    let displays = displays.map(|displays| {
+        let (matches_tx, matches_rx) = mpsc::unbounded_channel();
+        reactor.set_match_outlet(matches_tx);
+        (displays, matches_rx)
+    });
     let devices_rx = watch_devices.then(|| {
         let (devices_tx, devices_rx) = mpsc::unbounded_channel();
         reactor.set_device_monitor(devices_tx);
@@ -579,6 +628,9 @@ async fn serve_stack(
         catalog,
         info,
         reloads.clone(),
+        displays
+            .as_ref()
+            .map(|(displays, _)| displays.sysfs.clone()),
         bridge_ready,
     ));
     // Greeter idle transitions from `tisvlay-greeter` (or any client
@@ -692,6 +744,15 @@ async fn serve_stack(
         .map_err(|_| anyhow!("bridge exited before declaring its queryables"))?;
     let alive = declare_alive(&session, site).await?;
     info!(site, socket = %socket.display(), "bridge serving, liveliness declared");
+    if let Some((displays, stored_matches)) = displays {
+        tokio::spawn(probe::probe_task(
+            session.clone(),
+            site.to_string(),
+            world.clone(),
+            displays,
+            stored_matches,
+        ));
+    }
     let daemon = Daemon { session, alive };
     Ok(Stack {
         daemon,
@@ -726,8 +787,8 @@ pub struct DaemonOptions {
     /// Declarative seed config re-applied each start; ids already in
     /// the store win.
     pub seed: Option<PathBuf>,
-    /// Extra unscoped DPMS watcher (override; probe-matched connectors
-    /// are watched automatically).
+    /// Extra unscoped DPMS watcher, by the connector's stable spelling
+    /// (override; probe-matched connectors are watched automatically).
     pub dpms_connector: Option<String>,
     pub ssdp_port: u16,
     /// Grant the login greeter's group a socket ACL (its dynamic-userdb
@@ -806,9 +867,16 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
         &options.site,
         vendors,
         options.store.as_deref(),
-        true,
-        sleep,
-        Some(&options.greeter),
+        Host {
+            watch_devices: true,
+            sleep,
+            greeter: Some(&options.greeter),
+            displays: Some(Displays {
+                sysfs: PathBuf::from("/sys/class/drm"),
+                probe_period: Duration::from_secs(60),
+                dpms_period: DPMS_PERIOD,
+            }),
+        },
     )
     .await?;
     if options.seat_access {
@@ -841,14 +909,6 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
             .take()
             .expect("run serves with device watching and only it takes the channel, once"),
     );
-    tokio::spawn(probe::probe_task(
-        stack.daemon.session().clone(),
-        options.site.clone(),
-        stack.world.clone(),
-        PathBuf::from("/sys/class/drm"),
-        Duration::from_secs(60),
-        DPMS_PERIOD,
-    ));
     logind::spawn(stack.world.clone());
     if let Some(requests) = stack.take_sleep_requests() {
         logind::spawn_sleeper(requests, stack.world.clone());
@@ -871,6 +931,8 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
                     managed: tv.managed,
                     system_profile: None,
                     primary_input: None,
+                    display_connector: None,
+                    matched_connector: None,
                     config: tv.config,
                 }),
                 reply: None,

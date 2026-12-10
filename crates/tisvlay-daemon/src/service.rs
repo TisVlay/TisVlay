@@ -32,11 +32,13 @@ pub struct Args {
     #[arg(long)]
     seed: Option<PathBuf>,
 
-    /// Watch this DRM connector's DPMS state in addition to the
-    /// EDID-matched ones the daemon watches automatically; its
-    /// transitions dispatch to every eligible TV — the override for
-    /// setups where the EDID match fails (e.g. card1-HDMI-A-1).
-    #[arg(long)]
+    /// Watch this display connector's DPMS state in addition to the ones
+    /// the daemon matches to TVs, spelled as `tisvlay displays` lists it
+    /// (e.g. pci-0000:01:00.0/HDMI-A-1); its transitions dispatch to
+    /// every eligible TV, matched or not. Prefer a TV's display
+    /// connector setting (`tisvlay display-connector`), which scopes a
+    /// connector to its TV and which this flag overrides.
+    #[arg(long, value_parser = display_connector)]
     dpms_connector: Option<String>,
 
     /// SSDP source port for LG discovery — replies return to this port, so
@@ -64,6 +66,16 @@ pub struct Args {
     /// `--seat-access=false` restricts the socket to the group + greeter.
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     seat_access: bool,
+}
+
+/// `--dpms-connector`'s value: a connector in the spelling the setting
+/// takes.
+fn display_connector(value: &str) -> Result<String, String> {
+    if tisvlay_world::is_display_connector(value) {
+        Ok(value.to_string())
+    } else {
+        Err("not a display connector, like pci-0000:01:00.0/HDMI-A-1".to_string())
+    }
 }
 
 fn default_config_path() -> PathBuf {
