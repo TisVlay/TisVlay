@@ -491,20 +491,25 @@ mod tests {
                 .unwrap()
         }
 
-        /// Run the greeter with a fake idle transport; each attach reports
-        /// its timeout and the sender a compositor would feed.
+        /// Run the greeter against this hub.
         fn spawn(&self) -> (tokio::task::JoinHandle<Result<()>>, Attachments) {
-            let (attached, attachments) = mpsc::unbounded_channel();
-            let socket = self.socket.clone();
-            let task = tokio::spawn(async move {
-                run_with_watch(&socket, "test", move |timeout, sender| {
-                    attached.send((timeout, sender)).unwrap();
-                    async { Ok(()) }
-                })
-                .await
-            });
-            (task, attachments)
+            spawn_greeter(&self.socket)
         }
+    }
+
+    /// Run the greeter with a fake idle transport; each attach reports its
+    /// timeout and the sender a compositor would feed.
+    fn spawn_greeter(socket: &Path) -> (tokio::task::JoinHandle<Result<()>>, Attachments) {
+        let (attached, attachments) = mpsc::unbounded_channel();
+        let socket = socket.to_path_buf();
+        let task = tokio::spawn(async move {
+            run_with_watch(&socket, "test", move |timeout, sender| {
+                attached.send((timeout, sender)).unwrap();
+                async { Ok(()) }
+            })
+            .await
+        });
+        (task, attachments)
     }
 
     type Attachments = mpsc::UnboundedReceiver<(u32, mpsc::UnboundedSender<(u32, IdleTransition)>)>;
@@ -680,6 +685,228 @@ mod tests {
         let (timeout_ms, _second) = next_attach(&mut attachments).await;
         assert_eq!(timeout_ms, 7000, "re-registered once the screen resumed");
         task.abort();
+    }
+
+    /// The TV the daemon rig pairs.
+    const HALL: &str = "mock://greeter-hall";
+
+    /// A real daemon serving the mock backend on a temp socket, with a
+    /// store, so a second daemon on the same socket knows the first one's
+    /// TV and greeter timeout.
+    struct DaemonRig {
+        _directory: tempfile::TempDir,
+        socket: PathBuf,
+        store: PathBuf,
+    }
+
+    type TvStates =
+        zenoh_ext::AdvancedSubscriber<zenoh::handlers::FifoChannelHandler<zenoh::sample::Sample>>;
+
+    impl DaemonRig {
+        fn new() -> Self {
+            let directory = tisvlay_test::socket_tempdir();
+            Self {
+                socket: directory.path().join("d.sock"),
+                store: directory.path().join("daemon.toml"),
+                _directory: directory,
+            }
+        }
+
+        /// Start a daemon. With `power`, the TV reports that state from
+        /// its first connection, as one a previous daemon left that way.
+        async fn boot(
+            &self,
+            power: Option<tisvlay_core::PowerState>,
+        ) -> (tisvlay_daemon::Stack, tisvlay_mock::MockHandle) {
+            let (connector, discovery, handle) = tisvlay_mock::new_test_parts();
+            if let Some(power) = power {
+                handle.set_initial_power_state_override(HALL, power);
+            }
+            let stack = tisvlay_daemon::serve(
+                &self.socket,
+                "test",
+                vec![
+                    tisvlay_daemon::VendorReg::new("mock", "Mock", std::sync::Arc::new(connector))
+                        .with_discovery(std::sync::Arc::new(discovery)),
+                ],
+                Some(&self.store),
+            )
+            .await
+            .unwrap();
+            (stack, handle)
+        }
+
+        /// Pair the TV and give the default system profile a greeter
+        /// timeout, then wait for both to reach the store.
+        async fn pair(&self) -> uuid::Uuid {
+            use tisvlay_protocol::endpoint::{manager, profile};
+            let client = self.client().await;
+            let caller = tisvlay_protocol::caller::Caller::new(client, "test");
+            let tv = caller
+                .call::<manager::AddTv>(
+                    &(),
+                    &serde_json::from_value(json!({
+                        "name": "Hall",
+                        "vendor": "mock",
+                        "managed": true,
+                        "config": { "address": HALL },
+                    }))
+                    .unwrap(),
+                )
+                .await
+                .unwrap()
+                .id;
+            caller
+                .call::<profile::Update>(
+                    &(),
+                    &serde_json::from_value(json!({
+                        "id": tisvlay_core::DEFAULT_SYSTEM_PROFILE_UUID,
+                        "body": { "name": "default", "idle_timeout_seconds": 300 },
+                    }))
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            while !std::fs::read_to_string(&self.store).is_ok_and(|stored| {
+                stored.contains(&tv.to_string()) && stored.contains("idle_timeout_seconds = 300")
+            }) {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the store never held the TV and the timeout"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            tv
+        }
+
+        async fn client(&self) -> zenoh::Session {
+            zenoh::open(tisvlay_protocol::bootstrap::client_config(&self.socket).unwrap())
+                .await
+                .unwrap()
+        }
+
+        /// The TVs' state keys, history first, with the session they
+        /// live on.
+        async fn states(&self) -> (zenoh::Session, TvStates) {
+            let client = self.client().await;
+            let states = client
+                .declare_subscriber(keys::tv_all("test"))
+                .history(HistoryConfig::default().detect_late_publishers())
+                .await
+                .unwrap();
+            (client, states)
+        }
+    }
+
+    /// Stop a daemon the way its process ending does to its clients: the
+    /// liveliness token goes and the socket closes.
+    async fn stop(stack: tisvlay_daemon::Stack) {
+        stack.daemon.close().await.unwrap();
+    }
+
+    /// Wait for the TV to report `power`.
+    async fn wait_power(states: &TvStates, tv: uuid::Uuid, power: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let sample = tokio::time::timeout_at(deadline, states.recv_async())
+                .await
+                .unwrap_or_else(|_| panic!("the TV never reported {power}"))
+                .unwrap();
+            let value: serde_json::Value =
+                serde_json::from_slice(&sample.payload().to_bytes()).unwrap_or_default();
+            if keys::parse_tv_path("test", sample.key_expr().as_str())
+                .is_some_and(|(id, path)| id == tv && path == "state/power")
+                && value["state"] == power
+            {
+                return;
+            }
+        }
+    }
+
+    /// An idle login screen on a daemon that has blanked the TV for it: the
+    /// TV, the daemon, the greeter's task and the watch that feeds it.
+    async fn idle_login_screen(
+        rig: &DaemonRig,
+    ) -> (
+        uuid::Uuid,
+        tisvlay_daemon::Stack,
+        tokio::task::JoinHandle<Result<()>>,
+        Attachments,
+        mpsc::UnboundedSender<(u32, IdleTransition)>,
+    ) {
+        let (daemon, _) = rig.boot(None).await;
+        let tv = rig.pair().await;
+        let (_viewer, states) = rig.states().await;
+        let (task, mut attachments) = spawn_greeter(&rig.socket);
+        let (timeout_ms, watch) = next_attach(&mut attachments).await;
+        assert_eq!(timeout_ms, 300_000);
+        wait_power(&states, tv, "active").await;
+        watch.send((0, IdleTransition::Idled)).unwrap();
+        wait_power(&states, tv, "screenoff").await;
+        (tv, daemon, task, attachments, watch)
+    }
+
+    /// A daemon restarting under an idle login screen. The greeter keeps
+    /// running on the same session and the same watch: its link returns by
+    /// itself, the new daemon reads `idle: true` from the publisher's cache
+    /// and sends the TV, still dark from before, its screen-off again, and
+    /// the resume that follows lights it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_daemon_restart_under_an_idle_greeter_blanks_again_and_the_resume_lights() {
+        let rig = DaemonRig::new();
+        let (tv, first, task, mut attachments, watch) = idle_login_screen(&rig).await;
+        stop(first).await;
+
+        let (second, mock) = rig.boot(Some(tisvlay_core::PowerState::ScreenOff)).await;
+        let (_viewer, states) = rig.states().await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while mock.screen_off_call_count(HALL) == 0 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the restarted daemon never acted on the greeter's cached idle"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(mock.screen_on_call_count(HALL), 0);
+
+        watch.send((0, IdleTransition::Resumed)).unwrap();
+        wait_power(&states, tv, "active").await;
+        assert_eq!(mock.screen_off_call_count(HALL), 1);
+        assert!(!task.is_finished(), "the greeter outlives the restart");
+        assert!(
+            attachments.try_recv().is_err(),
+            "the watch that can report the resume is kept"
+        );
+        task.abort();
+        stop(second).await;
+    }
+
+    /// A daemon that goes away under an idle login screen leaves the
+    /// greeter running: neither of its loop's arms fires. A resume said to
+    /// no daemon is kept in the publisher's cache, and the daemon that
+    /// starts later, finding the TV dark, reads it there and lights the TV
+    /// without ever being told the screen was idle.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_resume_said_while_the_daemon_is_away_lights_the_tv_when_one_returns() {
+        let rig = DaemonRig::new();
+        let (tv, first, mut task, _attachments, watch) = idle_login_screen(&rig).await;
+        stop(first).await;
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), &mut task)
+                .await
+                .is_err(),
+            "the greeter keeps running with no daemon"
+        );
+        watch.send((0, IdleTransition::Resumed)).unwrap();
+
+        let (second, mock) = rig.boot(Some(tisvlay_core::PowerState::ScreenOff)).await;
+        let (_viewer, states) = rig.states().await;
+        wait_power(&states, tv, "active").await;
+        assert_eq!(mock.screen_off_call_count(HALL), 0);
+        assert!(!task.is_finished());
+        task.abort();
+        stop(second).await;
     }
 
     #[test]
