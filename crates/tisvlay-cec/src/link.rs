@@ -560,6 +560,13 @@ fn map_cec_err(e: linux_cec::Error) -> Error {
         L::Unsupported => Error::not_supported("CEC operation", Capabilities::empty()),
         L::Timeout => Error::RequestTimeout,
         L::Disconnected => Error::ConnectionClosed,
+        // Nobody at that address acknowledged the frame: the bus's own
+        // word for a TV that isn't there (unplugged, or its HDMI link
+        // down). A connection failure, as a network TV's silence is,
+        // and not a TV that answered and said no.
+        L::TxError(linux_cec::TxError::Nack) => {
+            Error::Connection("no acknowledgement on the CEC bus".into())
+        }
         // Render the underlying error into the message (not just "CEC
         // error") so a stray errno reaches the log. Not also passed as
         // `#[source]` — that would double-render the errno under chain /
@@ -611,6 +618,19 @@ mod map_tests {
                 "errno {raw} should map to PermissionDenied, got {mapped:?}",
             );
         }
+    }
+
+    /// A frame nobody acknowledged is a TV that isn't there, not a
+    /// refusal; other transmit errors stay backend errors.
+    #[test]
+    fn no_acknowledgement_is_a_connection_failure() {
+        let nack = map_cec_err(linux_cec::TxError::Nack.into());
+        assert!(matches!(nack, Error::Connection(_)), "got {nack:?}");
+        let low_drive = map_cec_err(linux_cec::TxError::LowDrive.into());
+        assert!(
+            matches!(low_drive, Error::Backend { .. }),
+            "got {low_drive:?}"
+        );
     }
 
     #[test]

@@ -156,6 +156,7 @@ pub(super) fn apply_backend_events(
                         RetryPromptly,
                         Outage,
                         Parked,
+                        Unanswered,
                     )>();
                 apply_state(&mut commands, entity, state, &mut writes);
                 edges.0.entry(*tv).or_default().connected(state.power_state);
@@ -226,10 +227,10 @@ pub(super) fn apply_backend_events(
                         tracing::info!(%tv, power = ?state.power_state, "the TV didn't act on the wake");
                         let mut e = commands.entity(entity);
                         e.remove::<DesiredInput>();
-                        action_failed(&mut e);
+                        wake_ended(&mut e, WakeEnd::StayedOff);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                     } else {
-                        action_took(&mut commands.entity(entity));
+                        wake_ended(&mut commands.entity(entity), WakeEnd::Landed);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Connected);
                     }
                 }
@@ -411,12 +412,12 @@ pub(super) fn apply_backend_events(
                 let failed = power.is_some_and(wake_failed);
                 if failed {
                     tracing::info!(%tv, "the in-place wake didn't land");
-                    action_failed(&mut e);
+                    wake_ended(&mut e, WakeEnd::StayedOff);
                     publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                 } else if *abandoned {
                     tracing::info!(%tv, "an off interrupted the in-place wake");
                 } else {
-                    action_took(&mut e);
+                    wake_ended(&mut e, WakeEnd::Landed);
                 }
                 if failed || *abandoned {
                     drop_screen_on_intent(&mut e);
@@ -504,9 +505,14 @@ pub(super) fn apply_backend_events(
                 // forgotten prompts for pairing each time).
                 let local = writes.traits.get(entity).is_ok_and(|t| t.0.local_device);
                 let was_in_outage = writes.in_outage.get(entity).is_ok();
-                let unanswered = reason.cause == DialFailureCause::NoAnswer;
+                let no_answer = reason.cause == DialFailureCause::NoAnswer;
                 let (enters_outage, ends_outage) =
-                    outage_change(unanswered, attempts, local, was_in_outage);
+                    outage_change(no_answer, attempts, local, was_in_outage);
+                // A dial the TV turned down is an answer, on any attempt.
+                let refused = reason.cause == DialFailureCause::Refused;
+                if refused {
+                    commands.entity(entity).remove::<Unanswered>();
+                }
                 if enters_outage {
                     tracing::info!(%tv, attempts, "no answer within the dial budget; redialing until the TV is back");
                     // Nothing is held through an outage: a screen request
@@ -543,7 +549,7 @@ pub(super) fn apply_backend_events(
                     // the TV goes on as a plain reconnect, which never powers
                     // it on.
                     if wake_dial {
-                        action_failed(&mut e);
+                        wake_ended(&mut e, WakeEnd::Unanswered);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                         e.insert(PendingConnect {
                             attempts,
@@ -556,11 +562,26 @@ pub(super) fn apply_backend_events(
                             e.remove::<DesiredInput>();
                         }
                     }
+                    // The outage says a network TV can't be reached; a
+                    // device that can't be opened has only this to say it.
+                    if !(enters_outage || was_in_outage) {
+                        e.insert(Unanswered);
+                    }
                     e.insert(RetryAt(clock.0 + retry_delay(attempts)));
                 } else {
                     e.remove::<(PendingConnect, AwaitingDependency)>();
+                    // The budget is spent. Unless the TV turned the dial
+                    // down, nothing answered it.
+                    if !refused {
+                        e.insert(Unanswered);
+                    }
                     if wake_dial {
-                        action_failed(&mut e);
+                        let end = if refused {
+                            WakeEnd::StayedOff
+                        } else {
+                            WakeEnd::Unanswered
+                        };
+                        wake_ended(&mut e, end);
                         publish_power_phase(&mut outbox, &site, tv, payload::PowerPhase::Failed);
                     }
                     tracing::warn!(%tv, attempts, "dialing gave up; `tisvlay reconnect` retries");
@@ -1163,9 +1184,9 @@ pub(super) fn apply_stream(mut reader: MessageReader<InEvent>, mut armed: ResMut
 /// network TV that has spent a whole budget with nothing answering enters
 /// one, and an answer that turns the dial down ends one, since that isn't
 /// the network's doing.
-fn outage_change(unanswered: bool, attempts: u8, local: bool, in_outage: bool) -> (bool, bool) {
-    let enters = unanswered && attempts >= CONNECT_MAX_ATTEMPTS && !local && !in_outage;
-    let ends = in_outage && !unanswered;
+fn outage_change(no_answer: bool, attempts: u8, local: bool, in_outage: bool) -> (bool, bool) {
+    let enters = no_answer && attempts >= CONNECT_MAX_ATTEMPTS && !local && !in_outage;
+    let ends = in_outage && !no_answer;
     (enters, ends)
 }
 
@@ -1270,7 +1291,7 @@ pub(super) fn reconcile_connections(
                         // hours later, on a TV someone is watching.
                         e.remove::<(HeldWake, DesiredInput)>();
                         drop_screen_on_intent(&mut e);
-                        action_failed(&mut e);
+                        wake_ended(&mut e, WakeEnd::Unanswered);
                         publish_power_phase(&mut outbox, &site, &id.0, payload::PowerPhase::Failed);
                     }
                     Some(_) => {}

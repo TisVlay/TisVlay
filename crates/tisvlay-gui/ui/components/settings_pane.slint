@@ -98,8 +98,8 @@ export component SettingsPane inherits Rectangle {
         // `Tray.set-notification(category, enabled)` to the Rust
         // handler that wraps each call in a one-field
         // `NotificationSettingsPatch` for the tray's update rpc.
-        // The category string keys must match `NotificationCategory::key()`
-        // in tisvlay-core; the `slint_notification_keys_match_core` test in
+        // The category string keys must match the SDK's
+        // `NotificationCategory::key()`; the `slint_notification_keys_match_core` test in
         // `tisvlay-gui-app`'s src/lib.rs guards that contract.
         Group {
             title: @tr("NOTIFY ME ABOUT");
@@ -132,6 +132,13 @@ export component SettingsPane inherits Rectangle {
                 checked: Tray.notifications.daemon-offline;
                 enabled: Tray.available;
                 toggled(v) => { Tray.set-notification("daemon_offline", v); }
+            }
+            NotificationRow {
+                label: @tr("TV automation");
+                helper: @tr("Notify when a TV becomes unreachable or unresponsive.");
+                checked: Tray.notifications.tv-automation;
+                enabled: Tray.available;
+                toggled(v) => { Tray.set-notification("tv_automation", v); }
             }
 
             // Bypasses every category's switch, so a person can tell

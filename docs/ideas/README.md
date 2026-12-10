@@ -4,7 +4,7 @@ Deferred-work index. Each entry is a self-contained spec with rationale, path fo
 
 ## Architecture
 
-- [Follow-ups to a TV's automation and its marks (a failed wake as unreachable, a notification for a state, the sidebar's rows scrolling)](automation-followups.md)
+- [Follow-ups to a TV's automation and its marks (the hardware checks still owed, an in-place wake nothing answers, the notification's longer blips, the sidebar's rows scrolling)](automation-followups.md)
 - [Event-driven power-management redesign](event-driven-power-management.md)
 - [Greeter integration generalization (greetd+wlroots, non-NixOS; GDM shipped)](greeter-integration-generalization.md)
 - [TV-side power prevention (manage LG auto-off Luna settings)](tv-side-power-prevention.md)
@@ -25,7 +25,7 @@ Deferred-work index. Each entry is a self-contained spec with rationale, path fo
 - [WoL via raw socket (CAP_NET_RAW)](wol-raw-socket.md)
 - [Polkit gating for multi-user shared workstations](polkit-multi-user.md)
 - [Typed pairing-failure follow-ups (more dial codes, handshake device errors, GUI recovery actions)](typed-failed-reason-payload.md)
-- [Tray notification settings: a partial `tray.toml` doesn't parse (per-field defaults, or document it strict)](notification-subsystem-followups.md)
+- [Tray notification settings: a key `tray.toml` doesn't know is ignored, where a missing switch is refused](notification-subsystem-followups.md)
 - [The tray's serving link opened on the session's token, with no retry loop (from CtrlAssist)](tray-serving-link-without-retry.md)
 - [Shared supervised-task helper (tray link / idle adapter / netlink monitor / seat and logind watches)](supervised-task-helper.md)
 - [Eager remote-state refresh on gated events (world-side DPMS path)](eager-remote-state-refresh.md)

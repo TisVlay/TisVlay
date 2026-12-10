@@ -66,7 +66,8 @@ pub struct Link {
     /// the first dial.
     pub supports_wake: bool,
     /// What a disconnected TV is waiting for, when it's known gone: its
-    /// network route, or the local device its connection runs through
+    /// network (the route to it, or the carrier of the interface that
+    /// route runs over), or the local device its connection runs through
     /// (a USB CEC adapter). `None` while nothing is known missing.
     pub waiting_for: Option<LinkWait>,
 }
@@ -271,11 +272,12 @@ pub enum Automation {
     /// the TV is on another input than its primary.
     Paused,
     /// The next action can't land: an eligible TV waits for its network
-    /// or its device, or dropped its link unannounced and hasn't been
-    /// reached since.
+    /// or its device, dropped its link unannounced and hasn't been
+    /// reached since, or didn't answer a dial at all, a wake's included.
     Unreachable,
-    /// The last action a profile took on the TV didn't take effect. It
-    /// lasts until an action on the TV does.
+    /// The last action a profile took on the TV reached it and didn't
+    /// take effect. It lasts until an action on the TV does, or until a
+    /// wake finds nothing answering, which is [`Self::Unreachable`].
     Unresponsive,
 }
 

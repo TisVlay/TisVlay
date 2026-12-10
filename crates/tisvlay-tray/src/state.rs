@@ -15,6 +15,8 @@ use uuid::Uuid;
 pub struct TvView {
     pub name: String,
     pub connected: bool,
+    /// A dial to the TV is in flight.
+    pub reconnecting: bool,
     /// What a disconnected TV waits for, when that's known missing.
     pub waiting_for: Option<payload::LinkWait>,
     /// Awake, per `PowerState::is_awake` (the GUI's and CLI's rule too):
@@ -52,6 +54,7 @@ impl TvView {
         Self {
             name: tv.name.clone(),
             connected: tv.connected,
+            reconnecting: tv.reconnecting,
             waiting_for: tv.waiting_for,
             is_on: tv.power_state.is_awake(),
             is_screen_on: tv.is_screen_on,

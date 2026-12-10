@@ -289,3 +289,266 @@ async fn a_persons_failed_action_doesnt_break() {
     })
     .await;
 }
+
+/// Wake the TV as a profile would.
+fn profile_wake(client: &WorldClient, id: Uuid) {
+    client.command(Command::PowerOn {
+        id,
+        restore_input: false,
+        from_profile: true,
+        reply: None,
+    });
+}
+
+/// Let the three dials after `before` fail, each tick ending the backoff
+/// the failure before it set.
+async fn spend_dial_budget(
+    client: &WorldClient,
+    handle: &tisvlay_mock::MockHandle,
+    address: &str,
+    before: usize,
+    t0: Instant,
+) {
+    for n in 1..=3 {
+        wait_for_dials(handle, address, before + n).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        client.tick(t0 + Duration::from_secs(4) * n as u32);
+    }
+}
+
+/// A connected network TV that announces its standby and drops its link.
+async fn tv_in_standby(
+    effects: &mut UnboundedReceiver<WireEffect>,
+    client: &WorldClient,
+    handle: &tisvlay_mock::MockHandle,
+    address: &str,
+) -> Uuid {
+    let id = add_connected_tv(effects, client, address).await;
+    handle.inject_power_state(address, tisvlay_core::PowerState::Standby);
+    collect_until(effects, |e| {
+        is_publish_on(e, "/state/power").is_some_and(|p| p["state"] == "standby")
+    })
+    .await;
+    handle.cut_link(address);
+    collect_until(effects, |e| link_connected(e, false)).await;
+    id
+}
+
+/// A local-device TV that isn't on its bus: its first dials go unanswered.
+fn absent_local_tv(client: &WorldClient, handle: &tisvlay_mock::MockHandle, address: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    let mut config = mock_config(address);
+    config.insert("local_device", "/dev/cec-absent");
+    handle.set_unreachable(address, true);
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(id, "Den", config)),
+        reply: None,
+    });
+    id
+}
+
+/// A profile's wake that nothing answers, as for a TV unplugged from the
+/// wall, leaves the TV unreachable and never unresponsive: it wasn't there
+/// to comply. It is automated again once a dial lands.
+#[tokio::test]
+async fn a_wake_nothing_answers_leaves_the_tv_unreachable() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let address = "mock://unplugged";
+    let id = tv_in_standby(&mut effects, &client, &handle, address).await;
+    handle.set_unreachable(address, true);
+    let t0 = Instant::now();
+    client.tick(t0);
+    profile_wake(&client, id);
+    spend_dial_budget(&client, &handle, address, 1, t0).await;
+    let seen = collect_until(&mut effects, |e| shows(e, "unreachable")).await;
+    assert!(
+        seen.iter().any(|e| phase_published(e, "failed")),
+        "the wake reports failed: {seen:#?}"
+    );
+    assert!(
+        !seen.iter().any(|e| shows(e, "unresponsive")),
+        "nothing answered, so nothing failed to comply: {seen:#?}"
+    );
+    assert_quiet(&mut effects, Duration::from_millis(300), |e| {
+        shows(e, "unresponsive")
+    })
+    .await;
+
+    handle.set_unreachable(address, false);
+    client.tick(t0 + Duration::from_secs(600));
+    wait_automation(&mut effects, "automated").await;
+}
+
+/// A wake the TV answers and stays off through is the TV not complying.
+#[tokio::test]
+async fn a_wake_the_tv_answers_and_ignores_is_unresponsive() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let address = "mock://stays-off";
+    let id = tv_in_standby(&mut effects, &client, &handle, address).await;
+    handle.set_initial_power_state_override(address, tisvlay_core::PowerState::Standby);
+    profile_wake(&client, id);
+    wait_automation(&mut effects, "unresponsive").await;
+}
+
+/// A wake whose dial the TV turns down got an answer too.
+#[tokio::test]
+async fn a_wake_the_tv_turns_down_is_unresponsive() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let address = "mock://turns-down";
+    let id = tv_in_standby(&mut effects, &client, &handle, address).await;
+    handle.set_key_rejected(address, true);
+    let t0 = Instant::now();
+    client.tick(t0);
+    profile_wake(&client, id);
+    spend_dial_budget(&client, &handle, address, 1, t0).await;
+    let seen = collect_until(&mut effects, |e| shows(e, "unresponsive")).await;
+    assert!(
+        !seen.iter().any(|e| shows(e, "unreachable")),
+        "the TV answered: {seen:#?}"
+    );
+}
+
+/// What was last known of the TV wins: unresponsive after a blank that
+/// didn't take, it is unreachable once a wake finds nothing answering.
+#[tokio::test]
+async fn an_unanswered_wake_replaces_unresponsive() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let address = "mock://then-unplugged";
+    let id = add_connected_tv(&mut effects, &client, address).await;
+    handle.set_screen_off_noop(address, true);
+    a_blank_that_doesnt_take(&mut effects, &client, id, true, Instant::now()).await;
+    wait_automation(&mut effects, "unresponsive").await;
+
+    handle.inject_power_state(address, tisvlay_core::PowerState::Standby);
+    handle.cut_link(address);
+    collect_until(&mut effects, |e| link_connected(e, false)).await;
+    handle.set_unreachable(address, true);
+    let t0 = Instant::now() + Duration::from_secs(10);
+    client.tick(t0);
+    profile_wake(&client, id);
+    spend_dial_budget(&client, &handle, address, 1, t0).await;
+    wait_automation(&mut effects, "unreachable").await;
+}
+
+/// A local-device TV has no outage to say it: one that isn't on its bus
+/// spends its dial budget, then nothing dials, and it is unreachable all
+/// the same. A wake that goes unanswered leaves it so, a person's or a
+/// profile's, and a dial that lands ends it.
+#[tokio::test]
+async fn a_local_device_tv_nothing_answers_is_unreachable() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let address = "mock://off-the-bus";
+    let t0 = Instant::now();
+    client.tick(t0);
+    let id = absent_local_tv(&client, &handle, address);
+    spend_dial_budget(&client, &handle, address, 0, t0).await;
+    wait_automation(&mut effects, "unreachable").await;
+
+    // Nothing dials it meanwhile.
+    client.tick(t0 + Duration::from_secs(600));
+    settle(&mut effects, &client, 40).await;
+    assert_eq!(handle.connect_call_count(address), 3);
+
+    let t1 = t0 + Duration::from_secs(700);
+    client.tick(t1);
+    profile_wake(&client, id);
+    spend_dial_budget(&client, &handle, address, 3, t1).await;
+    let seen = collect_until(&mut effects, |e| phase_published(e, "failed")).await;
+    assert!(
+        !seen.iter().any(|e| shows(e, "unresponsive")),
+        "the wake found nobody: {seen:#?}"
+    );
+    assert_quiet(&mut effects, Duration::from_millis(300), |e| {
+        shows(e, "unresponsive") || shows(e, "automated")
+    })
+    .await;
+
+    handle.set_unreachable(address, false);
+    client.command(Command::Reconnect { id, reply: None });
+    wait_automation(&mut effects, "automated").await;
+}
+
+/// A dial the TV turns down is an answer: the TV is no longer one nothing
+/// answers for.
+#[tokio::test]
+async fn an_answer_that_refuses_ends_unanswered() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let address = "mock://back-and-refusing";
+    let t0 = Instant::now();
+    client.tick(t0);
+    let id = absent_local_tv(&client, &handle, address);
+    spend_dial_budget(&client, &handle, address, 0, t0).await;
+    wait_automation(&mut effects, "unreachable").await;
+
+    handle.set_unreachable(address, false);
+    handle.set_key_rejected(address, true);
+    client.command(Command::Reconnect { id, reply: None });
+    wait_automation(&mut effects, "automated").await;
+}
+
+/// A profile's screen-on that rides a wake nothing answers dies with it,
+/// observably, and isn't the TV failing to comply.
+#[tokio::test]
+async fn a_screen_on_riding_an_unanswered_wake_isnt_unresponsive() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let address = "mock://dark-and-gone";
+    let t0 = Instant::now();
+    client.tick(t0);
+    let id = absent_local_tv(&client, &handle, address);
+    spend_dial_budget(&client, &handle, address, 0, t0).await;
+    wait_automation(&mut effects, "unreachable").await;
+
+    let t1 = t0 + Duration::from_secs(100);
+    client.tick(t1);
+    client.command(Command::SetScreen {
+        id,
+        on: true,
+        restore_input: false,
+        from_profile: true,
+        reply: None,
+    });
+    spend_dial_budget(&client, &handle, address, 3, t1).await;
+    let seen = collect_until(&mut effects, |e| {
+        is_publish_on(e, "event/dispatch-failed").is_some()
+    })
+    .await;
+    assert!(
+        !seen.iter().any(|e| shows(e, "unresponsive")),
+        "nobody was there to light the screen: {seen:#?}"
+    );
+    assert_quiet(&mut effects, Duration::from_millis(300), |e| {
+        shows(e, "unresponsive")
+    })
+    .await;
+}
+
+/// A TV parked because its interface lost carrier waits for the network,
+/// as one whose route went does, though the route is still in the table.
+#[tokio::test]
+async fn a_tv_parked_by_a_carrier_loss_waits_for_the_network() {
+    let (mut effects, client, _handle) = spawn_reactor();
+    let id = add_connected_tv(&mut effects, &client, "mock://cable-out").await;
+    client.send(InEvent::RouteResolved {
+        tv: id,
+        interface: Some("eth0".into()),
+    });
+    settle(&mut effects, &client, 20).await;
+    client.send(InEvent::Carrier {
+        interface: "eth0".into(),
+        up: false,
+    });
+    collect_until(&mut effects, |e| {
+        is_publish_on(e, "/state/link")
+            .is_some_and(|p| p["connected"] == false && p["waiting_for"] == "network")
+    })
+    .await;
+    client.send(InEvent::Carrier {
+        interface: "eth0".into(),
+        up: true,
+    });
+    collect_until(&mut effects, |e| {
+        is_publish_on(e, "/state/link")
+            .is_some_and(|p| p["connected"] == true && p["waiting_for"].is_null())
+    })
+    .await;
+}

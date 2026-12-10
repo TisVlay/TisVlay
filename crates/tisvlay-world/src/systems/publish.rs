@@ -23,22 +23,23 @@ pub(super) fn derive_stream_armed(
 /// its way to it: managed and on another input, it is paused.
 ///
 /// A TV can't be reached while it waits for its network or its device,
-/// and through an outage: its link dropped unannounced, so it may well be
-/// on, and until a dial lands an off is refused and nothing else arrives.
+/// through an outage (its link dropped unannounced, so it may well be on,
+/// and until a dial lands an off is refused and nothing else arrives), and
+/// after a dial budget nothing answered (`out_of_reach` is either).
 /// A TV that went to standby and dropped its link as network TVs do is
 /// neither: a wake reaches it.
 fn automation(
     meta: &payload::Meta,
     link: Option<&payload::Link>,
     unresponsive: bool,
-    in_outage: bool,
+    out_of_reach: bool,
 ) -> payload::Automation {
     let waiting = link.is_some_and(|link| link.waiting_for.is_some());
     if !meta.managed {
         payload::Automation::Unmanaged
     } else if unresponsive {
         payload::Automation::Unresponsive
-    } else if meta.eligible && (waiting || in_outage) {
+    } else if meta.eligible && (waiting || out_of_reach) {
         payload::Automation::Unreachable
     } else if meta.stream_armed || !meta.eligible {
         payload::Automation::Paused
@@ -59,10 +60,16 @@ pub(super) fn derive_automation(
         Option<&State<payload::Link>>,
         Has<Unresponsive>,
         Has<Outage>,
+        Has<Unanswered>,
     )>,
 ) {
-    for (mut meta, link, unresponsive, in_outage) in &mut q {
-        let now = automation(&meta, link.map(|link| &link.0), unresponsive, in_outage);
+    for (mut meta, link, unresponsive, in_outage, unanswered) in &mut q {
+        let now = automation(
+            &meta,
+            link.map(|link| &link.0),
+            unresponsive,
+            in_outage || unanswered,
+        );
         if meta.automation != now {
             meta.automation = now;
         }
@@ -171,7 +178,9 @@ pub(super) fn publish_greeter_timeout(
 /// `ConnectionHandle` exists, reconnecting ⇔ a dial is in flight, and a
 /// disconnected TV's `waiting_for` names the dependency known gone. That
 /// reads the facts themselves, not the dial gate's deferral marker, so a
-/// parked TV with no dial pending still says what it waits for.
+/// parked TV with no dial pending still says what it waits for. A TV
+/// parked with neither fact against it was parked by its interface losing
+/// carrier, with the route still in the table: it waits for the network.
 /// `set_if_neq` gates change detection, so publishes fire only on real
 /// transitions.
 #[expect(
@@ -185,14 +194,15 @@ pub(super) fn derive_link_state(
         Has<Reconnecting>,
         Option<&MonitoredInterface>,
         Option<&DeviceAvailable>,
+        Has<Parked>,
     )>,
 ) {
-    for (mut link, connected, reconnecting, monitored, device) in &mut q {
+    for (mut link, connected, reconnecting, monitored, device, parked) in &mut q {
         let waiting_for = if connected {
             None
         } else if matches!(device, Some(DeviceAvailable(false))) {
             Some(payload::LinkWait::Device)
-        } else if matches!(monitored, Some(MonitoredInterface(None))) {
+        } else if matches!(monitored, Some(MonitoredInterface(None))) || parked {
             Some(payload::LinkWait::Network)
         } else {
             None

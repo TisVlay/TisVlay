@@ -156,9 +156,9 @@ pub struct SetScreen {
     /// once the action completes. Manual clients leave it false.
     #[serde(default)]
     pub restore_input: bool,
-    /// A profile asked, not a person: if the action doesn't take effect,
-    /// the TV's automation says so (`payload::Automation::Unresponsive`). Manual
-    /// clients leave it false.
+    /// A profile asked, not a person: if the action reaches the TV and
+    /// doesn't take effect, the TV's automation says so
+    /// (`payload::Automation::Unresponsive`). Manual clients leave it false.
     #[serde(default)]
     pub from_profile: bool,
 }
@@ -340,6 +340,9 @@ pub struct NotificationSettings {
     pub tv_wake: bool,
     /// Toast when the daemon goes offline or comes back.
     pub daemon_offline: bool,
+    /// Toast when a TV's automation becomes unreachable or unresponsive
+    /// (`payload::Automation`).
+    pub tv_automation: bool,
 }
 
 impl Default for NotificationSettings {
@@ -350,6 +353,7 @@ impl Default for NotificationSettings {
             tv_pairing: true,
             tv_wake: true,
             daemon_offline: true,
+            tv_automation: true,
         }
     }
 }
@@ -363,6 +367,7 @@ impl NotificationSettings {
             tv_pairing: patch.tv_pairing.unwrap_or(self.tv_pairing),
             tv_wake: patch.tv_wake.unwrap_or(self.tv_wake),
             daemon_offline: patch.daemon_offline.unwrap_or(self.daemon_offline),
+            tv_automation: patch.tv_automation.unwrap_or(self.tv_automation),
         }
     }
 }
@@ -382,6 +387,9 @@ pub struct NotificationSettingsPatch {
     /// See [`NotificationSettings::daemon_offline`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daemon_offline: Option<bool>,
+    /// See [`NotificationSettings::tv_automation`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tv_automation: Option<bool>,
 }
 
 /// Reply to an rpc that only acknowledges: `{}` on the wire.
