@@ -954,10 +954,10 @@ async fn status_says_when_access_to_the_socket_is_missing() {
     );
 }
 
-/// A live daemon's object has no reason, and a socket that answers with
+/// A healthy daemon's object has no reason, and a socket that answers with
 /// no daemon announcing itself for the site says so.
 #[tokio::test(flavor = "multi_thread")]
-async fn status_json_gives_a_reason_only_for_a_daemon_that_is_not_alive() {
+async fn status_json_gives_a_healthy_daemon_no_reason_and_a_missing_token_one() {
     let rig = CliDaemon::start().await;
     let report = rig.json(&["status"]).await;
     assert_eq!(report["alive"], true, "{report}");
@@ -1022,6 +1022,47 @@ async fn status_reports_a_socket_path_that_is_not_utf8_as_json_too() {
     assert!(said.contains("isn't valid UTF-8"), "{said}");
 }
 
+/// A daemon that announces itself and doesn't say its release isn't a
+/// healthy one: `--json status` names that as the reason and exits 1, and
+/// the plain form fails saying so.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_fails_for_a_live_daemon_whose_release_cannot_be_read() {
+    use tisvlay_protocol::keys;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let daemon = zenoh::open(tisvlay_protocol::bootstrap::peer_config(&socket).unwrap())
+        .await
+        .unwrap();
+    let _alive = daemon
+        .liveliness()
+        .declare_token(keys::daemon_alive("test"))
+        .await
+        .unwrap();
+    let queryable = daemon
+        .declare_queryable(keys::manager_rpc_wild("test"))
+        .await
+        .unwrap();
+    tokio::spawn(async move {
+        while let Ok(query) = queryable.recv_async().await {
+            let key = query.key_expr().clone();
+            let _ = query.reply(key, "not a release").await;
+        }
+    });
+
+    let output = status_at(&socket, true).await;
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["alive"], true, "{report}");
+    assert_eq!(report["release"], Value::Null, "{report}");
+    assert_eq!(report["compatible"], Value::Null, "{report}");
+    assert_eq!(report["reason"], "no-release", "{report}");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+
+    let output = status_at(&socket, false).await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("didn't say its release"), "{said}");
+}
 #[tokio::test(flavor = "multi_thread")]
 async fn reload_reports_service_failures_and_absent_services() {
     let rig = CliDaemon::start().await;
