@@ -1293,6 +1293,7 @@ mod orchestration_tests {
             handle.clone(),
             Reconcilers::new(),
             notifier,
+            Default::default(),
         ));
         wait_for_tray(&handle, |tray| {
             tray.view.daemon_alive && tray.view.daemon_hydrated
@@ -1639,7 +1640,9 @@ mod orchestration_tests {
         let said = tokio::time::timeout(Duration::from_secs(10), async {
             let mut said = Vec::new();
             while said.len() < 2 {
-                said.push(notifications.recv().await.unwrap().summary);
+                if let notify::Emit::Show(toast) = notifications.recv().await.unwrap() {
+                    said.push(toast.summary);
+                }
             }
             said
         })
