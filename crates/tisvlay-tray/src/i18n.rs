@@ -146,10 +146,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// Everything a tray with these TVs shows: title, tooltip and menu.
+    /// Everything a tray with these TVs shows once it has taken a view:
+    /// title, tooltip and menu.
     fn shown_by(tvs: Vec<TvView>, alive: bool, mismatch: Option<&str>, shown: &mut Vec<String>) {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut tray = TvTray::new(tx, Arc::new(AtomicBool::new(false)));
+        tray.heard = true;
         tray.view.daemon_alive = alive;
         tray.view.daemon_mismatch = mismatch.map(str::to_owned);
         let custom = Uuid::from_u128(7);

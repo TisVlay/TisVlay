@@ -1298,7 +1298,7 @@ mod tests {
         tray.heard = true;
         assert_eq!(tray.title(), "TisVlay [daemon offline]");
         assert_eq!(tray.status(), ksni::Status::Active);
-        assert_eq!(tray.tool_tip().description, "Daemon not available");
+        assert_eq!(tray.tool_tip().description, "Daemon unavailable");
         let menu = tray.menu();
         assert!(matches!(
             menu.first(),
