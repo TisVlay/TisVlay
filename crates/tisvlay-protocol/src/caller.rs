@@ -143,11 +143,14 @@ impl Caller {
     }
 
     /// One rpc, one reply per finding, collected until `R::window`
-    /// closes. A service still holding the query then is no failure:
-    /// the window's end closes the collection with the findings that
-    /// arrived, so a slow or hung service reads as a short or empty
-    /// list. Consolidation is off so same-key replies survive; zero
-    /// replies is a legitimate empty result, never re-issued. The
+    /// closes or the service finishes the query. A service still
+    /// holding the query at the window's end is no failure once it has
+    /// sent a finding: the collection closes with the findings that
+    /// arrived, so a slow service reads as a short list. One that sent
+    /// nothing by then fails as [`RpcError::Timeout`], so a hung service
+    /// never reads as an empty result. A service that finishes the
+    /// query with no finding gives the legitimate empty list, never
+    /// re-issued. Consolidation is off so same-key replies survive. The
     /// querier is declared per call since its timeout is the window.
     pub async fn call_many<R: Streaming>(
         &self,
@@ -174,8 +177,11 @@ impl Caller {
             match reply_bytes(&key, reply) {
                 Ok(bytes) => out.push(decode(&key, &bytes)?),
                 // Zenoh ends a query whose window ran out with its
-                // timeout reply, after every reply the service sent.
-                Err(RpcError::Timeout { .. }) => break,
+                // timeout reply, after every reply the service sent. A
+                // service that finished the query closes the channel
+                // with no such reply, so an empty collection here is a
+                // service that said nothing at all.
+                Err(RpcError::Timeout { .. }) if !out.is_empty() => break,
                 Err(error) => return Err(error),
             }
         }
@@ -319,7 +325,7 @@ fn reply_bytes(key: &str, reply: zenoh::query::Reply) -> Result<Vec<u8>, RpcErro
 mod tests {
     use std::time::Duration;
 
-    use super::Caller;
+    use super::{Caller, RpcError};
     use crate::bootstrap;
     use crate::endpoint::{Rpc, Streaming};
 
@@ -342,10 +348,19 @@ mod tests {
         }
     }
 
-    /// A service that sent a finding and still holds the query when the
-    /// window closes costs the caller nothing it already has.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_window_that_closes_on_an_open_query_keeps_what_arrived() {
+    /// What the probe service does with each query.
+    #[derive(Clone, Copy)]
+    enum Service {
+        /// Sends one finding, then holds the query open past its window.
+        SendsThenHolds,
+        /// Holds the query open past its window, sending nothing.
+        Holds,
+        /// Finishes the query at once with no finding.
+        Finishes,
+    }
+
+    /// A caller for the probe site, with the directory of its socket.
+    async fn probe(service: Service) -> (Caller, tempfile::TempDir) {
         // Under /tmp, for the same reason as bootstrap's socket test.
         let dir = tempfile::Builder::new()
             .prefix("tv")
@@ -360,23 +375,61 @@ mod tests {
             .await
             .unwrap();
         tokio::spawn(async move {
-            // Kept, so each query stays open past its window.
+            // The session serves for as long as the task runs, and a
+            // query kept here stays open past its window.
+            let _server = server;
             let mut open = Vec::new();
             while let Ok(query) = queryable.recv_async().await {
-                let finding = serde_json::to_vec("first").unwrap();
-                query
-                    .reply(query.key_expr().clone(), finding)
-                    .await
-                    .unwrap();
-                open.push(query);
+                match service {
+                    Service::SendsThenHolds => {
+                        let finding = serde_json::to_vec("first").unwrap();
+                        query
+                            .reply(query.key_expr().clone(), finding)
+                            .await
+                            .unwrap();
+                        open.push(query);
+                    }
+                    Service::Holds => open.push(query),
+                    Service::Finishes => drop(query),
+                }
             }
         });
 
         let client = zenoh::open(bootstrap::client_config(&socket).unwrap())
             .await
             .unwrap();
-        let caller = Caller::new(client, "t");
+        (Caller::new(client, "t"), dir)
+    }
+
+    /// A service that sent a finding and still holds the query when the
+    /// window closes costs the caller nothing it already has.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_that_closes_on_an_open_query_keeps_what_arrived() {
+        let (caller, _dir) = probe(Service::SendsThenHolds).await;
         let found = caller.call_many::<Findings>(&(), &()).await.unwrap();
         assert_eq!(found, ["first"]);
+    }
+
+    /// A service that holds the query and says nothing is a failed call,
+    /// not a scan that found nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_that_closes_with_no_reply_is_a_timeout() {
+        let (caller, _dir) = probe(Service::Holds).await;
+        let error = caller.call_many::<Findings>(&(), &()).await.unwrap_err();
+        assert!(matches!(error, RpcError::Timeout { .. }), "{error:?}");
+    }
+
+    /// A service that finishes the query with no finding has answered:
+    /// the result is the empty list, and it comes before the window
+    /// closes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_query_finished_with_no_finding_is_an_empty_result() {
+        let (caller, _dir) = probe(Service::Finishes).await;
+        let window = Findings::window(&());
+        let found = tokio::time::timeout(window, caller.call_many::<Findings>(&(), &()))
+            .await
+            .expect("a finished query ends the call before its window does")
+            .unwrap();
+        assert!(found.is_empty(), "{found:?}");
     }
 }

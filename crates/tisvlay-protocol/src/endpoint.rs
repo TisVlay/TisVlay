@@ -39,8 +39,8 @@ pub trait Unary: Rpc {
     const REISSUE: bool;
 }
 
-/// An rpc answered by one reply per finding, collected until the window
-/// closes.
+/// An rpc answered by one reply per finding, collected until the service
+/// finishes the query or the window closes.
 pub trait Streaming: Rpc {
     /// How long to collect replies for this request.
     fn window(request: &Self::Request) -> Duration;

@@ -141,7 +141,9 @@ Stream every data key: history first, then live samples
 
 ## `tisvlay discover`
 
-Scan for TVs: a bounded window, or with `--watch` until ctrl-c
+Scan for TVs: a bounded window, or with `--watch` until ctrl-c.
+
+A bounded scan prints the TVs the daemon found, or `nothing found` when it finished with none. A daemon that sends nothing for the whole window fails the command as timed out.
 
 **Usage:** `tisvlay discover [OPTIONS]`
 

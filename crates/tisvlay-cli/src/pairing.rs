@@ -106,6 +106,8 @@ fn write_finding(tv: &Value, json_out: bool) -> io::Result<()> {
 }
 
 /// A bounded scan. With no `timeout`, the daemon applies its own window.
+/// A scan the daemon finished with no finding prints `nothing found`; a
+/// daemon that sent nothing for the whole window fails the call.
 pub(crate) async fn discover(
     caller: &Caller,
     vendor: Option<String>,
