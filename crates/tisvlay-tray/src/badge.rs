@@ -8,9 +8,10 @@
 //! own is drawn by the desktop from its vector, as sharp as any icon.
 //!
 //! The display alone is written the same way, for when there is no state to
-//! say. Named in the theme, it is the file a desktop picks for its
-//! panel's size, and Breeze's small one is a line drawing where the one
-//! the states are drawn into is in color.
+//! say, and for a state whose own icon couldn't be made. Named in the
+//! theme, it is the file a desktop picks for its panel's size, and
+//! Breeze's small one is a line drawing where the one the states are
+//! drawn into is in color.
 //!
 //! The joining and the recoloring are `tisvlay_icons::compose`'s, and
 //! the glyph and the color for each state of a TV's automation
@@ -247,8 +248,8 @@ impl Icons {
     /// Composes an icon for each badge from the desktop theme's files
     /// into `dir`, which is made if it isn't there, for this user alone.
     /// A badge whose glyph the theme hasn't, or whose file can't be
-    /// joined or written, is left out, and the tray shows the plain display
-    /// for it.
+    /// joined or written, is left out, and the tray shows the display
+    /// alone for it, as made here beside them.
     ///
     /// A theme with the display in symbolic form alone gets none: a desktop
     /// draws that in its panel's own color, light on a dark panel, and
@@ -262,7 +263,7 @@ impl Icons {
             if symbolic {
                 debug!(
                     display = %path.display(),
-                    "the theme has the display in symbolic form alone, so the tray's icon is the plain display in every state"
+                    "the theme has the display in symbolic form alone, so the tray's icon is the theme's own display in every state"
                 );
             }
             !symbolic
@@ -279,7 +280,7 @@ impl Icons {
     }
 
     /// As [`make`](Self::make), from the display's file and each glyph's.
-    fn from(
+    pub(crate) fn from(
         dir: &Path,
         display: Option<&Path>,
         outline: Option<&Path>,
@@ -326,7 +327,7 @@ impl Icons {
         // desktop picks the file for its panel's size, which in Breeze
         // is a line drawing where the one the states are drawn into is
         // in color, and the icon would change its looks with the
-        // automation.
+        // automation, or in a state whose icon wasn't made.
         let mut made = BTreeSet::new();
         let mut keep = |name: &'static str, svg: Option<String>| {
             if write(name, svg) {

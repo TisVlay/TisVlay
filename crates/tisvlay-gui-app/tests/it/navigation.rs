@@ -2094,6 +2094,40 @@ fn a_pane_scrolls_to_keep_a_margin_around_the_focused_stop() {
     );
 }
 
+/// Walking one TV's detail by keys scrolls that detail alone. Every TV
+/// has a detail at the same place, one of them shown: another's is at
+/// its top when it is next shown.
+#[test]
+fn walking_a_detail_by_keys_scrolls_no_other_tvs() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-1", "tv-2"]);
+    bind_key_router(&app);
+    // Short enough that a detail scrolls.
+    app.window().set_size(slint::LogicalSize::new(900.0, 420.0));
+    // Where a TV's Power row is once that TV is the one shown, if the
+    // row is in view at all.
+    let power_of = |index: i32| {
+        app.set_selected_tv_index(index);
+        settle();
+        find_by_accessible_id(&app, &format!("tv-detail-tv-{}-power", index + 1))
+            .map(|power| power.absolute_position().y)
+    };
+    let (first_at, second_at) = (power_of(0), power_of(1));
+    assert!(first_at.is_some() && second_at.is_some());
+    app.set_selected_tv_index(0);
+    settle();
+    assert!(tab_to(&app, "tv-detail-tv-1-power"));
+    for _ in 0..12 {
+        press(&app, Key::DownArrow);
+    }
+    assert_ne!(
+        power_of(0),
+        first_at,
+        "the walk scrolled the detail it was in"
+    );
+    assert_eq!(power_of(1), second_at);
+}
+
 /// Boot the TVs pane with one TV selected and a system profile, tall,
 /// and walk into the detail's Managed row.
 fn boot_on_managed_row() -> AppWindow {

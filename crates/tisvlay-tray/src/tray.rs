@@ -144,8 +144,9 @@ impl TvTray {
     }
 
     /// Make the icon with each mark in it from the desktop's theme, into
-    /// `dir`. Until this is called, or where the theme hasn't what it
-    /// takes, the icon is the theme's display in every state.
+    /// `dir`, and the display alone. A state whose icon couldn't be made
+    /// is shown by the display alone. Until this is called, or where
+    /// that couldn't be made either, the icon is the theme's own display.
     pub fn compose_icons(&mut self, dir: &std::path::Path) {
         self.icons = Icons::make(dir);
     }
@@ -275,13 +276,16 @@ impl Tray for TvTray {
         }
     }
 
-    /// The display with the mark for what there is to say, where it was
-    /// made, and the theme's own display otherwise.
+    /// The display with the mark for what there is to say, where that
+    /// icon was made. With nothing to say, or for a state whose icon
+    /// wasn't made, the display alone as it was made beside them, which
+    /// looks as the display in the others does. The theme's own display
+    /// only where that wasn't made either.
     fn icon_name(&self) -> String {
-        let made = match self.badge() {
-            Some(badge) => self.icons.name(badge),
-            None => self.icons.plain(),
-        };
+        let made = self
+            .badge()
+            .and_then(|badge| self.icons.name(badge))
+            .or_else(|| self.icons.plain());
         made.map_or_else(
             || themed(&["video-display"], Variant::Color),
             ToString::to_string,
@@ -1400,9 +1404,50 @@ mod tests {
         if dir.path().join("tisvlay-paused.svg").exists() {
             assert_eq!(tray.icon_name(), "tisvlay-paused");
             assert_eq!(tray.icon_theme_path(), dir.path().to_string_lossy());
+        } else if dir.path().join("tisvlay-display.svg").exists() {
+            assert_eq!(tray.icon_name(), "tisvlay-display");
+            assert_eq!(tray.icon_theme_path(), dir.path().to_string_lossy());
         } else {
             assert_eq!(tray.icon_name(), themes);
         }
+    }
+
+    /// A state whose icon couldn't be made is shown by the display the
+    /// tray made alone, as no state is, and not by the theme's own: the
+    /// icon keeps its looks as that state comes and goes.
+    #[test]
+    fn a_state_whose_icon_wasnt_made_is_the_display_alone() {
+        const DISPLAY: &[u8] = br##"<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg"><rect width="32" height="16" fill="#888"/></svg>"##;
+        const GLYPH: &[u8] = br##"<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="m2 2v12h4v-12z" fill="#fcfcfc"/></svg>"##;
+        let dir = tempfile::tempdir().unwrap();
+        let (display, glyph) = (dir.path().join("display.svg"), dir.path().join("glyph.svg"));
+        std::fs::write(&display, DISPLAY).unwrap();
+        std::fs::write(&glyph, GLYPH).unwrap();
+        // The theme has the glyph for an automated TV and none for a
+        // paused one.
+        let icons = Icons::from(
+            &dir.path().join("made"),
+            Some(&display),
+            None,
+            |names, _| (names == Badge::Automated.glyph()).then(|| glyph.clone()),
+        );
+
+        let id = Uuid::from_u128(1);
+        let mut tray = tray_with(&[(
+            id,
+            automation_tv("Den", payload::Automation::Automated, false),
+        )]);
+        tray.view.daemon_alive = true;
+        tray.icons = icons;
+        assert_eq!(tray.icon_name(), "tisvlay-automated");
+
+        tray.view.tvs.get_mut(&id).unwrap().automation = payload::Automation::Paused;
+        assert_eq!(tray.badge(), Some(Badge::Paused));
+        assert_eq!(tray.icon_name(), "tisvlay-display");
+
+        tray.view.tvs.get_mut(&id).unwrap().automation = payload::Automation::Unmanaged;
+        assert_eq!(tray.badge(), None);
+        assert_eq!(tray.icon_name(), "tisvlay-display");
     }
 
     /// A TV's row takes its automation's glyph alone, the dimmed one when
