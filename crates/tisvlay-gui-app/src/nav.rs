@@ -9,7 +9,7 @@
 //! (the Profiles "Used by" chip → a TV; a TV's profile pencil → a
 //! profile).
 //!
-//! [`wire`] returns the [`NavHandles`] the rest of the app needs:
+//! [`wire_history`] returns the [`NavHandles`] the rest of the app needs:
 //! `lib.rs`'s two click-throughs record history through `go_*`, and the
 //! winit mouse-button hook replays it through `back` / `forward`. The
 //! `apply` closure here is the only writer of `AppWindow.active-pane`.
