@@ -55,7 +55,7 @@ Small fixes go straight to a PR. Anything that changes a wire key, payload or rp
 ## Before opening a PR
 
 - Run `prek run -a`. CI also checks the minimum Rust version, feature combinations, coverage and the book ([what runs when](/docs/build.md#what-runs-when)). For a docs-only change, `prek run -a --skip build --skip clippy --skip test --skip doc` is enough, plus `just docs-links` if you touched the book.
-- If you changed the CLI or the profile structs (defaults, fields or their doc comments), run `just docs-gen`. If you changed a user-facing GUI string, run `just i18n-extract`. Commit what they regenerate; CI fails on stale generated docs.
+- If you changed the CLI or the profile structs (defaults, fields or their doc comments), run `just docs-gen`. If you changed a user-facing string in the window or the tray, run `just i18n-extract`. Commit what they regenerate. CI fails on stale generated docs and on a tray message missing from its template; a template that is stale in any other way is caught by the `i18n-check` hook, which needs the Nix dev shell's tools.
 - Add tests for what you changed, where it applies. [docs/testing.md](/docs/testing.md) covers the layers and where new tests go.
 
 ## Commits and PRs

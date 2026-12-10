@@ -204,6 +204,11 @@ edidkit = "0.1"
 # System tray (StatusNotifierItem)
 ksni = "0.3"
 
+# Translations, for the tray and the window's Rust side.
+# glibc's own gettext (`gettext-system`): without the feature gettext-sys
+# builds GNU gettext from source and links it statically.
+gettext-rs = { version = "0.8", features = ["gettext-system"] }
+
 # Slint GUI toolkit, shared by tisvlay-gui (the compiled UI) and
 # tisvlay-gui-app (the code driving it). Wayland-only winit backend: the
 # session stack is Wayland-only, and dropping the X11 backend keeps x11rb

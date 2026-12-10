@@ -451,6 +451,14 @@ async fn wire_with_store(store: bool) -> Wire {
 - **Hydration is subscriber-history-only.** The daemon's cached publications replay to late joiners only through an `AdvancedSubscriber` with history enabled (`.history(HistoryConfig::default().detect_late_publishers())`). A plain subscriber sees only live samples; a `get` does not serve the cache.
 - **Deadline-bounded drains, not sleeps.** `recv_until` / `assert_no_sample` helpers time out against a deadline and panic with everything they saw, so a hang produces a diagnosable failure instead of a silent stall.
 
+## The tray's translations
+
+Two tests in [`crates/tisvlay-tray/src/i18n.rs`](../crates/tisvlay-tray/src/i18n.rs), and one rule for every other test:
+
+- **Every string shown is a message in the template.** In the crate's unit tests a thread-local switch makes the tray's `gettext` return its message between `⟦` and `⟧` and remember it. The test renders the title, tooltip, menu and notifications across the states. It fails on a letter outside the brackets that isn't a fixture's name or the brand (a string that bypassed `gettext`), on a message asked for that the committed template lacks (one the extraction can't read, or a stale template), and on a template message nothing showed. A new state or message is added to its fixtures.
+- **A bound catalog translates.** The real lookup, through glibc: the test compiles a catalog with `msgfmt` and reads it in a child process, a second run of itself under `en_US.UTF-8`, so its own process's locale is never set. It needs gettext's `msgfmt` on `PATH` and that locale installed, and fails without them: the dev shell has both, the `ci` job installs them, and the Nix check phase is given a locale archive.
+- **No test sets the locale in its own process.** That is why a test that finds a menu item by its English label passes on any machine ([i18n.md § The tray's domain](i18n.md#the-trays-domain)).
+
 ## Wayland transport testing
 
 `tisvlay-runtime/src/wayland/tests.rs` runs a minimal `wayland-server` display over a Unix socket pair, not the user's compositor. It advertises seat/idle-notifier globals, records requested timeouts and bound versions, and emits real idle/resume events. Tests verify tag forwarding, version caps, missing globals, closed sockets, compositor disconnect, and stopping the watch when its handle drops. The server has its own stop pipe and joins its thread at teardown. Environment-based connection errors run in a deadline-bounded child process with isolated Wayland variables; no test mutates the test runner's environment. Server bindings are dev dependencies only.

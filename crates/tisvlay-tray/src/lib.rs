@@ -3,6 +3,8 @@
 //! service's user keys when its socket exists); every click is an rpc.
 
 mod badge;
+mod copy;
+mod i18n;
 mod news;
 pub mod notify;
 pub mod service;
@@ -16,7 +18,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use ksni::TrayMethods;
 use tisvlay::NotificationCategory;
-use tisvlay_protocol::payload::{self, PairingPhase, StatePayload as _};
+use tisvlay_protocol::payload::{self, StatePayload as _};
 use tisvlay_protocol::{bootstrap, keys};
 use tisvlay_runtime::client::{Coalescer, ReconcilerMap};
 use tokio::sync::mpsc;
@@ -321,28 +323,27 @@ async fn follow_services(
         for (name, connected) in changes {
             // A TV gone is the parted plug the tray's icon has for one
             // that can't be reached.
-            let (summary, icon) = if connected {
-                (
-                    format!("{name} connected"),
-                    icons.notice_icon(Notice::Connected, "video-display"),
-                )
+            let icon = if connected {
+                icons.notice_icon(Notice::Connected, "video-display")
             } else {
-                (
-                    format!("{name} disconnected"),
-                    icons.badge_icon(Badge::Unreachable, "video-display-symbolic"),
-                )
+                icons.badge_icon(Badge::Unreachable, "video-display-symbolic")
             };
-            notifier.notify(NotificationCategory::TvConnection, &summary, "", &icon);
+            notifier.notify(
+                NotificationCategory::TvConnection,
+                &copy::connection(&name, connected),
+                "",
+                &icon,
+            );
         }
         for item in automation_news {
             match item {
                 news::News::Tell { tv, name, state } => {
-                    if let Some((summary, body, badge, fallback)) = automation_notice(state) {
+                    if let Some((summary, body, badge, fallback)) = copy::automation(state, &name) {
                         notifier.notify_in_slot(
                             NotificationCategory::TvAutomation,
                             tv,
-                            &summary.replace("{0}", &name),
-                            body,
+                            &summary,
+                            &body,
                             &icons.badge_icon(badge, fallback),
                         );
                     }
@@ -353,25 +354,24 @@ async fn follow_services(
         if let Some(was) = last_alive
             && was != alive
         {
-            let (summary, icon) = if alive {
-                (
-                    "TisVlay daemon is back online",
-                    icons.notice_icon(Notice::DaemonBack, "video-display"),
-                )
+            let icon = if alive {
+                icons.notice_icon(Notice::DaemonBack, "video-display")
             } else {
-                (
-                    "TisVlay daemon went offline",
-                    icons.badge_icon(Badge::NoDaemon, "dialog-warning"),
-                )
+                icons.badge_icon(Badge::NoDaemon, "dialog-warning")
             };
-            notifier.notify(NotificationCategory::DaemonOffline, summary, "", &icon);
+            notifier.notify(
+                NotificationCategory::DaemonOffline,
+                &copy::daemon(alive),
+                "",
+                &icon,
+            );
         }
         // Once per daemon release this tray can't talk to: the menu keeps
         // saying so until the user logs in again.
         if mismatch.is_some() && mismatch != last_mismatch {
             notifier.notify(
                 NotificationCategory::DaemonOffline,
-                "TisVlay was updated",
+                &copy::updated(),
                 &tray::mismatch_text(mismatch.as_deref().unwrap_or_default()),
                 &icons.notice_icon(Notice::Updated, "dialog-warning"),
             );
@@ -385,32 +385,6 @@ async fn follow_services(
         if watcher.next().await.is_none() {
             return;
         }
-    }
-}
-
-/// What a notification says of a TV whose automation came to want a look:
-/// its summary, with `{0}` for the TV's name, its body, and its icon as a
-/// badge with the theme's icon to fall back on. `None` for the states
-/// nothing is said of.
-fn automation_notice(
-    state: payload::Automation,
-) -> Option<(&'static str, &'static str, Badge, &'static str)> {
-    match state {
-        payload::Automation::Unreachable => Some((
-            "{0} is unreachable",
-            "It isn't answering, so its profiles can't act on it.",
-            Badge::Unreachable,
-            "network-offline",
-        )),
-        payload::Automation::Unresponsive => Some((
-            "{0} is unresponsive",
-            "The last action a profile took on it didn't take effect.",
-            Badge::Unresponsive,
-            "dialog-warning",
-        )),
-        payload::Automation::Unmanaged
-        | payload::Automation::Automated
-        | payload::Automation::Paused => None,
     }
 }
 
@@ -709,7 +683,7 @@ async fn spawn_pairing_toasts(
                         tray.view
                             .tvs
                             .get(&tv)
-                            .map_or_else(|| "TV".into(), |view| view.name.clone())
+                            .map_or_else(copy::unnamed_tv, |view| view.name.clone())
                     })
                 })
                 .await
@@ -717,20 +691,13 @@ async fn spawn_pairing_toasts(
             let Some(name) = name else {
                 continue;
             };
-            match progress.phase {
-                PairingPhase::Complete => notifier.notify(
+            if let Some((summary, notice, icon)) = copy::pairing(progress.phase, &name) {
+                notifier.notify(
                     NotificationCategory::TvPairing,
-                    &format!("{name} paired"),
+                    &summary,
                     &progress.message,
-                    &icons.notice_icon(Notice::Paired, "security-high"),
-                ),
-                PairingPhase::Failed => notifier.notify(
-                    NotificationCategory::TvPairing,
-                    &format!("Pairing {name} failed"),
-                    &progress.message,
-                    &icons.notice_icon(Notice::PairingFailed, "dialog-error"),
-                ),
-                PairingPhase::AwaitingTv | PairingPhase::AwaitingInput => {}
+                    &icons.notice_icon(notice, icon),
+                );
             }
         }
     });
@@ -768,7 +735,7 @@ async fn spawn_power_cycle_toasts(
                         tray.view
                             .tvs
                             .get(&tv)
-                            .map_or_else(|| "TV".into(), |view| view.name.clone())
+                            .map_or_else(copy::unnamed_tv, |view| view.name.clone())
                     })
                 })
                 .await
@@ -776,28 +743,13 @@ async fn spawn_power_cycle_toasts(
             let Some(name) = name else {
                 continue;
             };
-            match progress.phase {
-                payload::PowerPhase::WolSent => notifier.notify(
+            if let Some((summary, notice, icon)) = copy::wake(progress.phase, &name) {
+                notifier.notify(
                     NotificationCategory::TvWake,
-                    &format!("Waking {name}…"),
+                    &summary,
                     "",
-                    &icons.notice_icon(Notice::Waking, "system-run"),
-                ),
-                payload::PowerPhase::Connected => notifier.notify(
-                    NotificationCategory::TvWake,
-                    &format!("{name} is awake"),
-                    "",
-                    &icons.notice_icon(Notice::Awake, "video-display"),
-                ),
-                payload::PowerPhase::Failed => notifier.notify(
-                    NotificationCategory::TvWake,
-                    &format!("Waking {name} failed"),
-                    "",
-                    &icons.notice_icon(Notice::WakeFailed, "dialog-error"),
-                ),
-                payload::PowerPhase::Connecting
-                | payload::PowerPhase::AwaitingNetwork
-                | payload::PowerPhase::AwaitingDevice => {}
+                    &icons.notice_icon(notice, icon),
+                );
             }
         }
     });

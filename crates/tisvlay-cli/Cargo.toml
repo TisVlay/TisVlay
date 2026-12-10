@@ -67,6 +67,10 @@ contents = [
     { src = "packaging/completions/tisvlay.bash", dst = "/usr/share/bash-completion/completions/tisvlay" },
     { src = "packaging/completions/tisvlay.zsh", dst = "/usr/share/zsh/site-functions/_tisvlay" },
     { src = "packaging/completions/tisvlay.fish", dst = "/usr/share/fish/vendor_completions.d/tisvlay.fish" },
+    # The tray's translations, compiled by `just i18n-compile` (a package-*
+    # prerequisite): one catalog per language in the tree, and an empty
+    # directory while there is none.
+    { src = "target/share/locale", dst = "/usr/share/locale", type = "tree" },
 ]
 
 [package.metadata.nfpm.scripts]

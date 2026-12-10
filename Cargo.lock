@@ -6963,6 +6963,7 @@ dependencies = [
  "anyhow",
  "clap",
  "directories",
+ "gettext-rs",
  "ksni",
  "notify-rust",
  "serde",

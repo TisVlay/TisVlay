@@ -5,7 +5,7 @@
 // tell and shouldn't stop the command.
 #![expect(
     unsafe_code,
-    reason = "`service session` must start before any thread exists"
+    reason = "`service session` and `service tray` must start before any thread exists"
 )]
 
 mod attributes;
@@ -79,7 +79,8 @@ fn run_service(service: Service) -> Result<()> {
         // neither completion nor argument parsing spawns a thread, so this
         // is the process's only thread.
         Service::Session(args) => unsafe { tisvlay_session::service::main(args) },
-        Service::Tray(args) => tisvlay_tray::service::main(args),
+        // SAFETY: as for the session: this is the process's only thread.
+        Service::Tray(args) => unsafe { tisvlay_tray::service::main(args) },
         Service::Greeter(args) => tisvlay_greeter::service::main(args),
         Service::Wakeup(args) => tisvlay_daemon::wakeup::main(args),
     }

@@ -1,7 +1,6 @@
 //! ksni `Tray` implementation: renders the view, funnels every click
 //! into `TrayCommand`s over an mpsc — the async processor owns the zenoh
-//! rpcs. Strings are English literals: the tray isn't translated yet
-//! (docs/i18n.md).
+//! rpcs. Every string it shows is a `gettext` message (docs/i18n.md).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +14,7 @@ use tracing::{debug, info};
 use uuid::Uuid;
 
 use crate::badge::{Badge, Icons};
+use crate::i18n::gettext;
 use crate::state::{TvView, View};
 
 /// Resolve `names` to the icon name that exists in the active desktop's
@@ -264,15 +264,18 @@ impl Tray for TvTray {
         let connected = self.view.tvs.values().filter(|tv| tv.connected).count();
         let total = self.view.tvs.len();
         if self.daemon_away() {
-            "TisVlay [daemon offline]".into()
+            gettext("TisVlay [daemon offline]")
         } else if !self.view.daemon_alive {
             "TisVlay".into()
         } else if self.view.daemon_mismatch.is_some() {
-            "TisVlay [version mismatch]".into()
+            gettext("TisVlay [version mismatch]")
         } else if total == 0 {
             "TisVlay".into()
         } else {
-            format!("TisVlay [{connected}/{total}]")
+            // Translators: how many of the TVs are connected, as in "TisVlay [1/2]"
+            gettext("TisVlay [{0}/{1}]")
+                .replace("{0}", &connected.to_string())
+                .replace("{1}", &total.to_string())
         }
     }
 
@@ -311,7 +314,7 @@ impl Tray for TvTray {
         let scroll_tv = self.effective_scroll_tv();
         let scroll_target = self.effective_target();
         let description = if self.daemon_away() {
-            "Daemon not available".into()
+            gettext("Daemon unavailable")
         } else if !self.view.daemon_alive {
             // No view taken yet: nothing to say of the daemon or its TVs.
             String::new()
@@ -324,39 +327,54 @@ impl Tray for TvTray {
                 .map(|(id, tv)| {
                     let active = |t| scroll_tv == Some(*id) && scroll_target == Some(t);
                     let marker = |t| if active(t) { "►" } else { " " };
+                    // The name goes in last: it is the user's own text,
+                    // and may hold anything.
                     let name = match automation_words(tv) {
-                        Some(words) => format!("{} ({words})", tv.name),
+                        // Translators: a TV's name, then how its automation stands, as in "Den (Unreachable)"
+                        Some(words) => gettext("{0} ({1})")
+                            .replace("{1}", &words)
+                            .replace("{0}", &tv.name),
                         None => tv.name.clone(),
                     };
                     // Off as the menu has it: a TV reachable in standby
                     // is connected, and no more on than one that isn't.
                     if !(tv.connected && tv.is_on) {
                         let state = match tv.waiting_for {
-                            Some(payload::LinkWait::Device) => "waiting for its adapter",
-                            Some(payload::LinkWait::Network) => "waiting for the network",
+                            Some(payload::LinkWait::Device) => gettext("waiting for its adapter"),
+                            Some(payload::LinkWait::Network) => gettext("waiting for the network"),
                             // Unreachable with nothing known missing: an
                             // outage, or a dial nothing answered.
                             None if tv.automation == payload::Automation::Unreachable => {
-                                "not answering"
+                                gettext("not answering")
                             }
-                            None => "off",
+                            // Translators: a TV that is powered off
+                            None => gettext("off"),
                         };
                         return format!("{name}\n  {state}");
                     }
                     let volume = tv.volume.map(|v| {
-                        let muted = if tv.muted == Some(true) {
-                            " (muted)"
+                        let level = if tv.muted == Some(true) {
+                            gettext("volume {0} (muted)")
                         } else {
-                            ""
+                            gettext("volume {0}")
                         };
-                        format!("\n{} volume {v}{muted}", marker(ScrollTarget::Volume))
+                        format!(
+                            "\n{} {}",
+                            marker(ScrollTarget::Volume),
+                            level.replace("{0}", &v.to_string())
+                        )
                     });
-                    let backlight = tv
-                        .backlight
-                        .filter(|_| tv.has_backlight)
-                        .map(|b| format!("\n{} backlight {b}", marker(ScrollTarget::Backlight)));
+                    let backlight = tv.backlight.filter(|_| tv.has_backlight).map(|b| {
+                        format!(
+                            "\n{} {}",
+                            marker(ScrollTarget::Backlight),
+                            gettext("backlight {0}").replace("{0}", &b.to_string())
+                        )
+                    });
                     format!(
-                        "{name}:{}{}",
+                        "{}{}{}",
+                        // Translators: a TV's name at the head of its volume and backlight lines
+                        gettext("{0}:").replace("{0}", &name),
                         volume.unwrap_or_default(),
                         backlight.unwrap_or_default()
                     )
@@ -423,12 +441,12 @@ impl Tray for TvTray {
         // Until a view has been taken the menu says nothing of the daemon
         // or its TVs, and is the tray's own items alone.
         if self.daemon_away() {
-            items.push(disabled("Daemon unavailable"));
+            items.push(disabled(&gettext("Daemon unavailable")));
         } else if self.view.daemon_alive {
             if let Some(theirs) = &self.view.daemon_mismatch {
                 items.push(disabled(&mismatch_text(theirs)));
             } else if self.view.tvs.is_empty() {
-                items.push(disabled("No TVs configured"));
+                items.push(disabled(&gettext("No TVs configured")));
             } else {
                 for (id, tv) in &self.view.tvs {
                     items.push(self.tv_submenu(*id, tv));
@@ -441,7 +459,7 @@ impl Tray for TvTray {
         if self.view.daemon_alive && self.view.tvs.values().any(|tv| tv.stream_armed) {
             items.push(MenuItem::Separator);
             items.push(status_line(
-                "Stream active",
+                &gettext("Stream active"),
                 &["network-connect", "network-wired"],
             ));
         }
@@ -458,7 +476,7 @@ impl Tray for TvTray {
             let tx = self.cmd_tx.clone();
             let pending = Arc::clone(&self.open_gui_pending);
             StandardItem {
-                label: "Settings".into(),
+                label: gettext("Settings"),
                 icon_name: themed(
                     &["settings-configure", "configure", "preferences-system"],
                     Variant::Symbolic,
@@ -485,7 +503,7 @@ impl Tray for TvTray {
             items.push(MenuItem::Separator);
             items.push(command_item(
                 &self.cmd_tx,
-                "Quit",
+                &gettext("Quit"),
                 &["application-exit"],
                 || TrayCommand::Quit,
             ));
@@ -507,7 +525,7 @@ impl TvTray {
         // say, with the glyph the icon's mark is drawn from.
         if let (Some(words), Some(badge)) = (automation_words(tv), Badge::of(tv.automation)) {
             submenu.insert(0, MenuItem::Separator);
-            submenu.insert(0, status_line(words, badge.glyph()));
+            submenu.insert(0, status_line(&words, badge.glyph()));
         }
         // The row's icon is the automation's glyph alone, dimmed for a TV
         // that is off, and the display's outline for a TV nothing acts
@@ -541,7 +559,7 @@ impl TvTray {
         let mut items = Vec::new();
         items.push(command_item(
             tx,
-            "Power Off",
+            &gettext("Power Off"),
             &["system-shutdown"],
             move || TrayCommand::PowerOff(id),
         ));
@@ -559,20 +577,20 @@ impl TvTray {
         if tv.has_backlight {
             if let Some(level) = tv.backlight {
                 items.push(status_line(
-                    &format!("Backlight: {level}"),
+                    &gettext("Backlight: {0}").replace("{0}", &level.to_string()),
                     &["high-brightness", "display-brightness"],
                 ));
             }
             items.push(backlight_item(
                 tx,
-                "Backlight Up (+10)",
+                &gettext("Backlight Up (+10)"),
                 &["high-brightness", "display-brightness"],
                 id,
                 move || TrayCommand::ScrollBy(id, ScrollTarget::Backlight, 10),
             ));
             items.push(backlight_item(
                 tx,
-                "Backlight Down (-10)",
+                &gettext("Backlight Down (-10)"),
                 &["low-brightness", "display-brightness"],
                 id,
                 move || TrayCommand::ScrollBy(id, ScrollTarget::Backlight, -10),
@@ -582,14 +600,14 @@ impl TvTray {
             if tv.is_screen_on {
                 items.push(command_item(
                     tx,
-                    "Screen Off",
+                    &gettext("Screen Off"),
                     &["view-hidden", "view-conceal"],
                     move || TrayCommand::ScreenOff(id),
                 ));
             } else {
                 items.push(command_item(
                     tx,
-                    "Screen On",
+                    &gettext("Screen On"),
                     &["view-visible", "view-reveal"],
                     move || TrayCommand::ScreenOn(id),
                 ));
@@ -601,26 +619,26 @@ impl TvTray {
         }
         if tv.has_volume {
             if let Some(volume) = tv.volume {
-                let muted = if tv.muted == Some(true) {
-                    " (muted)"
+                let level = if tv.muted == Some(true) {
+                    gettext("Volume: {0} (muted)")
                 } else {
-                    ""
+                    gettext("Volume: {0}")
                 };
                 items.push(status_line(
-                    &format!("Volume: {volume}{muted}"),
+                    &level.replace("{0}", &volume.to_string()),
                     &["audio-volume-medium"],
                 ));
             }
             items.push(volume_item(
                 tx,
-                "Volume Up (+10)",
+                &gettext("Volume Up (+10)"),
                 &["audio-volume-high"],
                 id,
                 move || TrayCommand::ScrollBy(id, ScrollTarget::Volume, 10),
             ));
             items.push(volume_item(
                 tx,
-                "Volume Down (-10)",
+                &gettext("Volume Down (-10)"),
                 &["audio-volume-medium"],
                 id,
                 move || TrayCommand::ScrollBy(id, ScrollTarget::Volume, -10),
@@ -630,7 +648,11 @@ impl TvTray {
             let muted = tv.muted == Some(true);
             items.push(volume_item(
                 tx,
-                if muted { "Unmute" } else { "Mute" },
+                &if muted {
+                    gettext("Unmute")
+                } else {
+                    gettext("Mute")
+                },
                 if muted {
                     &["audio-volume-high"]
                 } else {
@@ -647,7 +669,7 @@ impl TvTray {
         let tx = &self.cmd_tx;
         let mut items = vec![command_item(
             tx,
-            "Power On (Wake)",
+            &gettext("Power On (Wake)"),
             &["system-run"],
             move || TrayCommand::PowerOn(id),
         )];
@@ -665,7 +687,8 @@ impl TvTray {
         let inputs: Vec<String> = tv.inputs.iter().map(|(input, _)| input.clone()).collect();
         let tx = self.cmd_tx.clone();
         SubMenu {
-            label: "Input".into(),
+            // Translators: the TV's input, such as HDMI 1; the menu that picks it
+            label: gettext("Input"),
             icon_name: themed(
                 &["input-tvremote", "tv", "video-display"],
                 Variant::Symbolic,
@@ -701,7 +724,8 @@ impl TvTray {
         let submenu = vec![
             profile_picker(
                 &self.cmd_tx,
-                "User",
+                // Translators: the user's profile assigned to a TV, by its name
+                |profile| gettext("User: {0}").replace("{0}", profile),
                 &["im-user", "avatar-default"],
                 &self.view.user_profiles,
                 tv.user_profile,
@@ -710,7 +734,8 @@ impl TvTray {
             ),
             profile_picker(
                 &self.cmd_tx,
-                "System",
+                // Translators: the system's profile assigned to a TV, by its name
+                |profile| gettext("System: {0}").replace("{0}", profile),
                 &["system-users"],
                 &self.view.system_profiles,
                 tv.system_profile,
@@ -719,7 +744,7 @@ impl TvTray {
             ),
         ];
         SubMenu {
-            label: "Profiles".into(),
+            label: gettext("Profiles"),
             icon_name: themed(&["system-user-list", "system-users"], Variant::Symbolic),
             submenu,
             ..Default::default()
@@ -728,12 +753,14 @@ impl TvTray {
     }
 }
 
-/// One "User: {current}" / "System: {current}" picker: a radio over
-/// the catalog (the reserved default is a real, editable entity; an
-/// unassigned TV renders as the default selected).
+/// One picker, labeled by `label` with the current profile's name: a
+/// radio over the catalog (the reserved default is a real, editable
+/// entity; an unassigned TV renders as the default selected). The
+/// default is known by its id and shown by its translated name, as the
+/// window shows it; every other name is the user's own.
 fn profile_picker(
     tx: &mpsc::UnboundedSender<TrayCommand>,
-    kind: &str,
+    label: impl Fn(&str) -> String,
     icon: &[&str],
     catalog: &std::collections::BTreeMap<Uuid, String>,
     assigned: Option<Uuid>,
@@ -743,20 +770,26 @@ fn profile_picker(
     let ids: Vec<Uuid> = catalog.keys().copied().collect();
     let effective = assigned.unwrap_or(default_id);
     let selected = ids.iter().position(|id| *id == effective).unwrap_or(0);
+    let shown = |id: &Uuid, name: &str| {
+        if *id == default_id {
+            default_profile_name()
+        } else {
+            name.to_owned()
+        }
+    };
     let current = catalog
         .get(&effective)
-        .map(String::as_str)
-        .unwrap_or("default");
+        .map_or_else(default_profile_name, |name| shown(&effective, name));
     let options: Vec<RadioItem> = catalog
-        .values()
-        .map(|name| RadioItem {
-            label: name.clone(),
+        .iter()
+        .map(|(id, name)| RadioItem {
+            label: shown(id, name),
             ..Default::default()
         })
         .collect();
     let tx = tx.clone();
     SubMenu {
-        label: format!("{kind}: {current}"),
+        label: label(&current),
         icon_name: themed(icon, Variant::Symbolic),
         submenu: vec![
             RadioGroup {
@@ -773,6 +806,12 @@ fn profile_picker(
     .into()
 }
 
+/// The reserved default profile's name.
+fn default_profile_name() -> String {
+    // Translators: the name of the profile a TV has until another is assigned
+    gettext("default")
+}
+
 /// The "Manage"/"Unmanage" toggle with the play/pause icon pair.
 fn managed_toggle(
     tx: &mpsc::UnboundedSender<TrayCommand>,
@@ -782,7 +821,13 @@ fn managed_toggle(
     let managed = tv.managed;
     command_item(
         tx,
-        if managed { "Unmanage" } else { "Manage" },
+        &if managed {
+            // Translators: stop the profiles acting on this TV
+            gettext("Unmanage")
+        } else {
+            // Translators: let the profiles act on this TV
+            gettext("Manage")
+        },
         if managed {
             &["media-playback-pause"]
         } else {
@@ -852,26 +897,28 @@ fn status_line(label: &str, icon: &[&str]) -> MenuItem<TvTray> {
 /// A TV's automation in words, where it isn't simply automated: its name
 /// first, as the window says it, and then the reason where there is one.
 /// For the TV's line in the tooltip and the head of its menu.
-fn automation_words(tv: &TvView) -> Option<&'static str> {
-    match tv.automation {
+fn automation_words(tv: &TvView) -> Option<String> {
+    Some(match tv.automation {
         payload::Automation::Unresponsive => {
-            Some("Unresponsive: the last action didn't take effect")
+            gettext("Unresponsive: the last action didn't take effect")
         }
-        payload::Automation::Unreachable => Some("Unreachable"),
-        payload::Automation::Paused if tv.stream_armed => Some("Paused: a stream is live"),
-        payload::Automation::Paused => Some("Paused: on another input"),
-        payload::Automation::Unmanaged => Some("Unmanaged"),
-        payload::Automation::Automated => None,
-    }
+        // Translators: a TV whose automation can't reach it
+        payload::Automation::Unreachable => gettext("Unreachable"),
+        payload::Automation::Paused if tv.stream_armed => gettext("Paused: a stream is live"),
+        payload::Automation::Paused => gettext("Paused: on another input"),
+        // Translators: a TV the profiles don't act on
+        payload::Automation::Unmanaged => gettext("Unmanaged"),
+        payload::Automation::Automated => return None,
+    })
 }
 
 /// What the menu and tooltip say about a daemon on release `theirs` this
 /// tray can't talk to. The GUI's banner names both releases too.
 pub fn mismatch_text(theirs: &str) -> String {
-    format!(
-        "Version mismatch: daemon {theirs}, tray {}. Log out and back in.",
-        tisvlay_protocol::VERSION
-    )
+    // Translators: {0} and {1} are release numbers, such as 0.7.0
+    gettext("Version mismatch: daemon {0}, tray {1}. Log out and back in.")
+        .replace("{1}", tisvlay_protocol::VERSION)
+        .replace("{0}", theirs)
 }
 
 fn disabled(label: &str) -> MenuItem<TvTray> {
@@ -1251,7 +1298,7 @@ mod tests {
         tray.heard = true;
         assert_eq!(tray.title(), "TisVlay [daemon offline]");
         assert_eq!(tray.status(), ksni::Status::Active);
-        assert_eq!(tray.tool_tip().description, "Daemon not available");
+        assert_eq!(tray.tool_tip().description, "Daemon unavailable");
         let menu = tray.menu();
         assert!(matches!(
             menu.first(),

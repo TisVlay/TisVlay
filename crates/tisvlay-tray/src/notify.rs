@@ -195,9 +195,10 @@ impl Notifier {
 
     /// Bypasses the category gate — the settings pane's test button.
     fn notify_test(&self) {
+        let (summary, body) = crate::copy::test();
         let _ = self.tx.send(Emit::Show(Toast {
-            summary: "Test notification".into(),
-            body: "TisVlay tray notifications are working.".into(),
+            summary,
+            body,
             icon: "video-display".into(),
             slot: None,
         }));
