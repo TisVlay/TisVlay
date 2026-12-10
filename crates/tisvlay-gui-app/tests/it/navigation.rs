@@ -3996,6 +3996,16 @@ fn boot_on_input_select(
     primary: &str,
     row: &str,
 ) -> (AppWindow, InputPicks, InputPicks) {
+    boot_on_select_of(&INPUTS, current, primary, row)
+}
+
+/// [`boot_on_input_select`], for a TV with `inputs`.
+fn boot_on_select_of(
+    inputs: &[&str],
+    current: &str,
+    primary: &str,
+    row: &str,
+) -> (AppWindow, InputPicks, InputPicks) {
     let app = boot_tvs(&["tv-1"]);
     bind_key_router(&app);
     app.set_tvs(ModelRc::new(VecModel::from(vec![TvViewModel {
@@ -4003,7 +4013,13 @@ fn boot_on_input_select(
         name: SharedString::from("TV tv-1"),
         connected: true,
         has_input: true,
-        available_input_ids: ModelRc::new(VecModel::from(INPUTS.map(SharedString::from).to_vec())),
+        available_input_ids: ModelRc::new(VecModel::from(
+            inputs
+                .iter()
+                .copied()
+                .map(SharedString::from)
+                .collect::<Vec<_>>(),
+        )),
         current_input: SharedString::from(current),
         primary_input: SharedString::from(primary),
         ..Default::default()
@@ -4081,5 +4097,59 @@ fn an_input_list_opens_on_the_input_in_effect() {
         set.borrow().as_slice(),
         [("tv-1".to_string(), "HDMI_2".to_string())],
         "the cursor started on the primary input"
+    );
+}
+
+const MANY_INPUTS: [&str; 10] = [
+    "IN_1", "IN_2", "IN_3", "IN_4", "IN_5", "IN_6", "IN_7", "IN_8", "IN_9", "IN_10",
+];
+
+/// A list longer than its flyout, whose key is no option, opens at its
+/// top with nothing marked, wherever the list before it opened; the keys
+/// go on from its first row.
+#[test]
+fn a_long_list_with_no_current_option_opens_at_its_top() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, switched, set) = boot_on_select_of(&MANY_INPUTS, "IN_9", "", "current-input");
+    // The Current list opens scrolled down to its value.
+    press(&app, Key::Return);
+    assert!(
+        option_in_flyout(&app, "IN_9") && !option_in_flyout(&app, "IN_1"),
+        "the list of a set input opens past its first rows"
+    );
+    press(&app, Key::Escape);
+
+    assert!(tab_to(&app, "tv-detail-tv-1-primary-input"));
+    press(&app, Key::Return);
+    assert!(
+        option_in_flyout(&app, "IN_1") && !option_in_flyout(&app, "IN_9"),
+        "the list of an unset input opens on its first rows"
+    );
+    assert_eq!(marked_among(&app, &MANY_INPUTS), [] as [&str; 0]);
+    // Up from no cursor takes the first row, as Down does.
+    press(&app, Key::UpArrow);
+    press(&app, Key::Return);
+    assert_eq!(
+        set.borrow().as_slice(),
+        [("tv-1".to_string(), "IN_1".to_string())]
+    );
+
+    // The cursor walks the whole list from there, keeping itself in view.
+    press(&app, Key::Return);
+    for _ in 0..MANY_INPUTS.len() {
+        press(&app, Key::DownArrow);
+    }
+    assert!(
+        option_in_flyout(&app, "IN_10"),
+        "the last row came into view"
+    );
+    press(&app, Key::Return);
+    assert_eq!(
+        set.borrow().last(),
+        Some(&("tv-1".to_string(), "IN_10".to_string()))
+    );
+    assert!(
+        switched.borrow().is_empty(),
+        "the Current list sent nothing"
     );
 }
