@@ -1062,3 +1062,262 @@ async fn a_session_client_over_its_callers_session_looks_up_where_told() {
         .expect("the lookup answers for a session service that isn't there");
     assert!(!client.is_available());
 }
+
+/// A pairing the backend ends as timed out reaches the client as a failed
+/// attempt carrying the timeout's code, with no TV enrolled, and the same
+/// TV pairs on the next try.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pairing_that_times_out_fails_with_the_timeouts_code() {
+    let rig = relayed_daemon().await;
+    let daemon = &rig.direct;
+    let stream = daemon.pairing_progress_stream().await.unwrap();
+    let mut stream = std::pin::pin!(stream);
+
+    let started = daemon
+        .pair_tv(
+            "Den",
+            "mock",
+            config(json!({ "address": "mock://unanswered", "pairing": "timeout" })),
+            true,
+        )
+        .await
+        .unwrap();
+    let terminal =
+        DaemonClient::drain_pair_to_terminal(&mut stream, started.id, started.attempt, |_, _| {})
+            .await
+            .unwrap();
+    let tisvlay::PairTerminal::Failed { progress, .. } = terminal else {
+        panic!("a timed-out pairing must fail: {terminal:?}");
+    };
+    assert_eq!(progress.code, Some(tisvlay::FailureCode::PairingTimeout));
+    assert!(daemon.list_tvs().unwrap().is_empty());
+
+    let started = daemon
+        .pair_tv(
+            "Den",
+            "mock",
+            config(json!({ "address": "mock://unanswered", "pairing": "accept" })),
+            true,
+        )
+        .await
+        .unwrap();
+    let terminal =
+        DaemonClient::drain_pair_to_terminal(&mut stream, started.id, started.attempt, |_, _| {})
+            .await
+            .unwrap();
+    assert!(
+        matches!(terminal, tisvlay::PairTerminal::Complete { .. }),
+        "{terminal:?}"
+    );
+}
+
+/// A daemon behind a relay, a client that dials it through the relay, and
+/// one that dials it directly.
+struct RelayedDaemon {
+    _dir: tempfile::TempDir,
+    relay: tisvlay_test::Relay,
+    _stack: tisvlay_daemon::Stack,
+    mock: tisvlay_mock::MockHandle,
+    relayed: DaemonClient,
+    direct: DaemonClient,
+}
+
+async fn relayed_daemon() -> RelayedDaemon {
+    let dir = tisvlay_test::socket_tempdir();
+    let system_socket = dir.path().join("sys.sock");
+    let relay = tisvlay_test::Relay::start(&dir.path().join("relay.sock"), &system_socket);
+    let (connector, discovery, mock) = new_test_parts();
+    let stack = tisvlay_daemon::serve(
+        &system_socket,
+        "t",
+        vec![
+            tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                .with_discovery(Arc::new(discovery)),
+        ],
+        None,
+    )
+    .await
+    .unwrap();
+    let relayed = DaemonClient::connect(relay.front(), "t").await.unwrap();
+    let direct = DaemonClient::connect(&system_socket, "t").await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !(relayed.is_available() && direct.is_available()) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the daemon never became available"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    RelayedDaemon {
+        _dir: dir,
+        relay,
+        _stack: stack,
+        mock,
+        relayed,
+        direct,
+    }
+}
+
+/// The next sample of `stream` that `wanted` picks, within ten seconds.
+async fn next_progress<T>(
+    stream: &mut (impl futures_core::Stream<Item = (uuid::Uuid, tisvlay::PairingProgress)> + Unpin),
+    mut wanted: impl FnMut(uuid::Uuid, &tisvlay::PairingProgress) -> Option<T>,
+    what: &str,
+) -> T {
+    use futures_util::StreamExt;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let (tv, progress) = tokio::time::timeout_at(deadline, stream.next())
+            .await
+            .expect(what)
+            .expect("the progress stream stays open");
+        if let Some(found) = wanted(tv, &progress) {
+            return found;
+        }
+    }
+}
+
+/// A pair call whose answer never arrives fails as a timeout, and the
+/// pairing the daemon started for it is ended: the TV's prompt isn't left
+/// up for a client that has already reported a failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pair_call_with_no_answer_ends_the_pairing_it_started() {
+    let rig = relayed_daemon().await;
+    let stream = rig.direct.pairing_progress_stream().await.unwrap();
+    let mut stream = std::pin::pin!(stream);
+
+    // The reply's JSON, lost on its way back.
+    rig.relay.drop_batch_containing(br#"","id":""#);
+    let error = rig
+        .relayed
+        .pair_tv(
+            "Den",
+            "mock",
+            config(json!({ "address": "mock://lost-reply", "pairing": "manual" })),
+            true,
+        )
+        .await
+        .expect_err("the reply never arrives");
+    assert!(rig.relay.dropped(), "the relay never saw the reply");
+    assert!(
+        matches!(
+            error,
+            tisvlay::Error::Timeout {
+                service: tisvlay::Service::Daemon
+            }
+        ),
+        "{error:?}"
+    );
+
+    let code = next_progress(
+        &mut stream,
+        |_, progress| (progress.phase == tisvlay::PairingPhase::Failed).then_some(progress.code),
+        "the pairing behind the unanswered call was left waiting",
+    )
+    .await;
+    assert_eq!(code, Some(tisvlay::FailureCode::PairingCancelled));
+    assert!(rig.direct.list_tvs().unwrap().is_empty());
+}
+
+/// The same for a pairing whose prompt was accepted at once: however far
+/// it had got when the call gave up, no TV stays enrolled, since the
+/// client reported no pairing. The pairing ends cancelled, or completes
+/// and loses its TV.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pair_call_with_no_answer_leaves_no_tv_enrolled() {
+    let rig = relayed_daemon().await;
+    let stream = rig.direct.pairing_progress_stream().await.unwrap();
+    let mut stream = std::pin::pin!(stream);
+
+    rig.relay.drop_batch_containing(br#"","id":""#);
+    let error = rig
+        .relayed
+        .pair_tv(
+            "Den",
+            "mock",
+            config(json!({ "address": "mock://lost-reply-enrolled", "pairing": "accept" })),
+            true,
+        )
+        .await
+        .expect_err("the reply never arrives");
+    assert!(rig.relay.dropped(), "the relay never saw the reply");
+    assert!(matches!(error, tisvlay::Error::Timeout { .. }), "{error:?}");
+
+    let (tv, code) = next_progress(
+        &mut stream,
+        |tv, progress| progress.phase.is_terminal().then_some((tv, progress.code)),
+        "the pairing never ended",
+    )
+    .await;
+    assert!(
+        matches!(code, None | Some(tisvlay::FailureCode::PairingCancelled)),
+        "{code:?}"
+    );
+    // Asked of the daemon, not read from the mirror, which may not have
+    // shown the TV yet.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        match rig.direct.get_tv_config(tv).await {
+            Err(error) if error.rpc_code() == Some(tisvlay::ErrorCode::TvNotFound) => break,
+            outcome => assert!(
+                tokio::time::Instant::now() < deadline,
+                "the TV stayed enrolled: {outcome:?}"
+            ),
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A re-pair call whose answer never arrives ends its pairing too, and
+/// keeps the TV.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_re_pair_call_with_no_answer_ends_the_pairing_it_started() {
+    let rig = relayed_daemon().await;
+    let stream = rig.direct.pairing_progress_stream().await.unwrap();
+    let mut stream = std::pin::pin!(stream);
+    // The first prompt is accepted; the re-pair's waits for an answer.
+    rig.mock.simulate_user_accept("mock://lost-re-pair");
+    let tv = rig
+        .direct
+        .pair_tv(
+            "Den",
+            "mock",
+            config(json!({ "address": "mock://lost-re-pair", "pairing": "manual" })),
+            true,
+        )
+        .await
+        .unwrap()
+        .id;
+    wait_for(&rig.relayed, |tvs| {
+        tvs.iter().any(|info| info.uuid == tv && info.connected)
+    })
+    .await;
+
+    // The reply's JSON, lost on its way back; no progress sample crosses
+    // the relay, whose client follows none.
+    rig.relay.drop_batch_containing(br#"{"attempt":""#);
+    let error = rig
+        .relayed
+        .re_pair(tv)
+        .await
+        .expect_err("the reply never arrives");
+    assert!(rig.relay.dropped(), "the relay never saw the reply");
+    assert!(matches!(error, tisvlay::Error::Timeout { .. }), "{error:?}");
+
+    let code = next_progress(
+        &mut stream,
+        |_, progress| (progress.phase == tisvlay::PairingPhase::Failed).then_some(progress.code),
+        "the re-pair behind the unanswered call was left waiting",
+    )
+    .await;
+    assert_eq!(code, Some(tisvlay::FailureCode::PairingCancelled));
+    assert!(
+        rig.direct
+            .list_tvs()
+            .unwrap()
+            .iter()
+            .any(|info| info.uuid == tv),
+        "the TV is kept"
+    );
+}
