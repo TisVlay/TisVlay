@@ -976,6 +976,52 @@ async fn status_json_gives_a_reason_only_for_a_daemon_that_is_not_alive() {
     assert_eq!(report["alive"], false, "{report}");
     assert_eq!(report["reason"], "no-token", "{report}");
 }
+
+/// `status` for site `test` at `socket`, as JSON or plain.
+async fn status_at(socket: &std::path::Path, json: bool) -> Output {
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"));
+    command
+        .env_remove("COMPLETE")
+        .arg("--socket")
+        .arg(socket)
+        .args(["--site", "test"]);
+    if json {
+        command.arg("--json");
+    }
+    command.arg("status").output().await.unwrap()
+}
+
+/// A socket path that isn't UTF-8 can't be asked, which is said either
+/// way: as JSON it is still the object, the path printed with what isn't
+/// UTF-8 replaced, and exit status 1.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_reports_a_socket_path_that_is_not_utf8_as_json_too() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"not-\xff-utf8"))
+        .join("daemon.sock");
+
+    let output = status_at(&socket, true).await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["alive"], false, "{report}");
+    assert_eq!(report["reason"], "unreachable", "{report}");
+    assert_eq!(
+        report["socket"],
+        socket.to_string_lossy().into_owned(),
+        "{report}"
+    );
+
+    let output = status_at(&socket, false).await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("isn't valid UTF-8"), "{said}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn reload_reports_service_failures_and_absent_services() {
     let rig = CliDaemon::start().await;

@@ -83,7 +83,9 @@ pub(crate) async fn status(
                 "alive": alive,
                 "reason": reason.map(Reason::as_str),
                 "site": site,
-                "socket": socket,
+                // A path that isn't UTF-8 has no JSON string of its own, so
+                // what isn't is replaced.
+                "socket": socket.to_string_lossy(),
                 "release": release,
                 "compatible": compatible,
             })
