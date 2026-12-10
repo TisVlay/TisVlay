@@ -39,7 +39,8 @@ struct Rig {
     system_socket: PathBuf,
     /// Held for the test: dropping the daemon's stack withdraws its
     /// liveliness token, and the session follows the daemon's lifetime.
-    _daemon: tisvlay_daemon::Stack,
+    /// `None` only inside [`restart_daemon`].
+    daemon: Option<tisvlay_daemon::Stack>,
     stack: SessionStack,
     /// Client on the system socket — TV state and rpcs.
     client: Session,
@@ -83,18 +84,7 @@ async fn rig_dialing(store: Option<&Path>, dial: impl FnOnce(&Path) -> PathBuf) 
     let dir = tisvlay_test::socket_tempdir();
     let system_socket = dir.path().join("sys.sock");
     let user_socket = dir.path().join("user.sock");
-    let (connector, discovery, handle) = new_test_parts();
-    let daemon = tisvlay_daemon::serve(
-        &system_socket,
-        "t",
-        vec![
-            tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
-                .with_discovery(Arc::new(discovery)),
-        ],
-        None,
-    )
-    .await
-    .unwrap();
+    let (daemon, handle) = boot_daemon(&system_socket, None).await;
     let sunshine = StaticProbe::absent();
     let stack = tisvlay_session::serve(SessionOptions {
         system_socket: dial(&system_socket),
@@ -114,7 +104,7 @@ async fn rig_dialing(store: Option<&Path>, dial: impl FnOnce(&Path) -> PathBuf) 
     Rig {
         _dir: dir,
         system_socket,
-        _daemon: daemon,
+        daemon: Some(daemon),
         stack,
         caller: Caller::new(client.clone(), "t"),
         user_caller: Caller::new(user.clone(), "t"),
@@ -124,6 +114,46 @@ async fn rig_dialing(store: Option<&Path>, dial: impl FnOnce(&Path) -> PathBuf) 
         mock: handle,
         sunshine,
     }
+}
+
+/// A daemon with the mock backend on `socket`. With `dark`, the TV at that
+/// address reports its screen off from its first connection, as one an
+/// earlier daemon left blanked.
+async fn boot_daemon(
+    socket: &Path,
+    dark: Option<&str>,
+) -> (tisvlay_daemon::Stack, tisvlay_mock::MockHandle) {
+    let (connector, discovery, handle) = new_test_parts();
+    if let Some(address) = dark {
+        handle.set_initial_power_state_override(address, tisvlay_core::PowerState::ScreenOff);
+    }
+    let daemon = tisvlay_daemon::serve(
+        socket,
+        "t",
+        vec![
+            tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                .with_discovery(Arc::new(discovery)),
+        ],
+        None,
+    )
+    .await
+    .unwrap();
+    (daemon, handle)
+}
+
+/// Restart the rig's daemon under its session: the old one stops, and a
+/// new one, knowing no TV, binds the same socket. The rig's system client
+/// and mock are the new daemon's; `dark` is [`boot_daemon`]'s.
+async fn restart_daemon(rig: &mut Rig, dark: Option<&str>) {
+    let old = rig.daemon.take().expect("the rig holds a daemon");
+    old.daemon.close().await.unwrap();
+    let (daemon, handle) = boot_daemon(&rig.system_socket, dark).await;
+    rig.daemon = Some(daemon);
+    rig.mock = handle;
+    rig.client = zenoh::open(bootstrap::client_config(&rig.system_socket).unwrap())
+        .await
+        .unwrap();
+    rig.caller = Caller::new(rig.client.clone(), "t");
 }
 
 async fn history_sub(session: &Session, key: String) -> Sub {
@@ -1911,6 +1941,103 @@ async fn a_stream_live_before_any_tv_starts_for_a_tv_learned_later() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// A daemon restart in the middle of a stream is no edge of a TV's own.
+/// The fleet empties and fills again, the TV comes back still armed and
+/// gets no second `on_stream_start`, and when the stream's sources end it
+/// gets the `on_stream_end` its one start is owed, and the local return.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_restart_mid_stream_starts_no_tv_again() {
+    const ADDRESS: &str = "mock://restart-mid-stream";
+    let mut rig = rig().await;
+    let tv = add_tv(&rig, "Den", ADDRESS).await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    // The start and the end alternate, and the lock and unlock reach an
+    // armed TV, so the test can tell when the session knows the TV again.
+    create_and_assign(
+        &rig,
+        tv,
+        json!({
+            "name": "Stream",
+            "on_stream_start": "screen_off",
+            "on_stream_end": "screen_on",
+            "on_session_lock": { "action": "screen_off", "while_streaming": true },
+            "on_session_unlock": { "action": "screen_on", "while_streaming": true },
+        }),
+    )
+    .await;
+    drive_until(&rig, &sub, SessionEvent::Lock, tv, "screenoff").await;
+    drive_until(&rig, &sub, SessionEvent::Unlock, tv, "active").await;
+    assert!(
+        rig.stack
+            .stream
+            .report(StreamReport::manual("manual", true)),
+        "core gone"
+    );
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+    drop(sub);
+
+    // The daemon restarts, and its TV, dark as the start left it, is
+    // paired again under the same id, as a stored TV would be.
+    restart_daemon(&mut rig, Some(ADDRESS)).await;
+    let taps = history_sub(&rig.client, keys::session_event(&rig.site, "*")).await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    let request = rpc::AddTv {
+        id: Some(tv),
+        name: "Den".into(),
+        vendor: "mock".into(),
+        managed: true,
+        config: serde_json::from_value(json!({ "address": ADDRESS })).unwrap(),
+    };
+    call::<manager::AddTv>(&rig.caller, &(), &request)
+        .await
+        .expect("add-tv ok");
+
+    // An unlock and a lock land once the session lists the TV as eligible
+    // again, which is when a second start would have gone out.
+    drive_until(&rig, &sub, SessionEvent::Unlock, tv, "active").await;
+    drive_until(&rig, &sub, SessionEvent::Lock, tv, "screenoff").await;
+    let mut locks = 0;
+    while let Ok(Ok(tap)) =
+        tokio::time::timeout(Duration::from_millis(300), taps.recv_async()).await
+    {
+        let key = tap.key_expr().as_str().to_owned();
+        assert_ne!(
+            key,
+            keys::session_event(&rig.site, "stream_start"),
+            "the restart started the TV's stream a second time"
+        );
+        assert_ne!(key, keys::session_event(&rig.site, "stream_end"));
+        locks += usize::from(key == keys::session_event(&rig.site, "lock"));
+    }
+    assert!(locks > 0, "the session's taps reach the new daemon");
+
+    // The stream ends: the TV gets the end of the start it was sent before
+    // the restart, and is owed the return.
+    assert!(
+        rig.stack
+            .stream
+            .report(StreamReport::manual("manual", false)),
+        "core gone"
+    );
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "active"
+    })
+    .await;
+    assert!(
+        rig.stack
+            .local_return_armed
+            .load(std::sync::atomic::Ordering::SeqCst),
+        "an end the sources brought owes the return"
+    );
 }
 
 /// A `Portal`-kind report (the shape the portal monitor produces for an

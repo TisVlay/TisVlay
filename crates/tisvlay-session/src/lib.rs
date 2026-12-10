@@ -528,7 +528,11 @@ struct Core {
     /// while-streaming gate in `action_for` keys on membership.
     stream_armed: HashSet<Uuid>,
     /// TVs sent their stream start and not yet their end: the armed TVs
-    /// that were eligible at some point since they armed.
+    /// that were eligible at some point since they armed. A started TV the
+    /// fleet no longer lists keeps its entry while a source is live, so one
+    /// that comes back still armed (the daemon restarted) isn't started
+    /// again, and one that never does (it was removed) is forgotten when
+    /// the sources end.
     stream_started: HashSet<Uuid>,
     /// TVs owed a local return: their stream ended because its sources
     /// did. A TV leaves when its next stream starts, and any event from an
@@ -830,14 +834,21 @@ impl Core {
     /// Drive the stream events from the armed set, per TV. A TV starts its
     /// stream when it is armed and eligible and hasn't started
     /// (`StreamStart` to it alone), and ends it when it is no longer
-    /// armed (`StreamEnd` to it alone), so every start has its end. An end
+    /// armed (`StreamEnd` to it alone), so every start has its end. A
+    /// started TV missing from the fleet is not judged while a source is
+    /// live: the armed set is computed over the fleet, which a daemon
+    /// restart empties and refills, and that is no move of the TV's own.
+    /// It ends when it is listed again and no longer armed, or when the
+    /// sources end. An end
     /// a source report brought is the stream going away, and arms the
     /// local return for that TV; an end from a profile edit or the fleet
     /// leaves no return owed. The ends go out before the starts.
     async fn stream_edges(&mut self, cause: ArmedMove) {
+        let sources_live = self.stream_sources.any();
         let ended: HashSet<Uuid> = self
             .stream_started
             .difference(&self.stream_armed)
+            .filter(|tv| !sources_live || self.tvs.contains_key(tv))
             .copied()
             .collect();
         let started: HashSet<Uuid> = self
