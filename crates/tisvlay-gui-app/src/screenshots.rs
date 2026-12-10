@@ -29,7 +29,7 @@ use tisvlay_gui_ui::{
 };
 use uuid::Uuid;
 
-use crate::about::{PeerInfo, make_about_components};
+use crate::about::{PeerInfo, Presence, make_about_components};
 use crate::profiles::{EditorKind, ProfileEditorState, prepare_editor_rows, show_editor_rows};
 use crate::state::{SnapshotInputs, convert_snapshot};
 use crate::state_watch::push_snapshot;
@@ -531,12 +531,13 @@ pub fn run(out: &Path) -> Result<()> {
     app.set_gui_version(release.into());
     app.set_about_components(ModelRc::new(VecModel::from(make_about_components(
         "main",
-        (true, Some(&daemon)),
-        (true, Some(&session)),
-        (true, Some(&tray)),
+        (Presence::Up, Some(&daemon)),
+        (Presence::Up, Some(&session)),
+        (Presence::Up, Some(&tray)),
         Some(release),
     ))));
     app.set_daemon_available(true);
+    app.set_daemon_loading(false);
     app.set_daemon_health(ServiceHealth::Ok);
     app.set_session_health(ServiceHealth::Ok);
     app.set_tray_health(ServiceHealth::Ok);

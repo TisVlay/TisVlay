@@ -9,7 +9,7 @@ Launch **TisVlay** from your application menu. Launching it again focuses the ex
 The sidebar has four pages (**TVs**, **Profiles**, **Settings**, **About**). Under them is a line for each managed TV, with the mark for [how its automation stands](./automation.md#how-a-tvs-automation-stands); click one to open that TV from any page. At the bottom:
 
 - **Reload**, which re-reads the configuration files from disk. You only need it if you edit them by hand; see [Hand-editing and reloading](./configuration.md#hand-editing-and-reloading). If a file can't be applied, a banner above the page names the file and the problem until you dismiss it or a later Reload succeeds.
-- Three status dots for the **Daemon**, **Session**, and **Tray** services. A filled dot means the service is running: green if it works with this window, amber if it's on a slightly different patch release (still compatible), red if it can't be used. A hollow dot means it isn't running.
+- Three status dots for the **Daemon**, **Session**, and **Tray** services. A filled dot means the service is running: green if it works with this window, amber if it's on a slightly different patch release (still compatible), red if it can't be used. A hollow red dot means it isn't running, and a hollow gray one that the window is still looking for the daemon.
 
 Two banners can appear above any page:
 
@@ -37,7 +37,7 @@ The list on the left shows each TV with [how its automation stands](./automation
 
 Groups and controls the TV can't use are hidden: an HDMI-CEC TV has no backlight, volume, mute, or input controls, for example. If a TV is off the network and TisVlay has no MAC address for it, **Power on** is disabled and says why; see [The Wake-on-LAN MAC](../getting-started/pairing.md#the-wake-on-lan-mac).
 
-When the TV list is empty, it says why: **Daemon offline**, **TVs hidden: version mismatch**, **Loading** (the service just started or came back, and its TVs are still arriving), or **No TVs configured**.
+When the TV list is empty, it says why: **Daemon offline**, **TVs hidden: version mismatch**, **Loading** (the window is still looking for the daemon, or the daemon just started or came back and its TVs are still arriving), or **No TVs configured**.
 
 ### Profiles
 

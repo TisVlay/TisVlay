@@ -23,8 +23,8 @@ use tokio::sync::{Notify, RwLock};
 use tracing::debug;
 
 use crate::about::{
-    GUI_VERSION, PeerInfo, SupportedVendorsCache, make_about_components, probe_cli_version,
-    service_health,
+    GUI_VERSION, PeerInfo, Presence, SupportedVendorsCache, make_about_components,
+    probe_cli_version, service_health,
 };
 use crate::profiles::{self, ProfileEditor};
 use crate::state::{ProfileRowRaw, StateSnapshot, fetch_state};
@@ -34,17 +34,21 @@ use crate::{
     VendorInfoRow, VendorOption, on_ui,
 };
 
-/// A service as the render sees it: whether its liveliness token is up,
-/// and what its release check learned.
+/// A service as the render sees it: whether it runs, as far as its
+/// client can tell, and what its release check learned.
 #[derive(Default)]
 struct Peer {
-    up: bool,
+    presence: Presence,
     info: Option<PeerInfo>,
 }
 
 impl Peer {
+    fn up(&self) -> bool {
+        self.presence.is_up()
+    }
+
     fn health(&self) -> ServiceHealth {
-        service_health(self.up, self.info.as_ref())
+        service_health(self.presence, self.info.as_ref())
     }
 }
 
@@ -106,8 +110,8 @@ struct Appeared {
 }
 
 /// Run the reconciler for the window's lifetime: render once, then once
-/// per drained burst of events and once per level a slider let go,
-/// beside the lifetime fetches.
+/// per drained burst of events, once per level a slider let go and once
+/// when the daemon's presence becomes known, beside the lifetime fetches.
 pub(crate) async fn watch(
     daemon: Arc<DaemonClient>,
     session: Arc<RwLock<Option<SessionClient>>>,
@@ -143,6 +147,8 @@ pub(crate) async fn watch(
         tray_settings: None,
     };
     view.render().await;
+    let mut presence = std::pin::pin!(daemon.presence_known());
+    let mut presence_awaited = true;
     let events = async {
         loop {
             tokio::select! {
@@ -159,6 +165,9 @@ pub(crate) async fn watch(
                 // A slider's write failed and its level was let go. No
                 // event says so, and the row may hold that level still.
                 () = released.notified() => {}
+                // The answer that no daemon is there comes with no
+                // event, and the view shows loading until it does.
+                () = &mut presence, if presence_awaited => presence_awaited = false,
             }
             view.render().await;
         }
@@ -270,25 +279,33 @@ impl View {
     /// keeps the footer, the panes, the About rows and the banner from
     /// ever disagreeing. A config edit whose TV left the list ends here
     /// too, and the startup access warning comes down once the daemon
-    /// answers. Mirror reads only; see the module docs.
+    /// answers. A daemon whose presence the client doesn't know yet is
+    /// loading, never offline. Mirror reads only; see the module docs.
     async fn render(&mut self) {
         let session = self.session.read().await;
         let tray = self.tray.read().await;
         let mut snapshot = fetch_state(&self.daemon, session.as_ref()).await;
         self.reconcilers.reconcile(&mut snapshot);
+        // Known first, so that the two reads agree.
+        let known = self.daemon.is_presence_known();
         let daemon = Peer {
-            up: self.daemon.is_available(),
+            presence: Presence::read(known, self.daemon.is_available()),
             info: self.daemon.service_info().map(PeerInfo::from),
         };
-        // Up but still hydrating: an empty list means not yet known.
-        let daemon_loading = daemon.up && !self.daemon.is_hydrated();
+        // Not found yet, or up but still hydrating: an empty list means
+        // not yet known.
+        let daemon_loading = match daemon.presence {
+            Presence::Unknown => true,
+            Presence::Up => !self.daemon.is_hydrated(),
+            Presence::Away => false,
+        };
         let session_loading = match session.as_ref() {
             Some(client) => client.is_available() && !client.is_hydrated(),
             None => false,
         };
         let session_peer = match session.as_ref() {
             Some(client) => Peer {
-                up: client.is_available(),
+                presence: Presence::of(client.is_available()),
                 info: client.service_info().map(PeerInfo::from),
             },
             None => Peer::default(),
@@ -296,7 +313,7 @@ impl View {
         let (tray_peer, tray_settings) = match tray.as_ref() {
             Some(client) => (
                 Peer {
-                    up: client.is_available(),
+                    presence: Presence::of(client.is_available()),
                     info: client.service_info().map(PeerInfo::from),
                 },
                 client.notification_settings(),
@@ -317,12 +334,12 @@ impl View {
         ]));
         let rows = make_about_components(
             &crate::endpoints().site,
-            (daemon.up, daemon.info.as_ref()),
-            (session_peer.up, session_peer.info.as_ref()),
-            (tray_peer.up, tray_peer.info.as_ref()),
+            (daemon.presence, daemon.info.as_ref()),
+            (session_peer.presence, session_peer.info.as_ref()),
+            (tray_peer.presence, tray_peer.info.as_ref()),
             self.cli_version.as_deref(),
         );
-        let (daemon_up, session_up, tray_up) = (daemon.up, session_peer.up, tray_peer.up);
+        let (daemon_up, session_up, tray_up) = (daemon.up(), session_peer.up(), tray_peer.up());
         let (daemon_health, session_health, tray_health) =
             (daemon.health(), session_peer.health(), tray_peer.health());
         on_ui(&self.app_weak, move |app| {
@@ -1220,7 +1237,7 @@ mod version_banner_tests {
     #[test]
     fn only_a_live_service_on_another_release_line_is_a_mismatch() {
         let peer = |up, version: Option<&str>| Peer {
-            up,
+            presence: Presence::of(up),
             info: version.map(|version| PeerInfo {
                 version: version.into(),
                 config_path: String::new(),

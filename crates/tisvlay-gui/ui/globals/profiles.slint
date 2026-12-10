@@ -234,7 +234,8 @@ export global Profiles {
     /// section renders a "Session service unavailable" hint instead
     /// of the list, and the User-section `+` is disabled.
     in property <bool> session-available: false;
-    /// True while the daemon, or the session service, is up but its
+    /// True while a service's profiles aren't known yet: the daemon hasn't
+    /// been found yet, or it, or the session service, is up but its
     /// profiles haven't all arrived: the section says "Loading" rather
     /// than show a partial list.
     in property <bool> system-loading: false;

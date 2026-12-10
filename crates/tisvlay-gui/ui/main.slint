@@ -473,12 +473,13 @@ export component AppWindow inherits Window {
     /// since Slint can't look through the model for it.
     in property <int> tvs-first-managed: -1;
     in property <bool> daemon-available: false;
-    // Up, but its TVs and profiles haven't all arrived yet.
-    in property <bool> daemon-loading: false;
+    // The daemon's TVs and profiles aren't known yet: its presence
+    // isn't, or it is up and they haven't all arrived.
+    in property <bool> daemon-loading: true;
     // Presence plus release compatibility, for the footer dots (and the
     // TVs pane's empty state). The `*-available` flags above stay
     // presence only.
-    in property <ServiceHealth> daemon-health: ServiceHealth.offline;
+    in property <ServiceHealth> daemon-health: ServiceHealth.unknown;
     in property <ServiceHealth> session-health: ServiceHealth.offline;
     in property <ServiceHealth> tray-health: ServiceHealth.offline;
     in property <[string]> system-profiles;

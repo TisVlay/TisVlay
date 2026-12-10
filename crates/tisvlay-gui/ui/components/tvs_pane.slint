@@ -493,7 +493,9 @@ component TvList inherits Rectangle {
         }
 
         // -- Empty / offline / list states --
-        if root.tvs.length == 0 && !root.daemon-available: Rectangle {
+        // Offline only once that is known: a daemon not found yet is
+        // loading.
+        if root.tvs.length == 0 && !root.daemon-available && !root.daemon-loading: Rectangle {
             VerticalLayout {
                 width: 100%;
                 alignment: center;
@@ -524,8 +526,9 @@ component TvList inherits Rectangle {
             }
         }
 
-        // Up but still hydrating: its TVs may be on the way.
-        if root.tvs.length == 0 && root.daemon-available && root.daemon-loading && root.daemon-health != ServiceHealth.incompatible: Rectangle {
+        // Not found yet, or up but still hydrating: its TVs may be on
+        // the way.
+        if root.tvs.length == 0 && root.daemon-loading && root.daemon-health != ServiceHealth.incompatible: Rectangle {
             VerticalLayout {
                 width: 100%;
                 alignment: center;

@@ -29,8 +29,8 @@ mod token;
 mod wizard;
 
 use about::{
-    GUI_VERSION, REPO_URL, SupportedVendorsCache, build_diagnostic_blob, make_about_components,
-    open_notices_html,
+    GUI_VERSION, Presence, REPO_URL, SupportedVendorsCache, build_diagnostic_blob,
+    make_about_components, open_notices_html,
 };
 use accent::watch_accent_color;
 use edit_pane::{
@@ -674,11 +674,13 @@ pub fn run() -> Result<()> {
     // The COMPONENTS array is pushed lazily once the daemon/session
     // versions are known — see `push_about_components` below.
     app.set_gui_version(GUI_VERSION.into());
+    // The daemon's client hasn't looked for it yet; the other clients
+    // say only whether their service is available.
     app.set_about_components(ModelRc::new(VecModel::from(make_about_components(
         &endpoints().site,
-        (false, None),
-        (false, None),
-        (false, None),
+        (Presence::Unknown, None),
+        (Presence::Away, None),
+        (Presence::Away, None),
         None,
     ))));
     app.on_view_notices_clicked(|| {
@@ -4940,6 +4942,109 @@ mod tests {
             .unwrap();
         wait_for_ui(app, |app| app.get_tvs().row_count() == 1);
         assert_eq!(errors.get_access().title, "Couldn't enable access");
+    }
+
+    /// Whether the window reads as a daemon that isn't running: the TVs
+    /// pane's "Daemon offline", and the hollow red dot in the footer.
+    fn says_the_daemon_is_offline(app: &AppWindow) -> bool {
+        (!app.get_daemon_available() && !app.get_daemon_loading())
+            || app.get_daemon_health() == ServiceHealth::Offline
+    }
+
+    /// Start a watch loop over `daemon` alone on a window of its own.
+    fn watch_alone(daemon: &Arc<DaemonClient>) -> (AppWindow, tokio::task::JoinHandle<()>) {
+        let app = AppWindow::new().unwrap();
+        let watch = tokio::spawn(state_watch::watch(
+            daemon.clone(),
+            Arc::new(RwLock::new(None)),
+            Arc::new(RwLock::new(None)),
+            Reconcilers::default(),
+            app.as_weak(),
+            Arc::new(std::sync::RwLock::new(Vec::new())),
+            new_editor(),
+        ));
+        (app, watch)
+    }
+
+    /// A window started with the daemon already up never says it is
+    /// offline: its client reads no daemon until its link is up and its
+    /// keys subscribed, and until the daemon's presence is known the
+    /// window is loading.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_started_after_the_daemon_never_says_it_is_offline() {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let (connector, discovery, _mock) = tisvlay_mock::new_test_parts();
+        let _stack = tisvlay_daemon::serve(
+            &socket,
+            "main",
+            vec![
+                tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                    .with_discovery(Arc::new(discovery)),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        ENDPOINTS.get_or_init(|| Endpoints {
+            system_socket: socket.clone(),
+            user_socket: None,
+            site: "main".into(),
+        });
+        // Each window's client dials a link of its own, so each run races
+        // the first renders against the daemon being found anew.
+        for _ in 0..10 {
+            let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
+            let (app, watch) = watch_alone(&daemon);
+            assert!(app.get_daemon_loading() && !says_the_daemon_is_offline(&app));
+            wait_for_ui(&app, |app| {
+                assert!(!says_the_daemon_is_offline(app));
+                assert!(
+                    app.get_about_components()
+                        .iter()
+                        .all(|row| row.name != "tisvlay-daemon" || row.chip != "offline")
+                );
+                app.get_daemon_available() && !app.get_daemon_loading()
+            });
+            watch.abort();
+        }
+    }
+
+    /// With no daemon, the window is loading until its client's lookup
+    /// has answered so, and says the daemon is offline from then. No
+    /// event comes with that answer: the render is woken for it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_with_no_daemon_says_so_once_the_lookup_has_answered() {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        ENDPOINTS.get_or_init(|| Endpoints {
+            system_socket: socket.clone(),
+            user_socket: None,
+            site: "main".into(),
+        });
+        let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
+        let (app, _watch) = watch_alone(&daemon);
+        assert!(app.get_daemon_loading() && !says_the_daemon_is_offline(&app));
+        assert_eq!(app.get_daemon_health(), ServiceHealth::Unknown);
+        let client = daemon.clone();
+        wait_for_ui(&app, move |app| {
+            // Read before the view: known stays known.
+            let known = client.is_presence_known();
+            let offline = says_the_daemon_is_offline(app);
+            assert!(known || !offline, "offline before the lookup answered");
+            offline
+        });
+        assert!(!app.get_daemon_available() && !app.get_daemon_loading());
+        assert_eq!(app.get_daemon_health(), ServiceHealth::Offline);
+        assert!(!app.global::<Profiles>().get_system_loading());
+        let daemon_row = app
+            .get_about_components()
+            .iter()
+            .find(|row| row.name == "tisvlay-daemon")
+            .unwrap();
+        assert_eq!(daemon_row.chip, "offline");
     }
 
     /// Next on a discovered TV while a manual entry's lookup is still out
