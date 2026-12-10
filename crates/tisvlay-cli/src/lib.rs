@@ -36,13 +36,15 @@ use zenoh_ext::{AdvancedSubscriberBuilderExt, HistoryConfig};
 )]
 pub struct Cli {
     /// Daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock,
-    /// falling back to the packaged /run/tisvlay/zenoh.sock).
+    /// falling back to the packaged /run/tisvlay/zenoh.sock, the only
+    /// default when XDG_RUNTIME_DIR is unset).
     #[arg(long)]
     pub socket: Option<PathBuf>,
 
     /// Session-service user socket for the `profile user`, `user-profile`,
     /// `stream` and `reload` verbs (default:
-    /// $XDG_RUNTIME_DIR/tisvlay/session.sock).
+    /// $XDG_RUNTIME_DIR/tisvlay/session.sock; none when XDG_RUNTIME_DIR is
+    /// unset).
     #[arg(long)]
     pub user_socket: Option<PathBuf>,
 
@@ -76,6 +78,10 @@ pub enum Command {
     /// Stream every data key: history first, then live samples.
     Watch,
     /// Scan for TVs: a bounded window, or with `--watch` until ctrl-c.
+    ///
+    /// A bounded scan prints the TVs the daemon found, or `nothing found`
+    /// when it finished with none. A daemon that sends nothing for the
+    /// whole window fails the command as timed out.
     Discover {
         #[arg(long, add = vendor_completions())]
         vendor: Option<String>,
@@ -421,7 +427,8 @@ pub enum SystemProfileCmd {
         /// The copy's name.
         name: String,
     },
-    /// Delete a profile (assignments referring to it fall back to default).
+    /// Delete a profile; refused while a TV is assigned to it
+    /// (`system-profile <TV> --clear` unassigns).
     Delete {
         /// The profile's UUID (`tisvlay profile … list` shows it).
         #[arg(add = system_profile_completions())]
@@ -460,7 +467,8 @@ pub enum UserProfileCmd {
         /// The copy's name.
         name: String,
     },
-    /// Delete a profile (assignments referring to it fall back to default).
+    /// Delete a profile; refused while a TV is assigned to it
+    /// (`user-profile <TV> --clear` unassigns).
     Delete {
         /// The profile's UUID (`tisvlay profile … list` shows it).
         #[arg(add = user_profile_completions())]
@@ -591,8 +599,11 @@ fn system_profile_candidates() -> Vec<CompletionCandidate> {
 }
 
 fn user_profile_candidates() -> Vec<CompletionCandidate> {
+    let Some(user_socket) = tisvlay_protocol::bootstrap::default_session_socket_path() else {
+        return Vec::new();
+    };
     blocking_candidates(collect_catalog_candidates(
-        &tisvlay_protocol::bootstrap::default_session_socket_path(),
+        &user_socket,
         &keys::user_profile_wild("main"),
     ))
 }
@@ -706,7 +717,7 @@ async fn collect_vendor_candidates(socket: &Path) -> Option<Vec<CompletionCandid
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use clap::{Parser, ValueEnum};
 
@@ -796,16 +807,24 @@ mod tests {
     }
 
     /// A socket that can never connect stands in for "no daemon": the
-    /// client link fails fast, so completion yields nothing without
-    /// approaching the budget — the prompt is never held hostage.
-    #[test]
-    fn tv_candidates_are_empty_and_prompt_without_a_daemon() {
+    /// client link's open fails instead of dialing in the background, so
+    /// a completion ends there with nothing, before its budget is what
+    /// ends it. The query runs without the budget, since a query the
+    /// budget cut short would read as empty too. `None` is the failed
+    /// open: over a link still dialing, the query would wait out the
+    /// quiet window on an empty cache and answer `Some`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn tv_candidates_are_empty_and_prompt_without_a_daemon() {
         let dead = std::path::Path::new("/nonexistent/tisvlay/completion.sock");
-        let start = Instant::now();
-        assert!(super::blocking_candidates(super::collect_tv_candidates(dead)).is_empty());
+        let candidates = tokio::time::timeout(
+            super::COMPLETION_BUDGET + Duration::from_secs(1),
+            super::collect_tv_candidates(dead),
+        )
+        .await
+        .expect("the open should fail at once on an unreachable daemon");
         assert!(
-            start.elapsed() < super::COMPLETION_BUDGET + Duration::from_secs(1),
-            "completion should fail fast on an unreachable daemon"
+            candidates.is_none(),
+            "the open should fail, not leave the query to drain an empty cache"
         );
     }
 }

@@ -1,6 +1,6 @@
 # Packaged greeter socket access (solved via a daemon group ACL)
 
-The login-screen greeter reaches the daemon socket through a **daemon-applied POSIX group ACL**, not group membership. At bind, after the `chmod 0660`, the daemon adds `g:<greeter-group>:rw` on the socket and `g:<greeter-group>:rx` on the runtime directory (`crates/tisvlay-daemon/src/acl.rs`, in-process via the `system.posix_acl_access` xattr — no libacl dependency). The packaged `tisvlay-daemon.service` passes `--greeter-access`, which grants every known greeter group present (`gdm` / `Debian-gdm` / `plasmalogin`); NixOS passes the active display manager's group with `--greeter-group <name>` instead.
+The login-screen greeter reaches the daemon socket through a **daemon-applied POSIX group ACL**, not group membership. The daemon adds `g:<greeter-group>:rx` on the runtime directory as it starts, before the socket exists, and `g:<greeter-group>:rw` on the socket at bind, after the `chmod 0660` (`crates/tisvlay-daemon/src/acl.rs`, in-process via the `system.posix_acl_access` xattr — no libacl dependency). The packaged `tisvlay-daemon.service` passes `--greeter-access`, which grants every known greeter group present (`gdm` / `Debian-gdm` / `plasmalogin`); NixOS passes the active display manager's group with `--greeter-group <name>` instead.
 
 ## Why membership doesn't work
 

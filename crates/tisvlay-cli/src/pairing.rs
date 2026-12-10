@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
-use tisvlay_protocol::caller::Caller;
+use tisvlay_protocol::caller::{Caller, RpcError};
 use tisvlay_protocol::endpoint::{manager, vendors};
+use tisvlay_protocol::error::ErrorCode;
 use tisvlay_protocol::{keys, payload, rpc};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use uuid::Uuid;
@@ -26,10 +27,10 @@ pub(crate) fn interrupt() -> Result<Signal> {
 }
 
 /// Start an open-ended discovery session, stream findings, stop on
-/// ctrl-c, SIGTERM or SIGHUP (a closed terminal). `--json` emits one JSON
-/// object per finding (JSONL); the session's start and stop notes go to
-/// stderr. The session is stopped however the watch ends, a reader
-/// closing the pipe included: the daemon scans until told to stop.
+/// ctrl-c, SIGTERM or SIGHUP (a closed terminal), or when stdout's reader
+/// leaves. `--json` emits one JSON object per finding (JSONL); the
+/// session's start and stop notes go to stderr. The session is stopped
+/// however the watch ends: the daemon scans until told to stop.
 pub(crate) async fn discover_session(
     session: &Session,
     caller: &Caller,
@@ -52,6 +53,11 @@ pub(crate) async fn discover_session(
     let _ = writeln!(io::stderr(), "discovery session {id} — ctrl-c stops");
     let ours = format!("tisvlay/{site}/discovery/{id}/found/");
     let mut seen = HashSet::new();
+    // Each finding prints once and the daemon republishes them all every
+    // pass, so after the first pass no write is left to fail on a closed
+    // pipe: the reader leaving is watched for itself.
+    let reader_gone = crate::stdout::reader_gone();
+    tokio::pin!(reader_gone);
     let outcome = loop {
         tokio::select! {
             sample = sub.recv_async() => {
@@ -71,6 +77,7 @@ pub(crate) async fn discover_session(
             _ = interrupt.recv() => break Ok(()),
             _ = terminate.recv() => break Ok(()),
             _ = hangup.recv() => break Ok(()),
+            () = &mut reader_gone => break Ok(()),
         }
     };
     call::<manager::DiscoverStop>(caller, &(), &rpc::DiscoverStop { session: id }).await?;
@@ -99,6 +106,8 @@ fn write_finding(tv: &Value, json_out: bool) -> io::Result<()> {
 }
 
 /// A bounded scan. With no `timeout`, the daemon applies its own window.
+/// A scan the daemon finished with no finding prints `nothing found`; a
+/// daemon that sent nothing for the whole window fails the call.
 pub(crate) async fn discover(
     caller: &Caller,
     vendor: Option<String>,
@@ -236,9 +245,13 @@ fn is_current_pairing_attempt(progress: &payload::PairingProgress, attempt: Uuid
 }
 
 /// Stream a pairing attempt's progress phases to stderr until a terminal
-/// one, then print the TV's UUID to stdout; ctrl-c sends cancel-pair.
-/// Samples from other attempts (earlier sessions replayed from the cache)
-/// are skipped.
+/// one, then print the TV's UUID to stdout. Samples from other attempts
+/// (earlier sessions replayed from the cache) are skipped.
+///
+/// Ctrl-c sends cancel-pair and goes on waiting for the terminal sample
+/// the cancel causes. A cancel the daemon can't be asked ends the wait as
+/// an error, and so does a second ctrl-c: a daemon that restarted holds no
+/// session and will publish nothing for this attempt.
 pub(crate) async fn watch_pairing(
     session: &Session,
     caller: &Caller,
@@ -252,6 +265,7 @@ pub(crate) async fn watch_pairing(
         .await
         .map_err(|e| anyhow!("subscribe progress: {e}"))?;
     let mut interrupt = interrupt()?;
+    let mut cancelling = false;
     loop {
         tokio::select! {
             sample = subscriber.recv_async() => {
@@ -281,8 +295,20 @@ pub(crate) async fn watch_pairing(
                 }
             }
             _ = interrupt.recv() => {
+                if cancelling {
+                    bail!("interrupted before the daemon reported how the pairing ended");
+                }
+                cancelling = true;
                 let _ = writeln!(io::stderr(), "cancelling…");
-                let _ = call::<manager::CancelPair>(caller, &(), &rpc::TvRef { id }).await;
+                match caller.call::<manager::CancelPair>(&(), &rpc::TvRef { id }).await {
+                    Ok(rpc::Ack {}) => {}
+                    // No session to cancel: the attempt ended a moment ago
+                    // and its terminal sample is still to be read here, or
+                    // the daemon restarted and none is coming.
+                    Err(RpcError::Service(refusal))
+                        if refusal.code == ErrorCode::PairingNotFound => {}
+                    Err(error) => return Err(error).context("cancel the pairing"),
+                }
             }
         }
     }

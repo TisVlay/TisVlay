@@ -3,10 +3,13 @@
 
 use std::path::PathBuf;
 
+use anyhow::Context;
+
 /// The daemon's flags, under `tisvlay service daemon`.
 #[derive(clap::Args, Debug)]
 pub struct Args {
-    /// Unix socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock).
+    /// Unix socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock;
+    /// required when XDG_RUNTIME_DIR is unset).
     #[arg(long)]
     socket: Option<PathBuf>,
 
@@ -81,6 +84,15 @@ fn default_config_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("tisvlay-daemon.toml"))
 }
 
+/// Where the daemon listens: its flag, else the per-user default. With
+/// neither there is no private place for a socket, and the daemon says
+/// so instead of binding somewhere shared.
+fn listen_socket(flag: Option<PathBuf>, default: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    flag.or(default).context(
+        "XDG_RUNTIME_DIR isn't set, so the daemon has no default socket to listen on: pass --socket",
+    )
+}
+
 /// Run the daemon until it shuts down, on a runtime of its own.
 pub fn main(args: Args) -> anyhow::Result<()> {
     tokio::runtime::Builder::new_multi_thread()
@@ -103,9 +115,10 @@ async fn run_daemon(args: Args) -> anyhow::Result<()> {
         Some(args.config.unwrap_or_else(default_config_path))
     };
     crate::run(crate::DaemonOptions {
-        socket: args
-            .socket
-            .unwrap_or_else(tisvlay_protocol::bootstrap::default_socket_path),
+        socket: listen_socket(
+            args.socket,
+            tisvlay_protocol::bootstrap::default_socket_path(),
+        )?,
         site: args.site,
         store,
         seed: args.seed,
@@ -119,4 +132,21 @@ async fn run_daemon(args: Args) -> anyhow::Result<()> {
         seat_access: args.seat_access,
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_daemon_with_no_flag_and_no_runtime_directory_asks_for_its_socket() {
+        let dev = PathBuf::from("/run/user/1000/tisvlay/zenoh.sock");
+        let flag = PathBuf::from("/srv/tv.sock");
+        assert_eq!(listen_socket(None, Some(dev.clone())).unwrap(), dev);
+        assert_eq!(listen_socket(Some(flag.clone()), Some(dev)).unwrap(), flag);
+        assert_eq!(listen_socket(Some(flag.clone()), None).unwrap(), flag);
+        let refusal = listen_socket(None, None).unwrap_err().to_string();
+        assert!(refusal.contains("XDG_RUNTIME_DIR"), "{refusal}");
+        assert!(refusal.contains("--socket"), "{refusal}");
+    }
 }

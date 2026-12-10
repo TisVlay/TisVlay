@@ -610,9 +610,9 @@ component StepConfigure {
     // Pass individual fields rather than the struct — avoids Slint's
     // model-row-into-struct binding edge cases and makes the values
     // explicit at the call site.
-    in property <string> selected-vendor;
-    // Display name for `selected-vendor`, looked up in Rust via the
-    // wizard's `supported-vendors` model.
+    //
+    // The vendor's display name, looked up in Rust via the wizard's
+    // `supported-vendors` model.
     in property <string> selected-vendor-name;
     in property <string> selected-address;
     in property <string> selected-hw-model;
@@ -779,7 +779,6 @@ component StepConfigure {
 component StepPair {
     in property <string> phase;        // "awaiting_tv" / "complete" / "failed" / ""
     in property <string> message;
-    in property <string> tv-address;
     /// False while re-pairing, which has no discovery to go back to.
     in property <bool> can-go-back: true;
     callback retry();
@@ -1094,8 +1093,11 @@ export component PairingWizardPane inherits Rectangle {
     init => {
         root.footer-row = Nav.next-row-id();
         // Opened by key (the "+" is gone with the list): focus the
-        // discovery step a tick later, once it exists.
-        if (Nav.focus-visible) {
+        // discovery step a tick later, once it exists. Not when the
+        // keys are on the sidebar: the pane is made again each time
+        // TVs shows, with the wizard still open in it, and arriving on
+        // the TVs item along the rail must leave focus on the item.
+        if (Nav.focus-visible && Nav.column != 0) {
             open-focus.running = true;
         }
     }
@@ -1185,7 +1187,6 @@ export component PairingWizardPane inherits Rectangle {
                     manual-add => { PairingWizard.manual-add(); }
                 }
                 if PairingWizard.step == 2: StepConfigure {
-                    selected-vendor: PairingWizard.selected-vendor;
                     selected-vendor-name: PairingWizard.selected-vendor-name;
                     selected-address: PairingWizard.selected-address;
                     selected-hw-model: PairingWizard.selected-hw-model;
@@ -1203,7 +1204,6 @@ export component PairingWizardPane inherits Rectangle {
                 if PairingWizard.step == 3: StepPair {
                     phase: PairingWizard.pair-phase;
                     message: PairingWizard.pair-message;
-                    tv-address: PairingWizard.selected-address;
                     can-go-back: !PairingWizard.re-pair;
                     retry => { PairingWizard.retry-pair(); }
                     back-to-discovery => { PairingWizard.back-to-discovery(); }

@@ -31,7 +31,8 @@ pub use error::{BoxError, Error, Result, Service};
 /// The default socket paths a client connects to: the daemon's
 /// (`DaemonClient::connect`) and the per-user session service's, which
 /// the tray's settings service shares (`SessionClient::connect`,
-/// `TrayClient::connect`).
+/// `TrayClient::connect`). The per-user one is `None` with no runtime
+/// directory (`XDG_RUNTIME_DIR` unset).
 pub use tisvlay_protocol::bootstrap::{default_connect_socket_path, default_session_socket_path};
 pub use tisvlay_protocol::error::ErrorCode;
 pub use tisvlay_protocol::payload::{
@@ -63,13 +64,14 @@ pub type UserProfileBody = UserProfileConfig;
 /// dropping the stream undeclares it, where a forwarding task would keep
 /// it until its next sample, which may never come. Samples are skipped
 /// while the daemon is known to run another release.
-fn owned_stream<S, T, F>(
+fn owned_stream<S, I, T, F>(
     subscriber: S,
-    samples: zenoh::handlers::fifo::RecvStream<'static, zenoh::sample::Sample>,
+    samples: I,
     handshake: &Arc<Handshake>,
     mut decode: F,
-) -> impl futures_core::Stream<Item = T> + use<S, T, F>
+) -> impl futures_core::Stream<Item = T> + use<S, I, T, F>
 where
+    I: futures_core::Stream<Item = zenoh::sample::Sample>,
     F: FnMut(&zenoh::sample::Sample) -> Option<T>,
 {
     use futures_util::StreamExt;
@@ -398,7 +400,9 @@ impl DaemonClient {
         )
         .await
         .map_err(|e| Error::transport("connect to the daemon socket", e))?;
-        Self::with_session(session, site).await
+        let this = Self::with_session(session, site).await?;
+        this.look_up(socket);
+        Ok(this)
     }
 
     /// Start mirroring over a zenoh `session` the caller already holds on
@@ -408,6 +412,10 @@ impl DaemonClient {
     /// should be opened the way [`Self::connect`] opens it, with
     /// `tisvlay_protocol::bootstrap::client_config_resilient`. Fails only
     /// with [`Error::Transport`].
+    ///
+    /// The client doesn't know which socket `session` is on: call
+    /// [`Self::look_up`] with it for [`Self::is_presence_known`] to get
+    /// its answer while no daemon runs.
     pub async fn with_session(session: Session, site: &str) -> Result<Self> {
         let caller = Arc::new(Caller::new(session.clone(), site));
         let mirror = LifetimeMirror::<SystemMirror>::start(&session, site, &caller).await?;
@@ -423,9 +431,35 @@ impl DaemonClient {
 
     /// Whether the daemon's liveliness token is present: a mirror read.
     /// `true` doesn't promise the next rpc succeeds (the daemon may be
-    /// stopping, or run another release).
+    /// stopping, or run another release). `false` on a new client says
+    /// nothing until [`Self::is_presence_known`].
     pub fn is_available(&self) -> bool {
         self.mirror.is_available()
+    }
+
+    /// Ask once at `socket`, the daemon socket this client's session is
+    /// on, whether a daemon is there, so that
+    /// [`Self::is_presence_known`] has its answer when none is.
+    /// [`Self::connect`] does this itself. Returns at once; the answer
+    /// arrives on its own.
+    pub fn look_up(&self, socket: &Path) {
+        self.mirror.look_up(socket, &self.site);
+    }
+
+    /// Whether the daemon's presence is known yet. A new client reads as
+    /// not available before it has found out either way: its link dials
+    /// in the background. This turns `true`, and stays so, once
+    /// [`Self::is_available`] has an answer behind it: the daemon was
+    /// found (and `is_available` is `true` from that moment), or the
+    /// lookup at its socket answered that none is there. Read it before
+    /// `is_available`, so the two agree. A mirror read.
+    pub fn is_presence_known(&self) -> bool {
+        self.mirror.is_known()
+    }
+
+    /// Wait until [`Self::is_presence_known`].
+    pub async fn presence_known(&self) {
+        self.mirror.known().await;
     }
 
     /// Whether the service's cached state has arrived in the mirror for
@@ -568,13 +602,24 @@ impl DaemonClient {
         &self,
     ) -> Result<impl futures_core::Stream<Item = (Uuid, PairingProgress)> + use<>> {
         self.refuse_known_mismatch()?;
+        // Queued without bound. The caches replay in one burst, whether or
+        // not the stream is being read, and zenoh's own queue holds 256
+        // samples and stops the session's reader when full: with more
+        // than that cached, a caller that awaits an rpc before reading the
+        // stream would never get its reply. What the daemon caches per TV
+        // is what bounds the queue.
+        let (queue, mut queued) = mpsc::unbounded_channel();
         let sub = self
             .session
             .declare_subscriber(keys::pairing_progress_wild(&self.site))
+            .callback(move |sample| {
+                // Nobody is reading once the stream has gone.
+                let _ = queue.send(sample);
+            })
             .history(HistoryConfig::default().detect_late_publishers())
             .await
             .map_err(|e| Error::transport("subscribe to pairing progress", e))?;
-        let samples = (*sub).clone().into_stream();
+        let samples = futures_util::stream::poll_fn(move |cx| queued.poll_recv(cx));
         let site = self.site.clone();
         Ok(owned_stream(sub, samples, &self.handshake, move |sample| {
             let tv = keys::parse_pairing_progress(&site, sample.key_expr().as_str())?;
@@ -1054,6 +1099,7 @@ impl DaemonClient {
 #[derive(Debug, Clone)]
 pub struct SessionClient {
     caller: Arc<Caller>,
+    site: String,
     mirror: LifetimeMirror<UserMirror>,
     events: broadcast::Sender<StateEvent>,
     handshake: Arc<Handshake>,
@@ -1071,17 +1117,24 @@ impl SessionClient {
         )
         .await
         .map_err(|e| Error::transport("connect to the session socket", e))?;
-        Self::with_session(session, site).await
+        let this = Self::with_session(session, site).await?;
+        this.look_up(socket);
+        Ok(this)
     }
 
     /// Start mirroring over a zenoh `session` the caller already holds on
     /// the session service's socket, like [`DaemonClient::with_session`].
     /// Fails only with [`Error::Transport`].
+    ///
+    /// The client doesn't know which socket `session` is on: call
+    /// [`Self::look_up`] with it for [`Self::is_presence_known`] to get
+    /// its answer while no session service runs.
     pub async fn with_session(session: Session, site: &str) -> Result<Self> {
         let caller = Arc::new(Caller::new(session.clone(), site));
         let mirror = LifetimeMirror::<UserMirror>::start(&session, site, &caller).await?;
         Ok(Self {
             caller,
+            site: site.to_string(),
             events: mirror.events().clone(),
             handshake: Arc::clone(mirror.handshake()),
             mirror,
@@ -1089,10 +1142,34 @@ impl SessionClient {
     }
 
     /// Whether the session service's liveliness token is present: a
-    /// mirror read, with the same caveat as
+    /// mirror read, with the same caveats as
     /// [`DaemonClient::is_available`].
     pub fn is_available(&self) -> bool {
         self.mirror.is_available()
+    }
+
+    /// Ask once at `socket`, the user socket this client's session is
+    /// on, whether a session service is there, so that
+    /// [`Self::is_presence_known`] has its answer when none is.
+    /// [`Self::connect`] does this itself. Returns at once; the answer
+    /// arrives on its own.
+    pub fn look_up(&self, socket: &Path) {
+        self.mirror.look_up(socket, &self.site);
+    }
+
+    /// Whether the session service's presence is known yet, like
+    /// [`DaemonClient::is_presence_known`]: `true`, and staying so, once
+    /// the service was found (and [`Self::is_available`] is `true` from
+    /// that moment), or the lookup at its socket answered that none is
+    /// there. Read it before `is_available`, so the two agree. A mirror
+    /// read.
+    pub fn is_presence_known(&self) -> bool {
+        self.mirror.is_known()
+    }
+
+    /// Wait until [`Self::is_presence_known`].
+    pub async fn presence_known(&self) {
+        self.mirror.known().await;
     }
 
     /// Whether the service's cached state has arrived in the mirror for
@@ -1288,6 +1365,7 @@ impl SessionClient {
 #[derive(Debug, Clone)]
 pub struct TrayClient {
     caller: Arc<Caller>,
+    site: String,
     mirror: LifetimeMirror<TrayMirror>,
     events: broadcast::Sender<StateEvent>,
     handshake: Arc<Handshake>,
@@ -1306,18 +1384,45 @@ impl TrayClient {
         .map_err(|e| Error::transport("connect to the tray socket", e))?;
         let caller = Arc::new(Caller::new(session.clone(), site));
         let mirror = LifetimeMirror::<TrayMirror>::start(&session, site, &caller).await?;
-        Ok(Self {
+        let this = Self {
             caller,
+            site: site.to_string(),
             events: mirror.events().clone(),
             handshake: Arc::clone(mirror.handshake()),
             mirror,
-        })
+        };
+        this.look_up(socket);
+        Ok(this)
     }
 
     /// Whether the tray's liveliness token is present, with the same
-    /// caveat as [`DaemonClient::is_available`]. No rpc.
+    /// caveats as [`DaemonClient::is_available`]. No rpc.
     pub fn is_available(&self) -> bool {
         self.mirror.is_available()
+    }
+
+    /// Ask once at `socket`, the user socket this client's session is
+    /// on, whether a tray is there, so that [`Self::is_presence_known`]
+    /// has its answer when none is. [`Self::connect`] does this itself.
+    /// Returns at once; the answer arrives on its own.
+    pub fn look_up(&self, socket: &Path) {
+        self.mirror.look_up(socket, &self.site);
+    }
+
+    /// Whether the tray's presence is known yet, like
+    /// [`DaemonClient::is_presence_known`]: `true`, and staying so, once
+    /// the tray was found (and [`Self::is_available`] is `true` from that
+    /// moment), or the lookup at its socket answered that none is there:
+    /// no tray on a session service's socket, or nothing serving the
+    /// socket at all. Read it before `is_available`, so the two agree. A
+    /// mirror read.
+    pub fn is_presence_known(&self) -> bool {
+        self.mirror.is_known()
+    }
+
+    /// Wait until [`Self::is_presence_known`].
+    pub async fn presence_known(&self) {
+        self.mirror.known().await;
     }
 
     /// Whether the service's cached state has arrived in the mirror for
@@ -1407,60 +1512,42 @@ impl TrayClient {
     }
 }
 
-/// Announce a service's liveliness edge (`announce`) and keep its client's
-/// release check in step: a service that went away loses its release
-/// before the announcement, so a reader acting on it sees none, and its
-/// next lifetime gets a fresh check. One that appeared is checked at once,
-/// after the announcement, so its release (and a mismatch) reaches the
-/// watcher without waiting for a call. A failed check is retried, backing
-/// off, for as long as that lifetime lasts. The check runs on its own
-/// task, so a slow `info` never holds up the next liveliness edge.
-fn on_liveliness<F, Fut>(
-    alive: bool,
-    announce: StateEvent,
-    handshake: &Arc<Handshake>,
+/// Check the release of a service that just appeared, so it (and a
+/// mismatch) reaches the watcher without waiting for a call. A failed
+/// check is retried, backing off, until one settles.
+///
+/// This is a future for the task that holds the service's lifetime, not
+/// a task of its own: the check ends with the lifetime, and with it the
+/// hold on the session that `caller` has. That task isn't the one reading
+/// liveliness, so a slow `info` never holds up the next edge.
+async fn check_release<F, Fut>(
+    handshake: &Handshake,
     events: &broadcast::Sender<StateEvent>,
     caller: &Arc<Caller>,
     service: Service,
     info: F,
 ) where
-    F: Fn(Arc<Caller>) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = std::result::Result<ServiceInfo, tisvlay_protocol::caller::RpcError>>
-        + Send,
+    F: Fn(Arc<Caller>) -> Fut,
+    Fut: Future<Output = std::result::Result<ServiceInfo, tisvlay_protocol::caller::RpcError>>,
 {
-    if !alive {
-        handshake.reset();
-        let _ = events.send(announce);
-        return;
-    }
-    // Read before spawning, on the liveliness task: a `reset` for this
-    // service going away can only come after it.
-    let lifetime = handshake.lifetime();
-    let _ = events.send(announce);
-    let handshake = Arc::clone(handshake);
-    let events = events.clone();
-    let caller = Arc::clone(caller);
-    tokio::spawn(async move {
-        let mut backoff = CHECK_RETRY_FIRST;
-        loop {
-            let caller = Arc::clone(&caller);
-            let checked = handshake
-                .ensure(&events, || async {
-                    info(caller).await.map_err(|e| Error::from_rpc(service, e))
-                })
-                .await;
-            // Settled, a mismatch included; or the service went away, and
-            // its next lifetime gets its own check.
-            if handshake.info().is_some() || handshake.lifetime() != lifetime {
-                return;
-            }
-            if let Err(e) = checked {
-                debug!(%service, error = %e, ?backoff, "release check failed; retrying");
-            }
-            tokio::time::sleep(backoff).await;
-            backoff = (backoff * 2).min(CHECK_RETRY_MAX);
+    let mut backoff = CHECK_RETRY_FIRST;
+    loop {
+        let caller = Arc::clone(caller);
+        let checked = handshake
+            .ensure(events, || async {
+                info(caller).await.map_err(|e| Error::from_rpc(service, e))
+            })
+            .await;
+        // Settled, a mismatch included.
+        if handshake.info().is_some() {
+            return;
         }
-    });
+        if let Err(e) = checked {
+            debug!(%service, error = %e, ?backoff, "release check failed; retrying");
+        }
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(CHECK_RETRY_MAX);
+    }
 }
 
 /// The first wait before a failed release check is retried, doubling up

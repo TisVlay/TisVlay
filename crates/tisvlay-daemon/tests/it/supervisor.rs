@@ -10,7 +10,7 @@ use tisvlay_core::{
     VendorConfig,
 };
 use tisvlay_daemon::VendorReg;
-use tisvlay_world::{Command, TvRecord};
+use tisvlay_world::{Command, StoreSnapshot, TvRecord};
 use uuid::Uuid;
 
 /// A connector whose dial planning panics: the reactor calls
@@ -90,11 +90,23 @@ async fn a_dead_reactor_ends_the_stack_with_an_error() {
     assert!(format!("{error:#}").contains("world reactor"), "{error:#}");
 }
 
+/// An edit the store writer is still holding for its debounce when the
+/// daemon shuts down reaches the file: the shutdown stops the world,
+/// which closes the writer's channel, and waits for the writer's flush.
 #[tokio::test(flavor = "multi_thread")]
 async fn shutdown_flushes_the_pending_store_write() {
     let dir = tisvlay_test::socket_tempdir();
     let socket = dir.path().join("s.sock");
     let store = dir.path().join("daemon.toml");
+    // The TV is in the store from boot, and the edit is a rename: adding
+    // a TV, or changing one's vendor config, is written at once, and
+    // would be on disk before any shutdown.
+    let id = Uuid::new_v4();
+    let mut config = VendorConfig::new();
+    config.insert("address", "mock://flush");
+    let mut stored = StoreSnapshot::default();
+    stored.tv.push(record(id, "mock", config));
+    std::fs::write(&store, toml::to_string(&stored).unwrap()).unwrap();
     let (connector, _discovery) = tisvlay_mock::new_production_parts();
     let stack = tisvlay_daemon::serve(
         &socket,
@@ -110,19 +122,20 @@ async fn shutdown_flushes_the_pending_store_write() {
         .declare_subscriber(tisvlay_protocol::keys::tv_all("t"))
         .await
         .unwrap();
-    let id = Uuid::new_v4();
-    let mut config = VendorConfig::new();
-    config.insert("address", "mock://flush");
-    stack.world.command(Command::AddTv {
-        record: Box::new(record(id, "mock", config)),
+    stack.world.command(Command::SetName {
+        id,
+        name: "Flushed".into(),
         reply: None,
     });
-    // The TV's first state publish rides the same step as its store
-    // snapshot; shut down then, well inside the writer's debounce.
+    // The rename's identity publish rides the same step as its store
+    // snapshot; shut down then, inside the writer's debounce.
     let shutdown = async move {
-        let wanted = id.to_string();
         while let Ok(sample) = states.recv_async().await {
-            if sample.key_expr().as_str().contains(&wanted) {
+            let renamed = tisvlay_protocol::keys::parse_tv_path("t", sample.key_expr().as_str())
+                == Some((id, "meta/identity"))
+                && serde_json::from_slice::<serde_json::Value>(&sample.payload().to_bytes())
+                    .is_ok_and(|identity| identity["name"] == "Flushed");
+            if renamed {
                 return;
             }
         }
@@ -133,7 +146,10 @@ async fn shutdown_flushes_the_pending_store_write() {
         .unwrap();
     let snapshot = tisvlay_daemon::load_store(&store).unwrap();
     assert!(
-        snapshot.tv.iter().any(|tv| tv.id == id),
+        snapshot
+            .tv
+            .iter()
+            .any(|tv| tv.id == id && tv.name == "Flushed"),
         "the pending snapshot was flushed on shutdown"
     );
 }

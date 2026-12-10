@@ -40,6 +40,10 @@ export global Select {
     in-out property <int> owner;
     // Keyboard cursor within the open list; -1 while no row has it.
     in-out property <int> highlight;
+    // The row the list opened on, the current value's: what places the
+    // list at first. The cursor moves on with the keys and the pointer;
+    // this stays.
+    in-out property <int> open-at;
     // Bumped on a pick; the owning button reads `picked-index` in its change
     // handler and re-emits `selected` / `selected-index`. The value is
     // derived from `options[picked-index]` — no separate stored copy.
@@ -58,6 +62,7 @@ export global Select {
         // closes it without a pick; a list marked by label starts on its
         // first row.
         root.highlight = keys.length > 0 ? -1 : 0;
+        root.open-at = 0;
         root.open = true;
     }
 
@@ -107,6 +112,7 @@ component SelectRow inherits Rectangle {
     init => {
         if (root.is-current) {
             Select.highlight = root.index;
+            Select.open-at = root.index;
         }
     }
     // A keyboard step keeps the cursor in view, including after a wheel
@@ -193,6 +199,16 @@ export component SelectOverlay inherits Rectangle {
         root.margin,
         max(root.margin, root.height - root.list-h - root.margin));
 
+    // The owning button keeps focus while its list is open and takes
+    // every key, so nothing asks for a column then. A request means a
+    // landing: the button went away under the list (its TV or profile
+    // removed, the TVs gone with the daemon), where it can't close the
+    // list itself, and focus is being placed elsewhere.
+    property <int> column-mirror: Nav.column-tick;
+    changed column-mirror => {
+        Select.close();
+    }
+
     // Scrim: dismiss on click outside, and swallow wheel scroll so the
     // list stays anchored (the background can't scroll out from under it).
     if Select.open: TouchArea {
@@ -226,12 +242,14 @@ export component SelectOverlay inherits Rectangle {
         // focus put means Tab traversal survives the popup and needs no
         // focus hand-back. The ScrollView keeps a list longer than
         // `max-visible` inside the flyout; this binding shows the current
-        // value when the list opens (the rows are created and the cursor
-        // set in that same pass), and the cursor row keeps itself in
-        // view as it moves.
+        // value when the list opens (the rows are created and the row
+        // it opens on set in that same pass), and the cursor row keeps
+        // itself in view as it moves. Bound to the row it opened on, not
+        // the cursor, which the pointer moves too: the list must not
+        // scroll under a pointer that is only passing over it.
         ScrollView {
             content-width: self.visible-width;
-            content-y: -max(0px, (Select.highlight - root.vis + 1) * root.row-h);
+            content-y: -max(0px, (Select.open-at - root.vis + 1) * root.row-h);
             VerticalLayout {
                 padding: root.pad;
                 for opt[i] in Select.options: SelectRow {

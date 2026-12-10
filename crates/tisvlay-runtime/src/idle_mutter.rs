@@ -194,9 +194,11 @@ mod ffi {
                             Ok(id) => tracker.armed_active(id),
                             Err(e) => {
                                 // Without the resume detector this cycle's
-                                // Resumed edges are lost; bail so the idle
-                                // adapter re-registers a fresh transport
-                                // rather than stranding the watch.
+                                // Resumed edges are lost; bail so the
+                                // consumer starts over on a fresh transport
+                                // rather than stranding the watch (the
+                                // session's adapter re-registers, the
+                                // greeter exits to be restarted).
                                 warn!(%e, "Mutter add_user_active_watch failed; re-registering");
                                 return;
                             }

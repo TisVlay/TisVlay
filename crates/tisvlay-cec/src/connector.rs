@@ -648,6 +648,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn connect_advertises_the_name_over_a_claim_with_no_address_yet() {
+        // The adapter reads as unclaimed while the kernel holds a
+        // configuration for it, which the claim would clear after the name
+        // is set unless the open clears it first.
+        let opener = Arc::new(
+            FakeCecLinkOpener::new(PowerStatus::On).holding_an_unaddressed_claim("Restored"),
+        );
+        let conn = CecConnector::with_opener(opener.clone());
+        let cfg: VendorConfig = toml::from_str(r#"device = "/dev/cec0""#).unwrap();
+        conn.connect(&cfg).await.expect("connect");
+        assert_eq!(opener.adapter_osd_name().as_deref(), Some("TisVlay"));
+    }
+
+    #[tokio::test]
     async fn connect_with_advertising_off_drops_a_held_name() {
         let opener = Arc::new(FakeCecLinkOpener::new(PowerStatus::On));
         let conn = CecConnector::with_opener(opener.clone());

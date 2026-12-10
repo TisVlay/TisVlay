@@ -197,15 +197,20 @@ fn drop_screen_on_intent(e: &mut EntityCommands) {
     });
 }
 
-/// A newer off intent cancels a held wake: a pending wake dial that isn't
-/// in flight. The TV still reconnects, as a plain connect, which never
-/// powers it on, and the wake reports failed so a client following it
-/// stops waiting. The wake's input restore goes with it: the reconnect
-/// may land hours later, on a TV someone is watching. A wake already
-/// dialing is left to finish: its outcome is already on its way.
+/// A newer off intent cancels a wake nothing has been sent for: a held
+/// wake (a pending wake dial that isn't in flight), and a power-on owed
+/// behind a plain dial in flight. The TV still connects, as a plain
+/// connect, which never powers it on. The wake's input restore goes with
+/// it: the reconnect may land hours later, on a TV someone is watching. A
+/// held wake reports failed, so a client following what it announced
+/// stops waiting. An owed power-on announced nothing and ends silently,
+/// and the dial in flight becomes the first attempt of the plain budget.
+/// A wake already dialing is left to finish: its outcome is already on
+/// its way.
 fn cancel_held_wake(commands: &mut Commands, entity: Entity) {
     commands.entity(entity).queue(|mut e: EntityWorldMut| {
-        if e.contains::<Reconnecting>() {
+        let dialing = e.contains::<Reconnecting>();
+        if dialing && e.get::<LatestDial>().is_none_or(|dial| dial.wake) {
             return;
         }
         let Some(mut pending) = e.get_mut::<PendingConnect>() else {
@@ -215,6 +220,9 @@ fn cancel_held_wake(commands: &mut Commands, entity: Entity) {
             return;
         }
         pending.wake = false;
+        if dialing {
+            pending.attempts = pending.attempts.max(1);
+        }
         e.remove::<(HeldWake, DesiredInput)>();
         if e.get::<DispatchVerify>().is_some_and(|v| v.target_on) {
             e.remove::<DispatchVerify>();
@@ -222,6 +230,10 @@ fn cancel_held_wake(commands: &mut Commands, entity: Entity) {
         let Some(tv) = e.get::<TvId>().map(|id| id.0) else {
             return;
         };
+        if dialing {
+            tracing::info!(%tv, "an off intent cancelled the power-on asked for during the dial");
+            return;
+        }
         tracing::info!(%tv, "an off intent cancelled a held wake");
         e.world_scope(|world| {
             let site = Site(world.resource::<Site>().0.clone());
@@ -494,7 +506,8 @@ mod tests {
 
     /// `session_action` threads the resolved action's `while_streaming`
     /// gate (and `restore_input`) alongside the mapped `ProfileAction`.
-    /// The bare form fires while armed; a gated table suppresses.
+    /// The bare form is suppressed while armed; a table with
+    /// `while_streaming = true` fires.
     #[test]
     fn session_action_carries_the_while_streaming_gate() {
         // A bare action: gated (gate implicitly false, suppress-by-

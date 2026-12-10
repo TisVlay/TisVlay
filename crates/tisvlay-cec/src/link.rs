@@ -42,7 +42,9 @@ use crate::VENDOR_ID;
 pub(crate) trait CecLinkOpener: Send + Sync + std::fmt::Debug {
     /// Open a tx handle for `device`, with the adapter holding a Playback
     /// logical address. `claim` says whether this open takes the claim over
-    /// (and with which OSD name) or reuses one the adapter already holds.
+    /// (and with which OSD name) or reuses one the adapter already holds. A
+    /// claim it makes passes none of the remote's keys on, whatever the one
+    /// before it did, until [`CecLink::set_rc_passthrough`] allows it.
     async fn open(
         &self,
         device: &str,
@@ -104,9 +106,11 @@ pub(crate) trait CecLink: Send + Sync + std::fmt::Debug {
 #[async_trait]
 pub(crate) trait CecMonitor: Send + Sync + std::fmt::Debug {
     /// Await the next inbound message, paired with its initiator (so the
-    /// caller can ignore the adapter's own looped-back frames). `Ok(None)`
-    /// on a receive timeout (the caller loops, re-checking whether it
-    /// should keep listening); `Err` on a transient or fatal rx error.
+    /// caller can tell the TV's frames from another device's). These are
+    /// frames the adapter received: a follower isn't counted on for the
+    /// ones the adapter sends. `Ok(None)` on a receive timeout (the caller
+    /// loops, re-checking whether it should keep listening); `Err` on a
+    /// transient or fatal rx error.
     async fn recv(&self) -> Result<Option<(LogicalAddress, Message)>>;
 }
 
@@ -121,9 +125,11 @@ pub(crate) enum Claim<'a> {
     /// (`connect`, `wake_and_connect`) own the label and use this.
     Advertise(Option<&'a str>),
     /// Reuse a held claim and its name as they are, and claim without a
-    /// name only when the adapter holds none. The bare wake and the
-    /// discovery probe use this, so they never change the label a
-    /// connection advertised.
+    /// name only when the adapter has no logical address. The bare wake and
+    /// the discovery probe use this, so they don't change the label of a
+    /// claim a connection holds. (A claim that has no address yet reads as
+    /// none, and loses its name to this one until the next advertising
+    /// open.)
     Keep,
 }
 
@@ -133,7 +139,7 @@ pub(crate) enum Claim<'a> {
 pub(crate) enum ClaimPlan {
     /// Use the held claim untouched.
     Reuse,
-    /// Clear the held claim when `clear`, set `name`, then claim.
+    /// Clear what the adapter holds when `clear`, set `name`, then claim.
     Claim { clear: bool, name: Option<String> },
 }
 
@@ -142,12 +148,18 @@ impl ClaimPlan {
     /// nothing) as idempotent defense: config normalizes at parse, but this
     /// seam takes any `&str`.
     ///
-    /// **Load-bearing order:** a held claim is cleared *before* the name is
-    /// set. On a clear the kernel blanks its stored name and copies its
-    /// config back over linux-cec's, so a name set first is lost. That is
-    /// what happens when `set_logical_address` clears a held claim itself,
-    /// and the kernel then refuses the TV's `<Give OSD Name>`, so the input
-    /// reads "HDMI 1".
+    /// **Load-bearing order:** an advertising open clears what the adapter
+    /// holds *before* the name is set. On a clear the kernel blanks its
+    /// stored name and copies its config back over linux-cec's, so a name
+    /// set first is lost. That is what happens when `set_logical_address`
+    /// clears a held configuration itself, and the kernel then refuses the
+    /// TV's `<Give OSD Name>`, so the input reads "HDMI 1".
+    ///
+    /// The clear doesn't depend on `claimed`: `set_logical_address` goes by
+    /// the configuration the kernel holds, and an adapter holds one with no
+    /// logical address while its claim is in progress or waits on a valid
+    /// physical address. Clearing an adapter that holds nothing does
+    /// nothing.
     pub(crate) fn new(claim: Claim<'_>, claimed: bool) -> Self {
         match claim {
             Claim::Keep if claimed => Self::Reuse,
@@ -156,7 +168,7 @@ impl ClaimPlan {
                 name: None,
             },
             Claim::Advertise(name) => Self::Claim {
-                clear: claimed,
+                clear: true,
                 name: name.and_then(crate::identity::clamp_osd_name),
             },
         }
@@ -230,14 +242,15 @@ impl CecMonitor for LinuxCecMonitor {
     }
 }
 
-/// The CEC ceiling for a single message round-trip is one second; use it
-/// for the power-status query.
+/// The reply window for the power-status query: `Timeout::MAX`, the one
+/// second CEC gives a reply.
 const POWER_QUERY_TIMEOUT: Timeout = Timeout::MAX;
 
-/// Bound for the best-effort identity queries (OSD name, vendor). Unlike
-/// power, identity is optional — a TV that never answers `Give OSD Name`
-/// must not stall connect or discovery, so this is a short, finite wait
-/// (the CEC spec's own response window is ~1 s) rather than `Timeout::MAX`.
+/// The reply window asked for each best-effort identity query (OSD name,
+/// vendor): twice the power query's. Unlike power, identity is optional, so
+/// a TV that never answers `Give OSD Name` doesn't fail connect or
+/// discovery: a query that times out only leaves its field out, and delays
+/// them by this window.
 fn identity_query_timeout() -> Timeout {
     Timeout::from_ms(2000)
 }
@@ -246,8 +259,8 @@ fn identity_query_timeout() -> Timeout {
 ///
 /// `AsyncDevice` runs a dedicated worker thread that it joins on drop.
 /// The connection's task drops this link with the connection, so that
-/// join is bounded by the in-flight ioctl — CEC message timeouts cap at
-/// one second.
+/// join is bounded by the in-flight ioctl: a query's reply window, of which
+/// [`identity_query_timeout`] is the longest.
 #[derive(Debug)]
 struct LinuxCecLink {
     device: AsyncDevice,
@@ -311,6 +324,13 @@ impl LinuxCecLink {
         if clear {
             dev.clear_logical_addresses().await.map_err(map_cec_err)?;
         }
+        // The claim below starts without flags, RC passthrough among them.
+        // The kernel keeps the last claim's flags through a clear and hands
+        // them back with its config, so they are reset here, after the
+        // clear, or the claim would inherit them.
+        dev.set_logical_address_flags(LogicalAddressFlags::empty())
+            .await
+            .map_err(map_cec_err)?;
         // Advertise our OSD name before claiming the logical address, so the
         // name rides the same log-address configuration the kernel then
         // auto-answers <Give OSD Name> from. Set while unregistered, so this
@@ -474,7 +494,9 @@ impl CecLink for LinuxCecLink {
             .unwrap_or_default();
         let name = crate::identity::clamp_osd_name(&String::from_utf8_lossy(name));
         // The order `ClaimPlan` documents: clearing blanks the stored name
-        // and flags, so both go back on after it, then the claim.
+        // and copies the kernel's config, the held flags with it, back over
+        // linux-cec's, so the name and the new flags go on after it, then
+        // the claim.
         self.device
             .clear_logical_addresses()
             .await
@@ -609,6 +631,7 @@ mod fake {
     use super::*;
     use parking_lot::Mutex;
     use std::collections::VecDeque;
+    use tokio::sync::mpsc;
 
     /// A scripted `CecLink` for tests: holds a mutable power status that
     /// `power_on` / `power_off` flip, so connector and connection logic
@@ -739,6 +762,9 @@ mod fake {
         /// When set, the monitor's `recv` returns `ConnectionClosed` once
         /// its script drains — models a real adapter disconnect.
         monitor_fails: bool,
+        /// The receiving end of [`Self::monitor_feed`], which the first
+        /// `open_monitor` after it hands to its [`FakeCecMonitor`].
+        monitor_feed: Mutex<Option<Feed>>,
         /// Scripted `(osd_name, vendor_id)` the opened [`FakeCecLink`]
         /// reports; `None` = no identity.
         identity: Option<(String, Option<linux_cec::VendorId>)>,
@@ -751,9 +777,22 @@ mod fake {
         /// argument — so tests observe the advertised bytes and clamp
         /// regressions surface in the advertise assertions.
         opened_with: Mutex<Vec<Option<String>>>,
-        /// The adapter's claim as the kernel holds it across opens: `None`
-        /// when unclaimed, else the OSD name it answers the TV with.
-        adapter: Mutex<Option<Option<String>>>,
+        /// The adapter's log-address configuration as the kernel holds it
+        /// across opens: `None` when it holds none.
+        adapter: Mutex<Option<HeldClaim>>,
+    }
+
+    /// Inbound (initiator, message) pairs a test sends a monitor as it runs.
+    type Feed = mpsc::UnboundedReceiver<(LogicalAddress, Message)>;
+
+    /// A log-address configuration the fake adapter holds.
+    #[derive(Debug)]
+    struct HeldClaim {
+        /// The OSD name it answers the TV with.
+        name: Option<String>,
+        /// It has a logical address. One without (its claim is in progress,
+        /// or waits on a valid physical address) reads as unclaimed.
+        addressed: bool,
     }
 
     impl FakeCecLinkOpener {
@@ -765,6 +804,7 @@ mod fake {
                 ignore_wakes: 0,
                 monitor_script: Mutex::new(None),
                 monitor_fails: false,
+                monitor_feed: Mutex::new(None),
                 identity: None,
                 deny_permission: false,
                 opened_with: Mutex::new(Vec::new()),
@@ -780,6 +820,7 @@ mod fake {
                 ignore_wakes: ignored,
                 monitor_script: Mutex::new(None),
                 monitor_fails: false,
+                monitor_feed: Mutex::new(None),
                 identity: None,
                 deny_permission: false,
                 opened_with: Mutex::new(Vec::new()),
@@ -807,6 +848,7 @@ mod fake {
                 ignore_wakes: 0,
                 monitor_script: Mutex::new(Some(script.into())),
                 monitor_fails: false,
+                monitor_feed: Mutex::new(None),
                 identity: None,
                 deny_permission: false,
                 opened_with: Mutex::new(Vec::new()),
@@ -822,6 +864,7 @@ mod fake {
                 ignore_wakes: 0,
                 monitor_script: Mutex::new(None),
                 monitor_fails: false,
+                monitor_feed: Mutex::new(None),
                 identity: Some((osd_name.to_string(), vendor_id)),
                 deny_permission: false,
                 opened_with: Mutex::new(Vec::new()),
@@ -837,6 +880,7 @@ mod fake {
                 ignore_wakes: 0,
                 monitor_script: Mutex::new(None),
                 monitor_fails: false,
+                monitor_feed: Mutex::new(None),
                 identity: None,
                 deny_permission: true,
                 opened_with: Mutex::new(Vec::new()),
@@ -853,12 +897,35 @@ mod fake {
                 ignore_wakes: 0,
                 monitor_script: Mutex::new(None),
                 monitor_fails: true,
+                monitor_feed: Mutex::new(None),
                 identity: None,
                 deny_permission: false,
                 opened_with: Mutex::new(Vec::new()),
                 adapter: Mutex::new(None),
             }
         }
+
+        /// A sender for bus traffic the next monitor handle receives, each
+        /// pair as the test sends it, once any script has run. The monitor
+        /// waits on it rather than idling, so a test can place a message
+        /// after a command and run on a paused clock.
+        pub fn monitor_feed(&self) -> mpsc::UnboundedSender<(LogicalAddress, Message)> {
+            let (tx, rx) = mpsc::unbounded_channel();
+            *self.monitor_feed.lock() = Some(rx);
+            tx
+        }
+
+        /// The adapter starts out holding a configuration named `osd_name`
+        /// that has no logical address yet, so it reads as unclaimed.
+        #[must_use]
+        pub fn holding_an_unaddressed_claim(self, osd_name: &str) -> Self {
+            *self.adapter.lock() = Some(HeldClaim {
+                name: Some(osd_name.to_string()),
+                addressed: false,
+            });
+            self
+        }
+
         /// The OSD name each `open` call would advertise (post-clamp), in
         /// order — `None` for an open that advertises nothing.
         pub fn opened_osd_names(&self) -> Vec<Option<String>> {
@@ -869,7 +936,10 @@ mod fake {
         /// with after every open so far — `None` when unclaimed or claimed
         /// without a name (the TV then shows its own input label).
         pub fn adapter_osd_name(&self) -> Option<String> {
-            self.adapter.lock().clone().flatten()
+            self.adapter
+                .lock()
+                .as_ref()
+                .and_then(|held| held.name.clone())
         }
     }
 
@@ -882,7 +952,8 @@ mod fake {
             claim: Claim<'_>,
         ) -> Result<Box<dyn CecLink>> {
             let mut adapter = self.adapter.lock();
-            let plan = ClaimPlan::new(claim, adapter.is_some());
+            let claimed = adapter.as_ref().is_some_and(|held| held.addressed);
+            let plan = ClaimPlan::new(claim, claimed);
             // Record through the same plan production follows, so the
             // assertions see the clamped, on-bus bytes.
             self.opened_with.lock().push(match &plan {
@@ -898,9 +969,13 @@ mod fake {
                 if clear {
                     *adapter = None;
                 }
-                // `set_logical_address` clears a held claim itself first,
-                // and the kernel blanks the name we set on that clear.
-                *adapter = Some(if adapter.is_some() { None } else { name });
+                // `set_logical_address` clears a configuration the adapter
+                // still holds itself first, addressed or not, and the
+                // kernel blanks the name we set on that clear.
+                *adapter = Some(HeldClaim {
+                    name: if adapter.is_some() { None } else { name },
+                    addressed: true,
+                });
             }
             drop(adapter);
             let (osd_name, vendor_id) = self.identity.clone().unwrap_or_default();
@@ -918,18 +993,21 @@ mod fake {
             let script = self.monitor_script.lock().take().unwrap_or_default();
             Ok(Box::new(FakeCecMonitor {
                 script: Mutex::new(script),
+                feed: self.monitor_feed.lock().take().map(tokio::sync::Mutex::new),
                 fails: self.monitor_fails,
             }))
         }
     }
 
     /// Replays a fixed script of inbound (initiator, message) pairs, then
-    /// idles (yielding so the subscription task can notice its consumer
-    /// went away) — or, when `fails`, returns `ConnectionClosed` once the
-    /// script drains, modeling an adapter disconnect.
+    /// what its feed is sent, waiting on each. With no feed, or once its
+    /// sender is gone, it idles (yielding so the subscription task can
+    /// notice its consumer went away) — or, when `fails`, returns
+    /// `ConnectionClosed`, modeling an adapter disconnect.
     #[derive(Debug)]
     pub(crate) struct FakeCecMonitor {
         script: Mutex<VecDeque<(LogicalAddress, Message)>>,
+        feed: Option<tokio::sync::Mutex<Feed>>,
         fails: bool,
     }
 
@@ -937,14 +1015,19 @@ mod fake {
     impl CecMonitor for FakeCecMonitor {
         async fn recv(&self) -> Result<Option<(LogicalAddress, Message)>> {
             let next = self.script.lock().pop_front();
-            match next {
-                Some(pair) => Ok(Some(pair)),
-                None if self.fails => Err(Error::ConnectionClosed),
-                None => {
-                    tokio::task::yield_now().await;
-                    Ok(None)
-                }
+            if let Some(pair) = next {
+                return Ok(Some(pair));
             }
+            if let Some(feed) = &self.feed
+                && let Some(pair) = feed.lock().await.recv().await
+            {
+                return Ok(Some(pair));
+            }
+            if self.fails {
+                return Err(Error::ConnectionClosed);
+            }
+            tokio::task::yield_now().await;
+            Ok(None)
         }
     }
 }

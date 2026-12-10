@@ -249,6 +249,141 @@ async fn cancel_pair_terminates_manual_session() {
     assert_eq!(failed["code"], "pairing.cancelled");
 }
 
+/// A connected TV whose pairing prompt waits for an answer, for a re-pair.
+async fn add_manually_paired_tv(
+    effects: &mut tokio::sync::mpsc::UnboundedReceiver<WireEffect>,
+    client: &tisvlay_world::WorldClient,
+    address: &str,
+) -> Uuid {
+    let id = Uuid::new_v4();
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(id, "Den", pairing_config(address, "manual"))),
+        reply: Some(Reply::new(1)),
+    });
+    collect_until(effects, |e| link_connected(e, true)).await;
+    id
+}
+
+/// The one `failed` sample on `key` in `seen`, checked as a removal's.
+fn removal_terminal(seen: &[WireEffect], key: &str, attempt: Uuid) {
+    let failed: Vec<_> = seen
+        .iter()
+        .filter_map(|e| progress_on(e, key, "failed"))
+        .collect();
+    assert_eq!(failed.len(), 1, "one terminal: {seen:#?}");
+    assert_eq!(failed[0]["code"], "pairing.cancelled");
+    assert_eq!(failed[0]["attempt"], attempt.to_string());
+}
+
+/// Removing a TV ends a re-pair under way for it with a terminal sample,
+/// so a client following the pairing stops waiting, and only the one: the
+/// cancelled vendor session's own failure has no session left to report.
+#[tokio::test]
+async fn removing_a_tv_fails_the_re_pair_under_way() {
+    let (mut effects, client, _handle) = spawn_reactor();
+    let id = add_manually_paired_tv(&mut effects, &client, "mock://removed").await;
+    let attempt = Uuid::new_v4();
+    let progress_key = format!("tisvlay/test/pairing/{id}/progress");
+    client.command(Command::RePair {
+        id,
+        attempt,
+        reply: Some(Reply::new(2)),
+    });
+    collect_until(&mut effects, |e| {
+        progress_on(e, &progress_key, "awaiting_tv").is_some()
+    })
+    .await;
+
+    client.command(Command::RemoveTv {
+        id,
+        reply: Some(Reply::new(3)),
+    });
+    let mut seen = collect_until(&mut effects, |e| reply_to(e, 3)).await;
+    // A later step's reply: the vendor session's failure has come by then.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    client.command(Command::SetVolume {
+        id: Uuid::new_v4(),
+        level: 1,
+        reply: Some(Reply::new(4)),
+    });
+    seen.extend(collect_until(&mut effects, |e| reply_to(e, 4)).await);
+    removal_terminal(&seen, &progress_key, attempt);
+}
+
+/// The same for a removal right behind the re-pair's start, before the
+/// vendor session has reported in.
+#[tokio::test]
+async fn removing_a_tv_behind_its_re_pair_fails_the_pairing() {
+    let (mut effects, client, _handle) = spawn_reactor();
+    let id = add_manually_paired_tv(&mut effects, &client, "mock://removed-early").await;
+    let attempt = Uuid::new_v4();
+    let progress_key = format!("tisvlay/test/pairing/{id}/progress");
+    client.command(Command::RePair {
+        id,
+        attempt,
+        reply: Some(Reply::new(2)),
+    });
+    client.command(Command::RemoveTv {
+        id,
+        reply: Some(Reply::new(3)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 3)).await;
+    removal_terminal(&seen, &progress_key, attempt);
+}
+
+/// A vendor session that reports in for a pairing the world no longer has
+/// (its TV was removed first) is cancelled, not left with its prompt up.
+#[tokio::test]
+async fn a_vendor_session_reporting_in_for_no_pairing_is_cancelled() {
+    let (_effects, client, _handle) = spawn_reactor();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    client.send(InEvent::PairingUpdate {
+        id: Uuid::new_v4(),
+        update: tisvlay_world::PairingUpdate::Handle(tx),
+    });
+    let command = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("the handle is answered or dropped within 5 s");
+    assert!(
+        matches!(command, Some(tisvlay_core::PairingCommand::Cancel)),
+        "got {command:?}"
+    );
+}
+
+/// Removing a freshly paired TV while its first dial is still verifying
+/// the pairing ends that pairing with a terminal sample too.
+#[tokio::test]
+async fn removing_a_tv_fails_the_pairing_its_dial_was_verifying() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    let attempt = Uuid::new_v4();
+    let progress_key = format!("tisvlay/test/pairing/{id}/progress");
+    handle.set_connect_delay(Duration::from_millis(600));
+    client.command(Command::Pair {
+        id,
+        attempt,
+        name: "Brief".into(),
+        vendor: "mock".into(),
+        config: pairing_config("mock://removed-verifying", "accept"),
+        managed: true,
+        reply: Some(Reply::new(2)),
+    });
+    wait_for_dials(&handle, "mock://removed-verifying", 1).await;
+
+    client.command(Command::RemoveTv {
+        id,
+        reply: Some(Reply::new(3)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 3)).await;
+    removal_terminal(&seen, &progress_key, attempt);
+    // The dial's late outcome settles nothing.
+    assert_quiet(&mut effects, Duration::from_millis(800), |e| {
+        progress_on(e, &progress_key, "complete").is_some()
+            || progress_on(e, &progress_key, "failed").is_some()
+    })
+    .await;
+}
+
 /// PowerOn against a disconnected, wake-capable TV takes the wake path
 /// (`wake_and_connect`) instead of erroring — the WoL flow's shape.
 #[tokio::test]

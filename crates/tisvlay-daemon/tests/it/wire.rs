@@ -1181,6 +1181,67 @@ async fn pairing_progress_liveliness_and_cancel_over_wire() {
     );
 }
 
+/// The daemon puts a pairing's terminal sample before it withdraws the
+/// pairing's token. Heard on the daemon's own session, where each
+/// subscriber's callback runs inside the call that feeds it: across a
+/// link zenoh keeps no order between a sample and a token on another key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pairings_token_is_withdrawn_after_its_terminal_sample() {
+    let w = wire().await;
+    let request = rpc::AddTv {
+        id: None,
+        name: "Pairing".into(),
+        vendor: "mock".into(),
+        managed: true,
+        config: serde_json::from_value(
+            json!({ "address": "mock://pairorder", "pairing": "manual" }),
+        )
+        .unwrap(),
+    };
+    let id = call::<manager::Pair>(&w.caller, &(), &request)
+        .await
+        .expect("pair accepted")
+        .id;
+    let sub = history_sub(&w.client, keys::pairing_progress(&w.site, &id)).await;
+    recv_until(&sub, |s| payload_json(s)["phase"] == "awaiting_tv").await;
+
+    let (heard, mut order) = tokio::sync::mpsc::unbounded_channel();
+    let origin = w.stack.daemon.session();
+    let terminal = heard.clone();
+    let _progress = origin
+        .declare_subscriber(keys::pairing_progress(&w.site, &id))
+        .callback(move |sample| {
+            if payload_json(&sample)["phase"] == "failed" {
+                let _ = terminal.send("terminal sample");
+            }
+        })
+        .await
+        .unwrap();
+    let _token = origin
+        .liveliness()
+        .declare_subscriber(keys::alive_pairing(&w.site, &id))
+        .callback(move |sample| {
+            if sample.kind() == SampleKind::Delete {
+                let _ = heard.send("token withdrawn");
+            }
+        })
+        .await
+        .unwrap();
+
+    call::<manager::CancelPair>(&w.caller, &(), &body(json!({ "id": id })))
+        .await
+        .expect("cancel ok");
+    let mut seen = Vec::new();
+    while seen.len() < 2 {
+        let event = tokio::time::timeout(Duration::from_secs(10), order.recv())
+            .await
+            .expect("the pairing's end reaches the daemon's own session")
+            .expect("the subscribers are alive");
+        seen.push(event);
+    }
+    assert_eq!(seen, ["terminal sample", "token withdrawn"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn vendor_field_validation_rejects_blank_required_fields() {
     let w = wire().await;

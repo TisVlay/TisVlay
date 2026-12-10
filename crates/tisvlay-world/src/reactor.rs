@@ -206,11 +206,17 @@ impl Reactor {
         self.vendor_retry = retry;
     }
 
-    /// Run until every inbox sender is dropped.
+    /// Run the world: a step per batch of what arrives in the inbox. It
+    /// doesn't end by itself, since the reactor holds an inbox sender of
+    /// its own for what its effects send back (dial outcomes, pairing
+    /// updates), so dropping every [`WorldClient`] doesn't close the
+    /// inbox. Whoever spawned it stops it by aborting the task.
     pub async fn run(mut self) {
         let mut buffer: Vec<InEvent> = Vec::with_capacity(64);
         loop {
             let received = self.inbox_rx.recv_many(&mut buffer, 64).await;
+            // Only a closed inbox reads as nothing, which the reactor's
+            // own sender rules out.
             if received == 0 {
                 return;
             }

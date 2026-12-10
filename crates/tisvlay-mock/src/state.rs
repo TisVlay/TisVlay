@@ -54,8 +54,9 @@ pub(crate) struct MockState {
     /// Pre-seeded pairing outcomes keyed by TV ID. When
     /// `MockConnector::start_pairing()` runs for a TV whose ID is in
     /// this map, the outcome is consumed and drives the pairing
-    /// state machine. If no outcome is set, pairing waits for an
-    /// explicit `simulate_user_*` call via the handle.
+    /// state machine. If no outcome is set by then, the session waits
+    /// to be cancelled, or completes on a submitted input: a
+    /// `simulate_user_*` call made after it started seeds the next one.
     pub(crate) pairing_outcomes: HashMap<String, PairingOutcome>,
 
     /// Hardware identities pre-seeded by tests, keyed by the mock TV
@@ -133,6 +134,11 @@ pub(crate) struct MockState {
     /// [`MockHandle::set_power_off_unreported`](crate::handle::MockHandle::set_power_off_unreported).
     pub(crate) power_off_unreported: std::collections::HashSet<String>,
 
+    /// Per-address flag: `power_off` finds the link dead under it, so it
+    /// closes the connection and fails with `ConnectionClosed`. Set via
+    /// [`MockHandle::set_power_off_closes`](crate::handle::MockHandle::set_power_off_closes).
+    pub(crate) power_off_closes: std::collections::HashSet<String>,
+
     /// Per-address flag: `screen_off` finds the link dead under it, so
     /// it closes the connection and fails with `ConnectionClosed`. Set via
     /// [`MockHandle::set_screen_off_closes`](crate::handle::MockHandle::set_screen_off_closes).
@@ -147,6 +153,12 @@ pub(crate) struct MockState {
     /// while the TV is busy coming on. Set via
     /// [`MockHandle::set_state_query_fails`](crate::handle::MockHandle::set_state_query_fails).
     pub(crate) state_query_fails: std::collections::HashSet<String>,
+
+    /// Per-address flag: `subscribe_state` fails with `ConnectionClosed`,
+    /// as a link that closes between a dial's state read and its
+    /// subscription does. Set via
+    /// [`MockHandle::set_subscribe_state_fails`](crate::handle::MockHandle::set_subscribe_state_fails).
+    pub(crate) subscribe_state_fails: std::collections::HashSet<String>,
 
     /// Per-address flag: the network between the PC and the TV is down,
     /// so `MockConnector::connect` fails with `NetworkUnreachable`. Set via

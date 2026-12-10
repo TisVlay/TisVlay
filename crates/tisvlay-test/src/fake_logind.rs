@@ -3,8 +3,11 @@
 //! Just enough of the real logind interface for the daemon's
 //! shutdown-inhibitor / prepare-for-sleep handling and the session
 //! service's lock watcher to run against a private test bus. Emits
-//! `PrepareForSleep` signals on demand, and exposes one graphical session
-//! whose `LockedHint` can be toggled (emitting `PropertiesChanged`).
+//! `PrepareForSleep` and `PrepareForShutdown` signals on demand, and
+//! exposes one graphical session whose `LockedHint` can be toggled
+//! (emitting `PropertiesChanged`). The session can start logged out and
+//! log in later (`SessionNew`), and other sessions can be reported ending
+//! (`SessionRemoved`).
 //!
 //! Usage:
 //!
@@ -73,9 +76,12 @@ impl FakeLogind {
         let manager = ManagerIface {
             releases: Arc::clone(&releases),
             inhibit_delay_max_usec: DEFAULT_INHIBIT_DELAY_MAX_USEC,
+            scheduled_shutdown: (String::new(), u64::MAX),
             inhibits: Vec::new(),
             sleeps: Vec::new(),
             refuse_sleep: false,
+            logged_out: false,
+            list_calls: 0,
         };
         conn.object_server().at(OBJECT_PATH, manager).await?;
         conn.object_server()
@@ -144,6 +150,49 @@ impl FakeLogind {
         ManagerIface::prepare_for_sleep(self.manager.signal_emitter(), start).await
     }
 
+    /// Set the kind `ScheduledShutdown` reads (`reboot`, `poweroff`, …),
+    /// as logind does when a shutdown begins: without a
+    /// `PropertiesChanged` carrying it. Only a fresh read sees it.
+    pub async fn set_scheduled_shutdown(&self, kind: &str) {
+        self.manager.get_mut().await.scheduled_shutdown = (kind.to_string(), 0);
+    }
+
+    /// Emit `PrepareForShutdown(start)` on the bus.
+    #[instrument(skip(self))]
+    pub async fn emit_prepare_for_shutdown(&self, start: bool) -> zbus::Result<()> {
+        debug!(start, "fake logind emitting PrepareForShutdown");
+        ManagerIface::prepare_for_shutdown(self.manager.signal_emitter(), start).await
+    }
+
+    /// Log the graphical session out before anything watches: `ListSessions`
+    /// stops returning it, so a watcher waits for [`Self::log_in`].
+    pub async fn start_logged_out(&self) {
+        self.manager.get_mut().await.logged_out = true;
+    }
+
+    /// Log the graphical session in: `ListSessions` returns it again and
+    /// `SessionNew` announces it.
+    #[instrument(skip(self))]
+    pub async fn log_in(&self) -> zbus::Result<()> {
+        self.manager.get_mut().await.logged_out = false;
+        let path = ObjectPath::try_from(SESSION_PATH).expect("static session path is valid");
+        ManagerIface::session_new(self.manager.signal_emitter(), SESSION_ID, path).await
+    }
+
+    /// Emit `SessionRemoved` for a session `id` other than the graphical
+    /// one: someone else's session ending.
+    pub async fn emit_other_session_removed(&self, id: &str) -> zbus::Result<()> {
+        let path = ObjectPath::try_from(format!("/org/freedesktop/login1/session/{id}"))
+            .expect("a test's session id is a valid path element");
+        ManagerIface::session_removed(self.manager.signal_emitter(), id, path).await
+    }
+
+    /// How many times `ListSessions` was called. A watcher calls it once
+    /// its signal subscriptions are in place.
+    pub async fn list_sessions_calls(&self) -> u32 {
+        self.manager.get().await.list_calls
+    }
+
     /// Set the graphical session's `LockedHint`, emitting the
     /// `PropertiesChanged` the lock watcher follows. Toggling before the
     /// watcher subscribes leaves the value for its `GetActive`-style seed.
@@ -164,9 +213,14 @@ const DEFAULT_INHIBIT_DELAY_MAX_USEC: u64 = 5_000_000;
 pub(crate) struct ManagerIface {
     releases: Arc<Mutex<Vec<Instant>>>,
     inhibit_delay_max_usec: u64,
+    /// `(type, usec)`; logind's idle value is an empty type at `u64::MAX`.
+    scheduled_shutdown: (String, u64),
     inhibits: Vec<String>,
     sleeps: Vec<String>,
     refuse_sleep: bool,
+    /// Whether the graphical session is missing from `ListSessions`.
+    logged_out: bool,
+    list_calls: u32,
 }
 
 impl ManagerIface {
@@ -227,9 +281,21 @@ impl ManagerIface {
         self.inhibit_delay_max_usec
     }
 
+    /// The shutdown under way, or the idle value. Its changes are never
+    /// announced.
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn scheduled_shutdown(&self) -> (String, u64) {
+        self.scheduled_shutdown.clone()
+    }
+
     /// The lock watcher's hydration source: one graphical session owned by
-    /// this (the test) process's uid, so the own-uid filter admits it.
-    async fn list_sessions(&self) -> Vec<(String, u32, String, String, OwnedObjectPath)> {
+    /// this (the test) process's uid, so the own-uid filter admits it, or
+    /// none while it is logged out.
+    async fn list_sessions(&mut self) -> Vec<(String, u32, String, String, OwnedObjectPath)> {
+        self.list_calls += 1;
+        if self.logged_out {
+            return Vec::new();
+        }
         // SAFETY: `getuid` is always successful and has no preconditions.
         let uid = unsafe { libc::getuid() };
         let path = ObjectPath::try_from(SESSION_PATH)
@@ -240,6 +306,23 @@ impl ManagerIface {
 
     #[zbus(signal)]
     async fn prepare_for_sleep(emitter: &SignalEmitter<'_>, start: bool) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn prepare_for_shutdown(emitter: &SignalEmitter<'_>, start: bool) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn session_new(
+        emitter: &SignalEmitter<'_>,
+        id: &str,
+        path: ObjectPath<'_>,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn session_removed(
+        emitter: &SignalEmitter<'_>,
+        id: &str,
+        path: ObjectPath<'_>,
+    ) -> zbus::Result<()>;
 }
 
 /// One graphical `login1.Session` with a toggleable `LockedHint`.

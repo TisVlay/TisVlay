@@ -74,15 +74,18 @@ fn emit_build_env_vars() {
 /// this build script, so it is gated on an input stamp. The bundle is
 /// fully determined by the dependency graph (`Cargo.lock`) plus the
 /// config and template, so when none of those changed since the last
-/// successful generate the existing bundle is reused verbatim. Editing
-/// a `.slint` re-triggers this script (slint-build tracks the UI files)
-/// but touches none of those inputs, so the GUI edit loop skips the walk.
+/// successful generate the existing bundle is reused verbatim. A branch
+/// switch re-runs this script (it watches `.git/HEAD` for the build's
+/// SHA), and one that leaves those inputs as they were skips the walk.
 ///
 /// On failure (most commonly: `cargo-about` not on `$PATH` in a
 /// clean dev env without the Nix shell) writes a stub blob with
 /// install instructions and emits a `cargo:warning=` rather than
-/// failing the build. The stub path leaves no stamp, so the next
-/// build retries once the real generator is available.
+/// failing the build. The stub leaves no stamp, so the next run of this
+/// script tries the generator again. Cargo re-runs the script only when
+/// a watched input changes, so putting cargo-about on `$PATH` doesn't by
+/// itself replace a stub already built: `cargo clean -p tisvlay-gui-app`
+/// does.
 fn generate_third_party_licenses() {
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set");
     let workspace = workspace_root();
@@ -120,8 +123,8 @@ fn generate_third_party_licenses() {
         stub_notices_blob_html(),
     );
 
-    // Stamp only a real bundle. The stub path is intentionally left
-    // unstamped so a later build retries once cargo-about is on `$PATH`.
+    // Stamp only a real bundle. The stub is left unstamped, so the
+    // script's next run tries the generator again.
     if generated && let Some(hash) = inputs_hash {
         let _ = std::fs::write(&stamp_path, hash.to_string());
     }
@@ -213,7 +216,7 @@ fn stub_notices_blob_html() -> String {
      <li>Use the Nix dev shell (cargo-about is provisioned there), or</li>\
      <li>Install manually: <code>cargo install --locked cargo-about</code></li>\
      </ul>\
-     <p>Once cargo-about is on <code>$PATH</code>, rebuild <code>tisvlay-gui</code> to regenerate this bundle.</p>\
+     <p>Once cargo-about is on <code>$PATH</code>, run <code>cargo clean -p tisvlay-gui-app</code> and rebuild to regenerate this bundle.</p>\
      </body></html>\n"
         .to_string()
 }

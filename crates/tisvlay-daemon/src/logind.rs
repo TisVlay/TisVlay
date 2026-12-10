@@ -22,8 +22,10 @@ use crate::supervise::LossLatch;
 trait Login1Manager {
     /// `(type, usec)` of the scheduled shutdown — `reboot` / `kexec` /
     /// `poweroff`. Read when PrepareForShutdown fires to pick the
-    /// profile event.
-    #[zbus(property)]
+    /// profile event. Never cached: logind sets the type as a shutdown
+    /// begins without a `PropertiesChanged` that carries it, so only a
+    /// fresh read says what the shutdown is.
+    #[zbus(property(emits_changed_signal = "false"))]
     fn scheduled_shutdown(&self) -> zbus::Result<(String, u64)>;
 
     /// How long logind waits on a delay inhibitor before proceeding

@@ -94,8 +94,8 @@ A TV setting or state reads when its value is left out and sets when it's given:
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — Daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
-* `--user-socket <USER_SOCKET>` — Session-service user socket for the `profile user`, `user-profile`, `stream` and `reload` verbs (default: $XDG_RUNTIME_DIR/tisvlay/session.sock)
+* `--socket <SOCKET>` — Daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
+* `--user-socket <USER_SOCKET>` — Session-service user socket for the `profile user`, `user-profile`, `stream` and `reload` verbs (default: $XDG_RUNTIME_DIR/tisvlay/session.sock; none when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions; leave it unless you run more than one daemon
 
   Default value: `main`
@@ -145,7 +145,9 @@ Stream every data key: history first, then live samples
 
 ## `tisvlay discover`
 
-Scan for TVs: a bounded window, or with `--watch` until ctrl-c
+Scan for TVs: a bounded window, or with `--watch` until ctrl-c.
+
+A bounded scan prints the TVs the daemon found, or `nothing found` when it finished with none. A daemon that sends nothing for the whole window fails the command as timed out.
 
 **Usage:** `tisvlay discover [OPTIONS]`
 
@@ -487,7 +489,7 @@ System profiles (daemon-side)
 * `create` — Create a profile, printing its UUID: `--body` is a SystemProfileConfig body
 * `update` — Replace a profile's body (full JSON body; name required inside)
 * `duplicate` — Copy a profile under a new name, printing the copy's UUID
-* `delete` — Delete a profile (assignments referring to it fall back to default)
+* `delete` — Delete a profile; refused while a TV is assigned to it (`system-profile <TV> --clear` unassigns)
 * `defaults` — The stock mapping unset fields inherit
 
 
@@ -544,7 +546,7 @@ Copy a profile under a new name, printing the copy's UUID
 
 ## `tisvlay profile system delete`
 
-Delete a profile (assignments referring to it fall back to default)
+Delete a profile; refused while a TV is assigned to it (`system-profile <TV> --clear` unassigns)
 
 **Usage:** `tisvlay profile system delete <ID>`
 
@@ -574,7 +576,7 @@ User profiles (session-service side, via --user-socket)
 * `create` — Create a profile, printing its UUID: `--body` is a UserProfileConfig body
 * `update` — Replace a profile's body (full JSON body; name required inside)
 * `duplicate` — Copy a profile under a new name, printing the copy's UUID
-* `delete` — Delete a profile (assignments referring to it fall back to default)
+* `delete` — Delete a profile; refused while a TV is assigned to it (`user-profile <TV> --clear` unassigns)
 * `defaults` — The stock mapping unset fields inherit
 
 
@@ -631,7 +633,7 @@ Copy a profile under a new name, printing the copy's UUID
 
 ## `tisvlay profile user delete`
 
-Delete a profile (assignments referring to it fall back to default)
+Delete a profile; refused while a TV is assigned to it (`user-profile <TV> --clear` unassigns)
 
 **Usage:** `tisvlay profile user delete <ID>`
 
@@ -722,7 +724,7 @@ The system daemon: owns the TVs and the system socket
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — Unix socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock)
+* `--socket <SOCKET>` — Unix socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock; required when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`
@@ -752,8 +754,8 @@ The per-user session service: user profiles, lock, idle and stream handling, on 
 
 ###### **Options:**
 
-* `--system-socket <SYSTEM_SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
-* `--user-socket <USER_SOCKET>` — Per-user socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock)
+* `--system-socket <SYSTEM_SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
+* `--user-socket <USER_SOCKET>` — Per-user socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock; required when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`
@@ -773,8 +775,8 @@ The system tray
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
-* `--user-socket <USER_SOCKET>` — Session-service user socket (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock). Missing socket just hides user profiles
+* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
+* `--user-socket <USER_SOCKET>` — Session-service user socket (default: $XDG_RUNTIME_DIR/tisvlay/ session.sock; required when XDG_RUNTIME_DIR is unset). While nothing answers there the menu has no user profiles
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`
@@ -790,7 +792,7 @@ The login-screen idle client, run inside the greeter session
 
 ###### **Options:**
 
-* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock)
+* `--socket <SOCKET>` — System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock, falling back to the packaged /run/tisvlay/zenoh.sock, the only default when XDG_RUNTIME_DIR is unset)
 * `--site <SITE>` — Site chunk used in all key expressions
 
   Default value: `main`

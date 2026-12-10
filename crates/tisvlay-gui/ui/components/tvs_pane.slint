@@ -365,7 +365,9 @@ component TvList inherits Rectangle {
     function serve-column-request() {
         if (Nav.column-target == 1 || (Nav.column-target == 2 && !root.has-selection)) {
             Nav.column-served = Nav.column-tick;
-            if (root.tvs.length > 0) {
+            if (EditPane.leaving) {
+                // The discard question has the focus, and keeps it.
+            } else if (root.tvs.length > 0) {
                 // The selection may name a row that is gone (the last TV removed).
                 root.focus-row-uuid = root.tvs[root.has-selection ? root.selected-index : 0].uuid;
                 root.focus-row-tick += 1;
@@ -498,7 +500,9 @@ component TvList inherits Rectangle {
         }
 
         // -- Empty / offline / list states --
-        if root.tvs.length == 0 && !root.daemon-available: Rectangle {
+        // Offline only once that is known: a daemon not found yet is
+        // loading.
+        if root.tvs.length == 0 && !root.daemon-available && !root.daemon-loading: Rectangle {
             VerticalLayout {
                 width: 100%;
                 alignment: center;
@@ -529,8 +533,9 @@ component TvList inherits Rectangle {
             }
         }
 
-        // Up but still hydrating: its TVs may be on the way.
-        if root.tvs.length == 0 && root.daemon-available && root.daemon-loading && root.daemon-health != ServiceHealth.incompatible: Rectangle {
+        // Not found yet, or up but still hydrating: its TVs may be on
+        // the way.
+        if root.tvs.length == 0 && root.daemon-loading && root.daemon-health != ServiceHealth.incompatible: Rectangle {
             VerticalLayout {
                 width: 100%;
                 alignment: center;
@@ -576,9 +581,13 @@ component TvList inherits Rectangle {
                     focus-in => {
                         root.selected-index = i;
                     }
+                    // Not into the detail while an edit's changes hold
+                    // the selection on another TV: the pane asks first.
                     clicked => {
                         root.selected-index = i;
-                        root.activated();
+                        if (!EditPane.asks-to-leave(tv.uuid)) {
+                            root.activated();
+                        }
                     }
                     step(forward) => {
                         Nav.list-step-served = Nav.list-step-tick;
@@ -884,6 +893,7 @@ component TvDetail inherits Rectangle {
         // the card, not the window) and confines help bubbles to this
         // viewport on scroll/resize. See globals/help.slint.
         HelpScrollView {
+            shown: root.visible;
             // The list is updated in place, so when a TV before this
             // one is removed this instance shows the next TV: the body
             // goes back to the top, as a fresh detail opens, rather
@@ -1083,6 +1093,7 @@ component TvDetail inherits Rectangle {
                             ThemedSelect {
                                 accessible-label: user-row.label;
                                 nav-row: user-row.row-id;
+                                accessible-id: root.id-prefix + "user-profile";
                                 model: root.user-profiles;
                                 current-value: root.tv.user-profile == "" ? "default" : root.tv.user-profile;
                                 enabled: root.user-profiles.length > 0;
@@ -1093,6 +1104,7 @@ component TvDetail inherits Rectangle {
                                 width: 24px;
                                 IconBtn {
                                     nav-row: user-row.row-id;
+                                    accessible-id: root.id-prefix + "user-profile-edit";
                                     source: Icons.edit;
                                     accessible-label: @tr("Edit user profile");
                                     tip: @tr("Edit user profile");
@@ -1177,6 +1189,7 @@ component TvDetail inherits Rectangle {
                             label: backlight-row.label;
                             nav-row: backlight-row.row-id;
                             model-value: root.tv.backlight;
+                            failed-writes: Daemon.level-write-failures;
                             enabled: root.tv.connected;
                             value-visible: root.tv.connected;
                             committed(v) => { Daemon.set-backlight(root.tv.uuid, v); }
@@ -1217,6 +1230,7 @@ component TvDetail inherits Rectangle {
                             label: volume-row.label;
                             nav-row: volume-row.row-id;
                             model-value: root.tv.volume;
+                            failed-writes: Daemon.level-write-failures;
                             enabled: root.tv.connected && !root.tv.muted;
                             value-visible: root.tv.connected;
                             committed(v) => { Daemon.set-volume(root.tv.uuid, v); }
@@ -1374,11 +1388,17 @@ component TvDetail inherits Rectangle {
                             // Leaving edit mode destroys the Cancel and
                             // Save buttons with focus on one of them;
                             // this button, created in their place,
-                            // takes it.
+                            // takes it. Only in the detail shown: a
+                            // save's rename can move the TV to another
+                            // row before the edit ends, which leaves
+                            // edit mode here, in a detail now hidden
+                            // and showing another TV.
                             init => {
                                 if (root.focus-edit-when-shown) {
                                     root.focus-edit-when-shown = false;
-                                    self.focus();
+                                    if (root.visible) {
+                                        self.focus();
+                                    }
                                 }
                             }
                         }
@@ -1578,6 +1598,8 @@ export component TvsPane {
     in property <[string]> system-profile-ids;
     in property <[string]> user-profile-ids;
     in-out property <int> selected-index: -1;
+    /// Select a TV by uuid, or none with an empty one.
+    callback select-tv(string);
 
     // Wizard state and callbacks live on the `PairingWizard` global
     // (`globals/pairing_wizard.slint`); user-input dispatch goes
@@ -1597,7 +1619,10 @@ export component TvsPane {
     changed column-mirror => {
         if (Nav.column-target == 2 && root.has-selection && !PairingWizard.active) {
             Nav.column-served = Nav.column-tick;
-            root.focus-detail-tick += 1;
+            // The discard question has the focus, and keeps it.
+            if (!EditPane.leaving) {
+                root.focus-detail-tick += 1;
+            }
         }
     }
     property <bool> has-selection: root.selected-index >= 0 && root.selected-index < root.tvs.length;
@@ -1608,18 +1633,43 @@ export component TvsPane {
             Nav.request-column(1);
         }
     }
-    // The TV under the selection changed without the selection moving
-    // (a TV before it was removed): the detail under focus is gone too.
+    // Another TV is under the selection: the detail under focus is gone
+    // too.
     property <string> selected-uuid: root.has-selection ? root.tvs[root.selected-index].uuid : "";
     changed selected-uuid => {
-        if (root.has-selection && Nav.column == 2) {
+        if (root.has-selection && Nav.column == 2 && !EditPane.leaving) {
+            Nav.request-column(1);
+        }
+    }
+    // The selected TV moved in the list and the selection followed it
+    // (a TV sorted before it was removed or paired, or a rename
+    // re-sorted the list): a detail exists per row, so the one under
+    // focus is hidden or gone all the same. Not while the wizard has
+    // the pane, nor under one of the pane's dialogs: their stops report
+    // the detail's column, and the focus is theirs to keep.
+    changed selected-index => {
+        if (root.has-selection && Nav.column == 2 && !PairingWizard.active
+            && root.pending-remove-id == "" && root.pending-re-pair-id == "" && !root.pending-discard
+            && !EditPane.leaving) {
             Nav.request-column(1);
         }
     }
 
     // Leaving an edit with unsaved changes asks first (the Escape key
-    // routes here); an explicit Cancel is deliberate and doesn't.
+    // routes here, and so do selecting another TV and leaving for
+    // another pane, through `EditPane.leaving`); an explicit Cancel is
+    // deliberate and doesn't. Asked for another TV, the answer lands on a
+    // list row: the TV asked for once the changes are discarded, the
+    // edited one when they're kept. The opener is no place to return to:
+    // it may be the other TV's row, where focus would select that TV
+    // again. Asked for another pane, keeping the changes lands on the
+    // edited TV's row the same way, since the opener may be the sidebar's
+    // item for that pane, where focus would ask for it again; discarding
+    // them carries out the move held back, and focus goes to the
+    // opener's column on the pane that shows then.
     property <bool> pending-discard;
+    property <string> discard-return;
+    property <bool> discard-to-column;
     public function cancel-edit() {
         if (EditPane.dirty) {
             root.pending-discard = true;
@@ -1742,15 +1792,38 @@ export component TvsPane {
     }
 
     ConfirmDialog {
-        open: root.pending-discard;
+        open: root.pending-discard || EditPane.leaving;
+        return-to: root.discard-return;
+        return-to-column: root.discard-to-column;
         title: @tr("Discard changes");
         message: @tr("Leave the TV's config without saving the changes?");
         confirm-label: @tr("Discard");
         confirmed => {
             root.pending-discard = false;
-            EditPane.cancel();
+            root.discard-to-column = EditPane.leaving && EditPane.leaving-by-nav;
+            if (EditPane.leaving && EditPane.leaving-by-nav) {
+                root.discard-return = "";
+                EditPane.leaving = false;
+                EditPane.leaving-by-nav = false;
+                EditPane.cancel();
+                EditPane.resume-nav();
+            } else if (EditPane.leaving) {
+                root.discard-return = "tvs-row-" + EditPane.leave-for;
+                EditPane.leaving = false;
+                EditPane.cancel();
+                root.select-tv(EditPane.leave-for);
+            } else {
+                root.discard-return = "";
+                EditPane.cancel();
+            }
         }
-        cancelled => { root.pending-discard = false; }
+        cancelled => {
+            root.discard-to-column = false;
+            root.discard-return = EditPane.leaving ? "tvs-row-" + EditPane.tv-uuid : "";
+            root.pending-discard = false;
+            EditPane.leaving = false;
+            EditPane.leaving-by-nav = false;
+        }
     }
 
     ConfirmDialog {

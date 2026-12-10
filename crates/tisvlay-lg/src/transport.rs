@@ -7,6 +7,16 @@
 //! updates and unsolicited messages are forwarded to a shared `mpsc`
 //! channel.
 
+// External-input profile: this module handles SSAP frames from the TV, so
+// indexing, arithmetic, string slicing and narrowing casts must be checked
+// here (docs/build.md, Lint policy).
+#![warn(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::string_slice,
+    clippy::cast_possible_truncation
+)]
+
 use crate::config::WebOsScheme;
 use crate::endpoints::{WS_PORT, WSS_PORT};
 use crate::protocol::{Request, Response};
@@ -421,15 +431,20 @@ impl Connection {
         // Register the waiter before sending to avoid race conditions.
         let (tx, rx) = oneshot::channel();
         let _waiter = Waiter::register(&self.pending, &request.id, Reply::Once(tx));
-        self.send(request).await?;
-        // The receiver goes with the match, so `_waiter` then finds its
-        // sender closed and removes it.
-        match timeout(timeout_dur, rx).await {
-            Ok(Ok(response)) => Ok(response),
-            // Oneshot sender was dropped — reader task exited.
-            Ok(Err(_)) => Err(Error::ConnectionClosed),
-            Err(_) => Err(Error::RequestTimeout),
+        // The receiver lives in this block alone, so it is gone before
+        // `_waiter` however the request ends, a failed send and a dropped
+        // future included: `_waiter` then finds its sender closed and
+        // removes it.
+        async move {
+            self.send(request).await?;
+            match timeout(timeout_dur, rx).await {
+                Ok(Ok(response)) => Ok(response),
+                // Oneshot sender was dropped — reader task exited.
+                Ok(Err(_)) => Err(Error::ConnectionClosed),
+                Err(_) => Err(Error::RequestTimeout),
+            }
         }
+        .await
     }
 
     /// Send a request the TV answers more than once, and read each reply
@@ -439,12 +454,14 @@ impl Connection {
     /// with the client key after the user accepts the TV prompt).
     pub(crate) async fn request_replies<'a>(&'a self, request: &'a Request) -> Result<Replies<'a>> {
         let (tx, rx) = mpsc::unbounded_channel();
-        let waiter = Waiter::register(&self.pending, &request.id, Reply::Each(tx));
-        self.send(request).await?;
-        Ok(Replies {
+        // Built before the send, so a send that fails or is dropped takes
+        // the receiver and the waiter together, in the struct's order.
+        let replies = Replies {
             rx,
-            _waiter: waiter,
-        })
+            _waiter: Waiter::register(&self.pending, &request.id, Reply::Each(tx)),
+        };
+        self.send(request).await?;
+        Ok(replies)
     }
 
     /// Take the subscription receiver.
@@ -477,5 +494,70 @@ impl Drop for Connection {
     fn drop(&mut self) {
         // Abort the reader task to prevent a leaked task.
         self.reader_handle.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::endpoints::audio;
+    use crate::test_server::FakeSsapServer;
+    use futures_util::FutureExt;
+
+    fn request(id: &str) -> Request {
+        Request::command(id, audio::GET_VOLUME, serde_json::json!({}))
+    }
+
+    async fn connect(server: &crate::test_server::FakeSsapHandle) -> Connection {
+        Connection::connect_url_plain(&server.ws_url(), Duration::from_secs(5))
+            .await
+            .expect("the fake server accepts")
+    }
+
+    /// A caller that stops waiting while its request is still queued
+    /// behind the writer (a wake poll cut off at its deadline) leaves no
+    /// waiter in the pending map.
+    #[tokio::test]
+    async fn a_request_dropped_before_it_is_sent_leaves_no_waiter() {
+        let server = FakeSsapServer::start().await;
+        let conn = connect(&server).await;
+        // Holding the writer keeps every send waiting.
+        let writer = conn.writer.lock().await;
+
+        let once = request("req_once");
+        assert!(
+            conn.request(&once, Duration::from_secs(5))
+                .now_or_never()
+                .is_none(),
+            "the request waits for the writer"
+        );
+        assert!(conn.pending.lock().is_empty());
+
+        let each = request("req_each");
+        assert!(
+            conn.request_replies(&each).now_or_never().is_none(),
+            "the request waits for the writer"
+        );
+        assert!(conn.pending.lock().is_empty());
+        drop(writer);
+    }
+
+    /// A request whose send fails leaves no waiter either. The reader is
+    /// stopped first, so its parting sweep of the map isn't what clears it.
+    #[tokio::test]
+    async fn a_request_whose_send_fails_leaves_no_waiter() {
+        let server = FakeSsapServer::start().await;
+        let mut conn = connect(&server).await;
+        conn.reader_handle.abort();
+        conn.close().await.expect("the close frame is sent");
+
+        let once = request("req_once");
+        let sent = conn.request(&once, Duration::from_secs(5)).await;
+        assert!(matches!(sent, Err(Error::Connection(_))), "got {sent:?}");
+        assert!(conn.pending.lock().is_empty());
+
+        let each = request("req_each");
+        assert!(conn.request_replies(&each).await.is_err());
+        assert!(conn.pending.lock().is_empty());
     }
 }

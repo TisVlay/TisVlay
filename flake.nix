@@ -229,6 +229,9 @@
                 actionlint
                 shellcheck
                 zizmor
+                # desktop-file-validate checks the settings window's desktop
+                # entry (`just desktop-entry`).
+                desktop-file-utils
                 # Pins a newly added action to its commit SHA, with the
                 # release in a comment (docs/build.md § Workflows).
                 pinact

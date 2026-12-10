@@ -76,12 +76,19 @@ impl Daemon {
     }
 }
 
-/// Open the daemon's zenoh peer session listening on `socket`.
-async fn open_socket(socket: &Path) -> Result<Session> {
+/// Make the directory `socket` is bound in, unless it is there.
+fn create_socket_dir(socket: &Path) -> Result<()> {
     if let Some(parent) = socket.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("create socket dir {}", parent.display()))?;
     }
+    Ok(())
+}
+
+/// Open the daemon's zenoh peer session listening on `socket`. With
+/// `greeter`, the socket's ACL is grounded before this returns.
+async fn open_socket(socket: &Path, greeter: Option<&GreeterAccess>) -> Result<Session> {
+    create_socket_dir(socket)?;
     let config = tisvlay_protocol::bootstrap::peer_config(socket)?;
     let session = zenoh::open(config)
         .await
@@ -93,6 +100,15 @@ async fn open_socket(socket: &Path) -> Result<Session> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))
             .with_context(|| format!("set socket permissions on {}", socket.display()))?;
+    }
+    // The ACL goes on after the chmod, never before, since a chmod rewrites
+    // the ACL mask, and at once: until it does, a greeter that reaches the
+    // socket is denied, and takes that as final. The seat set starts empty
+    // (the seat watch fills it in), so this pass grants the greeter group
+    // and strips anything stale, including a seat-user entry a previous run
+    // left on the directory when seat access is now disabled.
+    if let Some(greeter) = greeter {
+        acl::reconcile(socket, greeter, &Default::default());
     }
     Ok(session)
 }
@@ -113,7 +129,7 @@ async fn declare_alive(session: &Session, site: &str) -> Result<LivelinessToken>
 
 /// Open the daemon's zenoh peer session on `socket` and declare liveliness.
 pub async fn open(socket: &Path, site: &str) -> Result<Daemon> {
-    let session = open_socket(socket).await?;
+    let session = open_socket(socket, None).await?;
     let alive = declare_alive(&session, site).await?;
     info!(site, socket = %socket.display(), "zenoh peer session open, liveliness declared");
     Ok(Daemon { session, alive })
@@ -417,7 +433,7 @@ pub async fn serve(
     vendors: Vec<VendorReg>,
     store_path: Option<&Path>,
 ) -> Result<Stack> {
-    serve_stack(socket, site, vendors, store_path, false, None, None).await
+    serve_stack(socket, site, vendors, store_path, false, None, None, None).await
 }
 
 /// [`serve`], also running the desktop probe over `displays`: the stack
@@ -437,6 +453,7 @@ pub async fn serve_with_displays(
         store_path,
         false,
         None,
+        None,
         Some(displays),
     )
     .await
@@ -446,7 +463,8 @@ pub async fn serve_with_displays(
 /// boot dials. With it attached, a local-device TV's dial waits for the
 /// watcher's first report, so only an entry point that then spawns the
 /// watcher ([`run`]) attaches it; the wire tests serve without one and dial
-/// their CEC fakes as before.
+/// their CEC fakes as before. With `greeter`, the socket's ACL is grounded
+/// as it is bound; without, no ACL is touched.
 async fn serve_stack(
     socket: &Path,
     site: &str,
@@ -454,9 +472,10 @@ async fn serve_stack(
     store_path: Option<&Path>,
     watch_devices: bool,
     sleep: Option<tisvlay_protocol::rpc::SleepSupport>,
+    greeter: Option<&GreeterAccess>,
     displays: Option<Displays>,
 ) -> Result<Stack> {
-    let session = open_socket(socket).await?;
+    let session = open_socket(socket, greeter).await?;
     let connectors: Vec<(&str, Arc<dyn TvConnector>)> = vendors
         .iter()
         .map(|v| (v.id.as_str(), Arc::clone(&v.connector)))
@@ -773,6 +792,12 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
     // so the handler goes in before anything else can be signaled.
     let hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
         .context("install the SIGHUP handler")?;
+    // The login greeter can start while this daemon is still coming up. It
+    // retries a socket that isn't there, and gives up for good on one it is
+    // denied, so its grant on the runtime directory goes on before anything
+    // that takes time; the socket gets its own as soon as it is bound.
+    create_socket_dir(&options.socket)?;
+    acl::reconcile_dir(&options.socket, &options.greeter);
     // Parsed before the daemon serves anything, so a bad seed file fails
     // the start rather than a daemon clients already saw come up.
     let seed = options
@@ -827,6 +852,7 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
         options.store.as_deref(),
         true,
         sleep,
+        Some(&options.greeter),
         Some(Displays {
             sysfs: PathBuf::from("/sys/class/drm"),
             probe_period: Duration::from_secs(60),
@@ -834,13 +860,6 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
         }),
     )
     .await?;
-    // The socket is bound and chmod'd 0660 by now; ground the socket ACL
-    // here — after the chmod, never before, since a chmod rewrites the ACL
-    // mask. The seat set starts empty (the seat watch below fills it in),
-    // so this pass grants the greeter group and strips anything stale —
-    // including a seat-user entry left by a previous run when seat access
-    // is now disabled.
-    acl::reconcile(&options.socket, &options.greeter, &Default::default());
     if options.seat_access {
         seat::spawn(options.socket.clone(), options.greeter.clone());
     }
@@ -909,8 +928,8 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
     // race where a stale-or-absent armed set let a boot wake fire into an
     // empty room under a stream; it also subsumes the fleet-replay grace
     // (transport facts ride one batch behind each dial spawn). The profile's stock
-    // `on_startup: power_on` then upgrades the plain boot dial to a wake for
-    // every eligible, unarmed TV.
+    // `on_startup: power_on` then wakes every eligible, unarmed TV wherever
+    // its plain boot dial stands: backing off, in flight or connected.
     {
         let world = stack.world.clone();
         let ready = Arc::clone(&stack.startup_ready);

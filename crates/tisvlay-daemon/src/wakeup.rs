@@ -122,6 +122,7 @@ pub struct Applied {
 pub fn apply(sysfs: &Path, list: &Path, record: &Path) -> anyhow::Result<Applied> {
     let mut wake = BTreeSet::new();
     let mut block = BTreeSet::new();
+    let mut none_unresolved = false;
     for line in read_lines(list)? {
         let Some((action, node)) = line.split_once(' ') else {
             warn!(line, "a wake-list line without an action");
@@ -131,6 +132,7 @@ pub fn apply(sysfs: &Path, list: &Path, record: &Path) -> anyhow::Result<Applied
             .and_then(|node| tisvlay_cec::wakeup::usb_wakeup_device(sysfs, &node))
         else {
             warn!(node, "no USB device for the TV's node");
+            none_unresolved |= action == NONE;
             continue;
         };
         match action {
@@ -168,7 +170,18 @@ pub fn apply(sysfs: &Path, list: &Path, record: &Path) -> anyhow::Result<Applied
         .filter(|device| wakeup(device) == Some(Toggle::On))
         .cloned()
         .collect();
-    let to_unblock: Vec<PathBuf> = recorded.ports.difference(&block).cloned().collect();
+    // A port this unit disabled took its adapter off the bus, so after a
+    // resume the unit missed, that adapter's `none` line resolves to no
+    // port, and the record doesn't say whose each port is. While a `none`
+    // line is unresolved every recorded port stays as it is, one whose
+    // adapter has since been listed `wake` included, for the next resume
+    // to enable.
+    let to_unblock: Vec<PathBuf> = if none_unresolved {
+        keep.ports.extend(recorded.ports.iter().cloned());
+        Vec::new()
+    } else {
+        recorded.ports.difference(&block).cloned().collect()
+    };
     let mut to_block = Vec::new();
     for port in &block {
         match disabled(port) {
@@ -425,6 +438,13 @@ mod tests {
             resume(&self.record()).unwrap()
         }
 
+        /// Take the adapter off the bus, as its disabled port does: its
+        /// node and its sysfs device go, and the port stays.
+        fn cut_off(&self) {
+            std::fs::remove_file(self.run.path().join("dev/cec0")).unwrap();
+            std::fs::remove_dir_all(&self.device).unwrap();
+        }
+
         fn read(path: &Path) -> String {
             std::fs::read_to_string(path).unwrap().trim().to_owned()
         }
@@ -481,6 +501,36 @@ mod tests {
         let applied = host.apply();
         assert_eq!(applied.unblocked, std::slice::from_ref(&host.port));
         assert_eq!(applied.enabled, std::slice::from_ref(&host.device));
+        assert_eq!(host.disable(), "0");
+    }
+
+    /// The same missed resume as the kernel leaves it: the disabled port
+    /// took the adapter off the bus, so its `none` line names a node that
+    /// is gone. The port still stays blocked for the next sleep, and the
+    /// resume after it enables it.
+    #[test]
+    fn a_missed_resume_keeps_a_cut_off_adapter_blocked() {
+        let host = Host::new();
+        host.list(Some("none"));
+        host.apply();
+        host.cut_off();
+        assert_eq!(host.apply(), Applied::default(), "still blocked");
+        assert_eq!(host.disable(), "1");
+        assert_eq!(host.resume(), std::slice::from_ref(&host.port));
+        assert_eq!(host.disable(), "0");
+    }
+
+    /// A port left blocked by a missed resume is enabled at the next
+    /// sleep once its cut-off adapter's line no longer says `none`.
+    #[test]
+    fn a_missed_resume_unblocks_a_cut_off_adapter_listed_to_wake() {
+        let host = Host::new();
+        host.list(Some("none"));
+        host.apply();
+        host.cut_off();
+        host.list(Some("wake"));
+        let applied = host.apply();
+        assert_eq!(applied.unblocked, std::slice::from_ref(&host.port));
         assert_eq!(host.disable(), "0");
     }
 

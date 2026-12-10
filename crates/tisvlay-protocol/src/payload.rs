@@ -707,7 +707,8 @@ mod tests {
     use tisvlay_core::{Credentials, InputType, PairingError, PairingState};
 
     /// Each code's wire token matches core's `as_str()`, so clients
-    /// print the reason names core defines.
+    /// print the reason names core defines, and serde writes each code
+    /// as the token its own `as_str()` gives.
     #[test]
     fn failure_codes_keep_core_tokens() {
         use tisvlay_core::PairingErrorCode as P;
@@ -725,12 +726,49 @@ mod tests {
         assert_eq!(FailureCode::from(device).as_str(), device.as_str());
         for code in [
             FailureCode::PairingRejected,
+            FailureCode::PairingTimeout,
+            FailureCode::PairingConnectionFailed,
+            FailureCode::PairingInvalidInput,
+            FailureCode::PairingCancelled,
+            FailureCode::PairingUnknown,
             FailureCode::DevicePermissionDenied,
             FailureCode::DeviceUnknown,
         ] {
             let json = serde_json::to_value(code).unwrap();
             assert_eq!(json, code.as_str());
             assert_eq!(serde_json::from_value::<FailureCode>(json).unwrap(), code);
+        }
+    }
+
+    #[test]
+    fn automation_states_round_trip_their_tokens() {
+        for automation in [
+            Automation::Unmanaged,
+            Automation::Automated,
+            Automation::Paused,
+            Automation::Unreachable,
+            Automation::Unresponsive,
+        ] {
+            let json = serde_json::to_value(automation).unwrap();
+            assert_eq!(json, automation.as_str());
+            assert_eq!(
+                serde_json::from_value::<Automation>(json).unwrap(),
+                automation
+            );
+        }
+    }
+
+    #[test]
+    fn pairing_phases_round_trip_their_tokens() {
+        for phase in [
+            PairingPhase::AwaitingTv,
+            PairingPhase::AwaitingInput,
+            PairingPhase::Complete,
+            PairingPhase::Failed,
+        ] {
+            let json = serde_json::to_value(phase).unwrap();
+            assert_eq!(json, phase.as_str());
+            assert_eq!(serde_json::from_value::<PairingPhase>(json).unwrap(), phase);
         }
     }
 

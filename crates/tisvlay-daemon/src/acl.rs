@@ -1,5 +1,6 @@
 //! POSIX access-ACL on the daemon socket: named grants beyond the owning
-//! `tisvlay` group, applied at bind and reconciled at runtime.
+//! `tisvlay` group, applied to the runtime directory at startup and to the
+//! socket at bind, and reconciled at runtime.
 //!
 //! Two kinds of named entries share the one ACL:
 //!
@@ -99,6 +100,50 @@ pub(crate) fn reconcile(socket: &Path, greeter: &GreeterAccess, seat_uids: &BTre
     if socket_changed || dir_changed {
         info!(?gids, ?seat_uids, socket = %socket.display(), "socket ACL applied");
     }
+}
+
+/// Reconcile the greeter groups on the runtime directory alone, ahead of
+/// the socket bound in it. A greeter that starts before the daemon is
+/// serving must find the directory already open to it. Denied at the
+/// directory, it can't tell a daemon still coming up from one that grants
+/// it nothing, and it stops for the whole login screen; let in, it finds
+/// no socket yet, and that it retries.
+///
+/// The directory outlives a restart, and the seat users a previous run
+/// granted on it keep their entries here: they are [`reconcile`]'s to
+/// decide, once the socket is bound.
+pub(crate) fn reconcile_dir(socket: &Path, greeter: &GreeterAccess) {
+    let Some(dir) = socket.parent() else {
+        warn!("socket has no parent directory; skipping socket ACL");
+        return;
+    };
+    let gids = resolve_gids(greeter);
+    let uids = named_users(dir);
+    if gids.is_empty() && uids.is_empty() {
+        if clear(dir) {
+            info!(dir = %dir.display(), "socket ACL cleared from the runtime directory");
+        }
+    } else if apply(dir, &gids, &uids) {
+        info!(?gids, dir = %dir.display(), "socket ACL applied to the runtime directory");
+    }
+}
+
+/// The uids with a named-user entry in the path's ACL: none for a path
+/// without an ACL, or one that can't be read.
+fn named_users(path: &Path) -> BTreeSet<u32> {
+    let Ok(Some(blob)) = getxattr(path) else {
+        return BTreeSet::new();
+    };
+    // The entries follow a four-byte version, eight bytes each: tag,
+    // permissions, id.
+    blob.get(4..)
+        .unwrap_or_default()
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .filter(|entry| u16::from_le_bytes([entry[0], entry[1]]) == ACL_USER)
+        .map(|entry| u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]))
+        .collect()
 }
 
 /// One warn per process for a configured-but-absent greeter group: the
@@ -423,5 +468,69 @@ mod tests {
         assert!(clear(&path));
         assert!(apply(&path, &gids, &uids));
         assert!(!apply(&path, &gids, &uids));
+    }
+
+    /// The ids with a named entry of `tag` in the path's ACL.
+    fn grants(path: &Path, tag: u16) -> BTreeSet<u32> {
+        getxattr(path)
+            .unwrap()
+            .map(|blob| {
+                decode(&blob)
+                    .into_iter()
+                    .filter(|entry| entry.0 == tag)
+                    .map(|entry| entry.2)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// A greeter can meet the daemon at any point of its start, so each
+    /// grant is in place before a greeter could need it: the directory's
+    /// with no socket in it yet, and the socket's by the time the bind
+    /// returns.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_directory_is_granted_before_the_socket_and_the_socket_at_bind() {
+        // Any group the host has will do as the greeter's.
+        let Some(gid) = tisvlay_runtime::access::gid_of("root") else {
+            return;
+        };
+        let greeter = GreeterAccess::Group("root".into());
+        let root = tisvlay_test::socket_tempdir();
+        // The environment refuses xattrs outright, as in the round-trip
+        // test above: nothing to verify there.
+        let probe = root.path().join("probe");
+        std::fs::write(&probe, b"").unwrap();
+        if let Err(e) = setxattr(
+            &probe,
+            &blob(0o660, &BTreeSet::from([gid]), &BTreeSet::new()),
+        ) && matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::EPERM))
+        {
+            return;
+        }
+
+        let dir = root.path().join("run");
+        let socket = dir.join("zenoh.sock");
+        crate::create_socket_dir(&socket).unwrap();
+        // A seat user the previous run granted, on the directory it left.
+        let seated = BTreeSet::from([4242]);
+        assert!(apply(&dir, &BTreeSet::new(), &seated));
+
+        reconcile_dir(&socket, &greeter);
+        assert_eq!(grants(&dir, ACL_GROUP), BTreeSet::from([gid]));
+        assert_eq!(grants(&dir, ACL_USER), seated, "not this pass's to strip");
+        assert!(!socket.exists(), "the directory is granted with no socket");
+
+        let session = crate::open_socket(&socket, Some(&greeter)).await.unwrap();
+        assert_eq!(grants(&socket, ACL_GROUP), BTreeSet::from([gid]));
+        assert_eq!(grants(&dir, ACL_GROUP), BTreeSet::from([gid]));
+        assert!(
+            grants(&dir, ACL_USER).is_empty(),
+            "the bind grounds both on an empty seat"
+        );
+        session.close().await.unwrap();
+
+        // Turned off, the next start strips the directory before it binds.
+        reconcile_dir(&socket, &GreeterAccess::Disabled);
+        assert!(grants(&dir, ACL_GROUP).is_empty());
     }
 }

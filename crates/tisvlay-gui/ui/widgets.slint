@@ -108,7 +108,12 @@ export component Focusable inherits Rectangle {
     function activate() {
         if (root.enabled) {
             // Whatever the activation opens finds its way back here.
-            root.take-anchor();
+            // Only to a control that can have focus: one that a click
+            // doesn't focus isn't the focused stop, and would report
+            // its column and row with the keys still somewhere else.
+            if (root.focusable) {
+                root.take-anchor();
+            }
             root.activated();
         }
     }
@@ -430,8 +435,10 @@ export component ListRow inherits Focusable {
     activated => {
         root.clicked();
     }
+    // A bare Right enters the row's detail; with Alt it is the
+    // history's step forward, the shell's to take.
     key(event) => {
-        if (event.text == Key.RightArrow) {
+        if (event.text == Key.RightArrow && !event.modifiers.alt && !event.modifiers.control) {
             root.clicked();
             return accept;
         }
@@ -1495,6 +1502,9 @@ export component InlineError inherits Rectangle {
 //     writer per direction, no loop hazard).
 //   - User input fires `committed(int)`; the consumer is expected to
 //     dispatch through its `Reconciler` + daemon write path.
+//   - A write that fails leaves `model-value` as it was, so that
+//     handler has nothing to fire on: the consumer counts its failed
+//     writes in `failed-writes`, and each count re-syncs `display`.
 //
 // Use for any value mirrored on the daemon as a numeric property and
 // driven via a "live preview" slider thumb (volume, backlight,
@@ -1518,6 +1528,10 @@ export component OptimisticSlider {
     /// Readout shows the numeric value (else "—") and uses normal vs
     /// faint text color.
     in property <bool> value-visible: true;
+    /// The consumer's count of writes that failed. A failed write
+    /// changes no `model-value`, so a change here is what sends the
+    /// thumb back to it.
+    in property <int> failed-writes;
     /// Fired when the user changes the value, rounded to int. The
     /// consumer is expected to dispatch the write through its
     /// reconciler + daemon write path.
@@ -1529,9 +1543,11 @@ export component OptimisticSlider {
     // Local display value bound two-way to the Slider so user drag
     // updates the thumb. Re-synced from `model-value` whenever Rust
     // pushes a new value (the user-side `<=>` write breaks the
-    // initial-value binding; this restores it).
+    // initial-value binding; this restores it), and whenever a write
+    // fails.
     in-out property <float> display: model-value;
     changed model-value => { display = model-value; }
+    changed failed-writes => { display = model-value; }
 
     // Couch mode: the focused slider is its row's stop first, Left and
     // Right walking the row (the shell takes them while `Nav.value-idle`),
@@ -1719,6 +1735,16 @@ export component ThemedSpinBox inherits Rectangle {
     }
 
     function commit(v: int) {
+        // Nothing typed, and the value asked for is the one shown and
+        // held: Return in an untouched field, or a step at a bound.
+        // Writing it would set an inherited value as the row's own. A
+        // value shown but not held yet (its write still out, or failed)
+        // is sent again.
+        if (!root.typed && root.display == root.value
+            && v.clamp(root.minimum.max(0), root.maximum) == root.display) {
+            field.text = root.display;
+            return;
+        }
         root.display = v.clamp(root.minimum.max(0), root.maximum);
         field.text = root.display;
         // What was typed is in, so leaving won't commit it again.
@@ -1836,7 +1862,14 @@ export component ThemedSpinBox inherits Rectangle {
             text: root.display;
             edited => { root.typed = true; }
             accepted => {
-                root.commit-text(self.text);
+                // As on the way out by focus, the text is committed
+                // only when it was typed: untouched, it may be older
+                // than a value that arrived while the field had focus.
+                if (root.typed) {
+                    root.commit-text(self.text);
+                } else {
+                    root.commit(root.display);
+                }
                 root.typed = false;
                 if (root.couch) {
                     root.stop-editing();
@@ -2361,24 +2394,46 @@ export component ConfirmDialog inherits Rectangle {
     /// dialog represents a non-actionable state (e.g. delete blocked
     /// because the profile is in use; the user can only Cancel).
     in property <bool> confirm-enabled: true;
+    /// The stop that takes focus on close in place of the opener, by its
+    /// `accessible-id`: for an answer that moves the selection out from
+    /// under the opener. Read as the dialog closes.
+    in property <string> return-to;
+    /// On close, focus goes to the opener's column in place of the
+    /// opener: for an answer that changes the pane, where the opener may
+    /// be a sidebar item, whose focus would bring its own pane back.
+    in property <bool> return-to-column;
     callback confirmed();
     callback cancelled();
 
     // Modal to the keyboard: opening focuses Cancel, the safe choice,
     // Escape cancels, Tab and Shift+Tab cycle the two buttons (Confirm
     // only while enabled), and closing puts focus back on the opener,
-    // through its anchor (`Nav`).
+    // through its anchor (`Nav`), or on `return-to`, or in the opener's
+    // column with `return-to-column`.
     property <int> opener-anchor;
     property <string> opener-id;
     property <int> opener-column;
+    function take-focus() {
+        root.opener-anchor = Nav.focus-seq;
+        root.opener-id = Nav.focus-id;
+        root.opener-column = Nav.column;
+        cancel-button.focus();
+    }
     changed open => {
         if (root.open) {
-            root.opener-anchor = Nav.focus-seq;
-            root.opener-id = Nav.focus-id;
-            root.opener-column = Nav.column;
-            cancel-button.focus();
+            root.take-focus();
+        } else if (root.return-to-column) {
+            Nav.request-anchor(-1, "", root.opener-column);
+        } else if (root.return-to != "") {
+            Nav.request-anchor(-1, root.return-to, root.opener-column);
         } else {
             Nav.request-anchor(root.opener-anchor, root.opener-id, root.opener-column);
+        }
+    }
+    // A dialog already open as its pane is created sees no change.
+    init => {
+        if (root.open) {
+            root.take-focus();
         }
     }
     function cycle(forward: bool) {

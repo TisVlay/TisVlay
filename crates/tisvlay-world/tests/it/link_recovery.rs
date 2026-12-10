@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use support::*;
 use tisvlay_core::PowerState;
 use tisvlay_protocol::error::ErrorCode;
-use tisvlay_world::{Command, InEvent, Reply};
+use tisvlay_world::{BackendEvent, Command, InEvent, Reply};
 
 /// Past the redial backoff's 60 s cap, so each tick lets exactly one more
 /// dial through whatever the attempt count.
@@ -248,6 +248,52 @@ async fn a_reconnect_during_the_redial_dials_at_once() {
     collect_until(&mut effects, |e| link_connected(e, true)).await;
 }
 
+/// A link that closes before the world has taken its dial's `Connected` is
+/// a drop like any other: the two land in one batch, and the TV is
+/// redialed rather than left down with no dial.
+#[tokio::test]
+async fn a_link_closing_as_it_connects_is_redialed() {
+    let (mut effects, client, handle) = spawn_reactor();
+    // The TV's own first dial stays in flight for the whole test, so the
+    // outcome sent below is the only one the world hears for it.
+    handle.set_connect_delay(Duration::from_secs(600));
+    let id = uuid::Uuid::new_v4();
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(id, "Den", mock_config("mock://brief"))),
+        reply: None,
+    });
+    wait_for_dials(&handle, "mock://brief", 1).await;
+    handle.clear_connect_delay();
+
+    // A lone TV's first dial is the world's first.
+    let dial = 1;
+    let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = tisvlay_core::TvState::new();
+    state.update_power(PowerState::Active);
+    client.send(InEvent::Backend {
+        tv: id,
+        dial,
+        event: BackendEvent::Connected {
+            cmd_tx,
+            state: Box::new(state),
+            brand: None,
+            hardware: None,
+            capabilities: Vec::new(),
+            retry: tisvlay_core::RetryConfig::default(),
+            link_mac: None,
+        },
+    });
+    client.send(InEvent::Backend {
+        tv: id,
+        dial,
+        event: BackendEvent::Disconnected {
+            after_power_off: false,
+        },
+    });
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+    assert_eq!(handle.connect_call_count("mock://brief"), 2);
+}
+
 /// The same outage seen from the PC's side: its own link drops, the TV is
 /// parked, and the link is back before the path to the TV is. The redial
 /// that follows doesn't give up after three dials.
@@ -325,6 +371,30 @@ async fn a_power_off_without_a_standby_report_stays_down() {
     })
     .await;
     assert_eq!(handle.connect_call_count("mock://quiet-off"), 1);
+}
+
+/// A power-off that fails on a dead link turned nothing off: the outage
+/// is first noticed by it, as by any other command, and the TV behind it
+/// is redialed. Its caller hears the failure.
+#[tokio::test]
+async fn a_drop_noticed_by_a_power_off_redials() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let id = add_connected_tv(&mut effects, &client, "mock://off-lost").await;
+    handle.set_unreachable("mock://off-lost", true);
+    handle.set_power_off_closes("mock://off-lost", true);
+
+    client.command(Command::PowerOff {
+        id,
+        reply: Some(Reply::new(51)),
+    });
+    let (mut refused, mut down) = (false, false);
+    collect_until(&mut effects, |e| {
+        refused |= reply_err_code(e, 51).is_some();
+        down |= link_connected(e, false);
+        refused && down
+    })
+    .await;
+    wait_for_dials(&handle, "mock://off-lost", 2).await;
 }
 
 /// A daemon started during the outage has no last report to judge by. A

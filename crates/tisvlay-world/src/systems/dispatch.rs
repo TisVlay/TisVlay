@@ -42,32 +42,16 @@ pub(super) fn power_on_tv(
 ) -> Result<(), WireError> {
     let wakeable = link.is_some_and(|l| l.supports_wake);
     match handle {
-        // A standby-reachable bus (CEC) wakes in place over its live link.
-        Some(handle) if traits.is_some_and(|t| t.0.reachable_in_standby) => {
-            if !wake_in_place(commands, entity, handle) {
-                return Err(WireError::not_connected(id));
-            }
+        Some(handle) => {
+            power_on_over_link(commands, entity, id, handle, traits, wakeable, power)?;
         }
-        // A network transport has no in-band power-on (LG wakes by WoL
-        // only). A live link to a TV that needs waking, such as LG's
-        // `ActiveStandby` after a remote-off, spends a wake dial.
-        Some(_) if power.is_some_and(|p| p.state.needs_wake_preflight()) => {
-            if !wakeable {
-                return Err(WireError::wake_not_supported(id));
-            }
-            let mut e = commands.entity(entity);
-            e.remove::<(ConnectionHandle, RetryAt)>();
-            redial(&mut e, true);
-        }
-        // One to an awake TV is already on. Its panel is the screen
-        // action's to decide, so a daemon start's power-on doesn't undo a
-        // deliberate screen-off.
-        Some(_) => {}
         None if wakeable => {
             // Reinsert even when a dial is already pending: an explicit
-            // power-on upgrades an in-flight plain retry (which cannot
-            // reach an off TV) to a fresh wake dial — the boot Startup
-            // dispatch lands exactly while the replay dial backs off.
+            // power-on upgrades a plain retry to a wake with a fresh
+            // budget, dialed at once when the retry is backing off (the
+            // daemon start's dispatch lands while the boot dial does). A
+            // plain dial in flight is left to finish: the wake runs over
+            // its link if it connects, and dials if it fails.
             let mut e = commands.entity(entity);
             redial(&mut e, true);
             e.remove::<RetryAt>();
@@ -76,6 +60,51 @@ pub(super) fn power_on_tv(
     }
     arm_desired_input(commands, entity, clock, restore_to);
     Ok(())
+}
+
+/// What a power-on did with a live link.
+pub(super) enum OverLink {
+    /// Sent in place; the connection task reports how it ended.
+    InPlace,
+    /// The link was given up for a wake dial.
+    WakeDial,
+    /// The TV is on: nothing to do.
+    AlreadyOn,
+}
+
+/// A power-on over a live link, by transport.
+pub(super) fn power_on_over_link(
+    commands: &mut Commands,
+    entity: Entity,
+    id: Uuid,
+    handle: &ConnectionHandle,
+    traits: Option<&TransportTraits>,
+    wakeable: bool,
+    power: Option<&State<payload::Power>>,
+) -> Result<OverLink, WireError> {
+    // A standby-reachable bus (CEC) wakes in place over its live link.
+    if traits.is_some_and(|t| t.0.reachable_in_standby) {
+        if !wake_in_place(commands, entity, handle) {
+            return Err(WireError::not_connected(id));
+        }
+        return Ok(OverLink::InPlace);
+    }
+    // A network transport has no in-band power-on (LG wakes by WoL only).
+    // A live link to a TV that needs waking, such as LG's `ActiveStandby`
+    // after a remote-off, spends a wake dial.
+    if power.is_some_and(|p| p.state.needs_wake_preflight()) {
+        if !wakeable {
+            return Err(WireError::wake_not_supported(id));
+        }
+        let mut e = commands.entity(entity);
+        e.remove::<(ConnectionHandle, RetryAt)>();
+        redial(&mut e, true);
+        return Ok(OverLink::WakeDial);
+    }
+    // One to an awake TV is already on. Its panel is the screen action's
+    // to decide, so a daemon start's power-on doesn't undo a deliberate
+    // screen-off.
+    Ok(OverLink::AlreadyOn)
 }
 
 /// Send an in-place power-on and mark it running; `false` when the
@@ -205,7 +234,7 @@ pub(super) fn dispatch_screen(
         if let Some(handle) = handle {
             let _ = handle.cmd_tx.send(BackendCmd::PowerOff(None));
         } else {
-            // Screen off is power off here: it cancels a held wake. The
+            // Screen off is power off here: it cancels a wake not yet sent. The
             // cancel checks for one when it applies, so an on earlier in
             // this batch (whose dial the query can't see yet) counts.
             cancel_held_wake(commands, entity);
@@ -242,10 +271,12 @@ pub(super) fn dispatch_screen(
             arm_screen_verify(commands, entity, clock, retry, on, false);
             sent
         }
-        Some(_) if wake_needy => {
+        Some(_) if wake_needy && link.is_some_and(|l| l.supports_wake) => {
             // Network transports have no in-band power_on (LG wakes via
             // WoL only) — spend the dispatch's one wake dial now instead
-            // of detouring through the verify budget.
+            // of detouring through the verify budget. A TV that can't be
+            // woken has no such dial to spend: it gets the screen command
+            // below, over the link it keeps.
             let mut e = commands.entity(entity);
             e.remove::<(ConnectionHandle, RetryAt)>();
             redial(&mut e, true);
