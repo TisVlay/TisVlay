@@ -370,6 +370,107 @@ async fn cancel_pair_terminates_manual_session() {
     assert_eq!(failed["code"], "pairing.cancelled");
 }
 
+/// A cancel the world acked ends the pairing even when the vendor session
+/// was already past stopping: the prompt accepted as the cancel came in
+/// enrolls no TV.
+#[tokio::test]
+async fn an_acked_cancel_fails_a_pairing_the_tv_accepted_anyway() {
+    let (mut effects, client, _handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    let attempt = Uuid::new_v4();
+    let progress_key = format!("tisvlay/test/pairing/{id}/progress");
+
+    client.command(Command::Pair {
+        id,
+        attempt,
+        name: "Accepted late".into(),
+        vendor: "mock".into(),
+        config: pairing_config("mock://pair-cancel-accepted", "accept"),
+        managed: true,
+        reply: Some(Reply::new(60)),
+    });
+    client.command(Command::CancelPair {
+        id,
+        reply: Some(Reply::new(61)),
+    });
+    let seen = collect_until(&mut effects, |e| {
+        progress_on(e, &progress_key, "failed").is_some()
+            || progress_on(e, &progress_key, "complete").is_some()
+    })
+    .await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 61)),
+        None,
+        "the cancel is acked"
+    );
+    let failed = seen
+        .iter()
+        .find_map(|e| progress_on(e, &progress_key, "failed"))
+        .expect("the cancelled pairing fails");
+    assert_eq!(failed["code"], "pairing.cancelled");
+    assert_eq!(failed["attempt"], attempt.to_string());
+
+    client.command(Command::SetVolume {
+        id,
+        level: 1,
+        reply: Some(Reply::new(62)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 62)).await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 62)),
+        Some(tisvlay_protocol::error::ErrorCode::TvNotFound)
+    );
+}
+
+/// The same for a re-pair: the TV keeps the credentials it had.
+#[tokio::test]
+async fn an_acked_cancel_fails_a_re_pair_the_tv_accepted_anyway() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    let attempt = Uuid::new_v4();
+    let progress_key = format!("tisvlay/test/pairing/{id}/progress");
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(
+            id,
+            "Den",
+            pairing_config("mock://repair-cancel-accepted", "accept"),
+        )),
+        reply: Some(Reply::new(1)),
+    });
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+    wait_for_dials(&handle, "mock://repair-cancel-accepted", 1).await;
+
+    client.command(Command::RePair {
+        id,
+        attempt,
+        reply: Some(Reply::new(63)),
+    });
+    client.command(Command::CancelPair {
+        id,
+        reply: Some(Reply::new(64)),
+    });
+    let seen = collect_until(&mut effects, |e| {
+        progress_on(e, &progress_key, "failed").is_some()
+            || progress_on(e, &progress_key, "complete").is_some()
+    })
+    .await;
+    let failed = seen
+        .iter()
+        .find_map(|e| progress_on(e, &progress_key, "failed"))
+        .expect("the cancelled re-pair fails");
+    assert_eq!(failed["code"], "pairing.cancelled");
+    // No verification dial: the link the TV had stays as it was.
+    assert_quiet(&mut effects, Duration::from_millis(300), |e| {
+        link_connected(e, false)
+    })
+    .await;
+    assert_eq!(
+        handle.connect_call_count("mock://repair-cancel-accepted"),
+        1,
+        "no verification dial"
+    );
+}
+
 /// A connected TV whose pairing prompt waits for an answer, for a re-pair.
 async fn add_manually_paired_tv(
     effects: &mut tokio::sync::mpsc::UnboundedReceiver<WireEffect>,
