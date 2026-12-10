@@ -131,9 +131,15 @@ test-ci:
     cargo llvm-cov report {{ cov_exclude }} \
         --fail-under-lines {{ cov_baseline_lines }} --summary-only
 
+# Validate the settings window's desktop entry, as the packages ship it,
+# against the Desktop Entry specification.
+[group('check')]
+desktop-entry:
+    desktop-file-validate packaging/freedesktop/org.tisvlay.Gui.desktop
+
 # Run all fast checks in order (what prek runs)
 [group('check')]
-check: deny shear typos actionlint zizmor licenses-html fmt build clippy doc test
+check: deny shear typos actionlint zizmor desktop-entry licenses-html fmt build clippy doc test
 
 # --- Slow / networked checks (CI jobs) ---------------------------------
 #
