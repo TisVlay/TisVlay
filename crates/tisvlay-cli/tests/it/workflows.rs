@@ -31,7 +31,26 @@ struct CliDaemon {
 
 impl CliDaemon {
     async fn start() -> Self {
+        Self::serve(None).await
+    }
+
+    /// A daemon that starts from `records`, the TV tables of a store file,
+    /// and persists to that file.
+    async fn with_store(records: &str) -> Self {
+        Self::serve(Some(records)).await
+    }
+
+    fn store(&self) -> PathBuf {
+        self.socket.with_file_name("daemon.toml")
+    }
+
+    async fn serve(records: Option<&str>) -> Self {
         let directory = tempfile::tempdir().unwrap();
+        let store = records.map(|records| {
+            let store = directory.path().join("daemon.toml");
+            std::fs::write(&store, records).unwrap();
+            store
+        });
         let socket = directory.path().join("daemon.sock");
         let (connector, discovery, mock) = tisvlay_mock::new_test_parts();
         let stack = tisvlay_daemon::serve(
@@ -41,7 +60,7 @@ impl CliDaemon {
                 tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
                     .with_discovery(Arc::new(discovery)),
             ],
-            None,
+            store.as_deref(),
         )
         .await
         .unwrap();
@@ -378,6 +397,47 @@ async fn profiles_configuration_and_catalog_commands_round_trip() {
             .is_none()
     );
     rig.silent(&["remove", tv]).await;
+}
+
+/// `display-connector --clear` forgets the match the daemon remembers for
+/// a TV with no setting: the TV's identity stops carrying it, and the
+/// store is written without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn clearing_the_display_connector_forgets_the_remembered_match() {
+    let tv = "9a3f1b22-c4d8-4e90-b21f-7f1a2c8e5b40";
+    let rig = CliDaemon::with_store(&format!(
+        r#"
+[[tv]]
+id = "{tv}"
+name = "Den"
+vendor = "mock"
+managed = true
+matched_connector = "pci-0000:01:00.0/HDMI-A-1"
+
+[tv.config]
+address = "mock://den"
+"#
+    ))
+    .await;
+    let matched = async || rig.json(&["list"]).await[tv]["meta/identity"]["connector"].clone();
+    let deadline = tokio::time::Instant::now() + SETTLE;
+    while matched().await != "pci-0000:01:00.0/HDMI-A-1" {
+        assert!(tokio::time::Instant::now() < deadline, "never listed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(rig.success(&["display-connector", tv]).await, "");
+
+    rig.silent(&["display-connector", tv, "--clear"]).await;
+    let deadline = tokio::time::Instant::now() + SETTLE;
+    while !matched().await.is_null()
+        || std::fs::read_to_string(rig.store())
+            .unwrap()
+            .contains("matched_connector")
+    {
+        assert!(tokio::time::Instant::now() < deadline, "the match stayed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(rig.success(&["display-connector", tv]).await, "");
 }
 
 #[tokio::test(flavor = "multi_thread")]

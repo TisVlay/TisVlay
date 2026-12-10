@@ -446,7 +446,8 @@ pub(crate) async fn displays(caller: &Caller, json_out: bool) -> Result<()> {
 }
 
 /// `display-connector`. Unset reads as `primary-input` does: empty plain
-/// output, `null` with `--json`.
+/// output, `null` with `--json`. `--clear` sends the request with no
+/// connector, which the daemon takes as forgetting its match too.
 pub(crate) async fn display_connector(
     caller: &Caller,
     tv: Uuid,
