@@ -338,12 +338,12 @@ async fn follow_services(
         for item in automation_news {
             match item {
                 news::News::Tell { tv, name, state } => {
-                    if let Some((summary, body, badge, fallback)) = automation_notice(state) {
+                    if let Some((summary, body, badge, fallback)) = copy::automation(state, &name) {
                         notifier.notify_in_slot(
                             NotificationCategory::TvAutomation,
                             tv,
-                            &summary.replace("{0}", &name),
-                            body,
+                            &summary,
+                            &body,
                             &icons.badge_icon(badge, fallback),
                         );
                     }
@@ -385,32 +385,6 @@ async fn follow_services(
         if watcher.next().await.is_none() {
             return;
         }
-    }
-}
-
-/// What a notification says of a TV whose automation came to want a look:
-/// its summary, with `{0}` for the TV's name, its body, and its icon as a
-/// badge with the theme's icon to fall back on. `None` for the states
-/// nothing is said of.
-fn automation_notice(
-    state: payload::Automation,
-) -> Option<(&'static str, &'static str, Badge, &'static str)> {
-    match state {
-        payload::Automation::Unreachable => Some((
-            "{0} is unreachable",
-            "It isn't answering, so its profiles can't act on it.",
-            Badge::Unreachable,
-            "network-offline",
-        )),
-        payload::Automation::Unresponsive => Some((
-            "{0} is unresponsive",
-            "The last action a profile took on it didn't take effect.",
-            Badge::Unresponsive,
-            "dialog-warning",
-        )),
-        payload::Automation::Unmanaged
-        | payload::Automation::Automated
-        | payload::Automation::Paused => None,
     }
 }
 

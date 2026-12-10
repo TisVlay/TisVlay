@@ -247,6 +247,17 @@ pub(crate) mod tests {
             shown.push(copy::connection("Den", connected));
             shown.push(copy::daemon(connected));
         }
+        for state in [
+            Automation::Unmanaged,
+            Automation::Automated,
+            Automation::Paused,
+            Automation::Unreachable,
+            Automation::Unresponsive,
+        ] {
+            if let Some((summary, body, ..)) = copy::automation(state, "Den") {
+                shown.extend([summary, body]);
+            }
+        }
         shown.push(copy::updated());
         shown.push(tray::mismatch_text("99.0.0"));
         let (summary, body) = copy::test();

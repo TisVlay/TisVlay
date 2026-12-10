@@ -2,9 +2,9 @@
 //! a whole message for its case, so a test reads them all without a
 //! running stack, and a new phase has to say what it shows.
 
-use tisvlay_protocol::payload::{PairingPhase, PowerPhase};
+use tisvlay_protocol::payload::{Automation, PairingPhase, PowerPhase};
 
-use crate::badge::Notice;
+use crate::badge::{Badge, Notice};
 use crate::i18n::gettext;
 
 /// A TV's link coming up or going down.
@@ -15,6 +15,31 @@ pub(crate) fn connection(name: &str, connected: bool) -> String {
         gettext("{0} disconnected")
     };
     message.replace("{0}", name)
+}
+
+/// A TV whose automation came to want a look: the summary and the body,
+/// with its icon as a badge and the theme's icon where that wasn't made.
+/// `None` for the states nothing is said of.
+pub(crate) fn automation(
+    state: Automation,
+    name: &str,
+) -> Option<(String, String, Badge, &'static str)> {
+    let (summary, body, badge, icon) = match state {
+        Automation::Unreachable => (
+            gettext("{0} is unreachable"),
+            gettext("It isn't answering, so its profiles can't act on it."),
+            Badge::Unreachable,
+            "network-offline",
+        ),
+        Automation::Unresponsive => (
+            gettext("{0} is unresponsive"),
+            gettext("The last action a profile took on it didn't take effect."),
+            Badge::Unresponsive,
+            "dialog-warning",
+        ),
+        Automation::Unmanaged | Automation::Automated | Automation::Paused => return None,
+    };
+    Some((summary.replace("{0}", name), body, badge, icon))
 }
 
 /// The daemon coming back or going away.
