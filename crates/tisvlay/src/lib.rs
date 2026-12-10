@@ -1071,6 +1071,7 @@ impl DaemonClient {
 #[derive(Debug, Clone)]
 pub struct SessionClient {
     caller: Arc<Caller>,
+    site: String,
     mirror: LifetimeMirror<UserMirror>,
     events: broadcast::Sender<StateEvent>,
     handshake: Arc<Handshake>,
@@ -1088,17 +1089,24 @@ impl SessionClient {
         )
         .await
         .map_err(|e| Error::transport("connect to the session socket", e))?;
-        Self::with_session(session, site).await
+        let this = Self::with_session(session, site).await?;
+        this.look_up(socket);
+        Ok(this)
     }
 
     /// Start mirroring over a zenoh `session` the caller already holds on
     /// the session service's socket, like [`DaemonClient::with_session`].
     /// Fails only with [`Error::Transport`].
+    ///
+    /// The client doesn't know which socket `session` is on: call
+    /// [`Self::look_up`] with it for [`Self::is_presence_known`] to get
+    /// its answer while no session service runs.
     pub async fn with_session(session: Session, site: &str) -> Result<Self> {
         let caller = Arc::new(Caller::new(session.clone(), site));
         let mirror = LifetimeMirror::<UserMirror>::start(&session, site, &caller).await?;
         Ok(Self {
             caller,
+            site: site.to_string(),
             events: mirror.events().clone(),
             handshake: Arc::clone(mirror.handshake()),
             mirror,
@@ -1106,10 +1114,34 @@ impl SessionClient {
     }
 
     /// Whether the session service's liveliness token is present: a
-    /// mirror read, with the same caveat as
+    /// mirror read, with the same caveats as
     /// [`DaemonClient::is_available`].
     pub fn is_available(&self) -> bool {
         self.mirror.is_available()
+    }
+
+    /// Ask once at `socket`, the user socket this client's session is
+    /// on, whether a session service is there, so that
+    /// [`Self::is_presence_known`] has its answer when none is.
+    /// [`Self::connect`] does this itself. Returns at once; the answer
+    /// arrives on its own.
+    pub fn look_up(&self, socket: &Path) {
+        self.mirror.look_up(socket, &self.site);
+    }
+
+    /// Whether the session service's presence is known yet, like
+    /// [`DaemonClient::is_presence_known`]: `true`, and staying so, once
+    /// the service was found (and [`Self::is_available`] is `true` from
+    /// that moment), or the lookup at its socket answered that none is
+    /// there. Read it before `is_available`, so the two agree. A mirror
+    /// read.
+    pub fn is_presence_known(&self) -> bool {
+        self.mirror.is_known()
+    }
+
+    /// Wait until [`Self::is_presence_known`].
+    pub async fn presence_known(&self) {
+        self.mirror.known().await;
     }
 
     /// Whether the service's cached state has arrived in the mirror for
@@ -1305,6 +1337,7 @@ impl SessionClient {
 #[derive(Debug, Clone)]
 pub struct TrayClient {
     caller: Arc<Caller>,
+    site: String,
     mirror: LifetimeMirror<TrayMirror>,
     events: broadcast::Sender<StateEvent>,
     handshake: Arc<Handshake>,
@@ -1323,18 +1356,45 @@ impl TrayClient {
         .map_err(|e| Error::transport("connect to the tray socket", e))?;
         let caller = Arc::new(Caller::new(session.clone(), site));
         let mirror = LifetimeMirror::<TrayMirror>::start(&session, site, &caller).await?;
-        Ok(Self {
+        let this = Self {
             caller,
+            site: site.to_string(),
             events: mirror.events().clone(),
             handshake: Arc::clone(mirror.handshake()),
             mirror,
-        })
+        };
+        this.look_up(socket);
+        Ok(this)
     }
 
     /// Whether the tray's liveliness token is present, with the same
-    /// caveat as [`DaemonClient::is_available`]. No rpc.
+    /// caveats as [`DaemonClient::is_available`]. No rpc.
     pub fn is_available(&self) -> bool {
         self.mirror.is_available()
+    }
+
+    /// Ask once at `socket`, the user socket this client's session is
+    /// on, whether a tray is there, so that [`Self::is_presence_known`]
+    /// has its answer when none is. [`Self::connect`] does this itself.
+    /// Returns at once; the answer arrives on its own.
+    pub fn look_up(&self, socket: &Path) {
+        self.mirror.look_up(socket, &self.site);
+    }
+
+    /// Whether the tray's presence is known yet, like
+    /// [`DaemonClient::is_presence_known`]: `true`, and staying so, once
+    /// the tray was found (and [`Self::is_available`] is `true` from that
+    /// moment), or the lookup at its socket answered that none is there:
+    /// no tray on a session service's socket, or nothing serving the
+    /// socket at all. Read it before `is_available`, so the two agree. A
+    /// mirror read.
+    pub fn is_presence_known(&self) -> bool {
+        self.mirror.is_known()
+    }
+
+    /// Wait until [`Self::is_presence_known`].
+    pub async fn presence_known(&self) {
+        self.mirror.known().await;
     }
 
     /// Whether the service's cached state has arrived in the mirror for

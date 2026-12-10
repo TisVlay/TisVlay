@@ -957,3 +957,108 @@ async fn a_client_over_its_callers_session_looks_up_where_told() {
         .expect("the lookup answers for a daemon that isn't there");
     assert!(!daemon.is_available());
 }
+
+/// The user-socket clients find out the same way. With nothing serving
+/// the socket, each one's presence is known once its lookup has
+/// answered, and it reads as not available on that answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn presence_is_known_once_the_lookup_finds_no_session_service_or_tray() {
+    let dir = tisvlay_test::socket_tempdir();
+    // Once for a socket that was never there, once for one a stopped
+    // session service left behind.
+    for stale in [false, true] {
+        let socket = dir.path().join(format!("absent-user-{stale}.sock"));
+        if stale {
+            drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        }
+        let session = SessionClient::connect(&socket, "t").await.unwrap();
+        let tray = tisvlay::TrayClient::connect(&socket, "t").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), session.presence_known())
+            .await
+            .expect("the lookup answers for a session service that isn't there");
+        tokio::time::timeout(Duration::from_secs(10), tray.presence_known())
+            .await
+            .expect("the lookup answers for a tray that isn't there");
+        assert!(session.is_presence_known() && !session.is_available());
+        assert!(tray.is_presence_known() && !tray.is_available());
+    }
+}
+
+/// With the session service up before its client, its presence is never
+/// known as absent: the moment it is known, the client reads as
+/// available. A tray that isn't on that service's socket is known as
+/// absent from the lookup there.
+#[tokio::test(flavor = "multi_thread")]
+async fn presence_is_known_as_available_for_a_session_service_already_up() {
+    let dir = tisvlay_test::socket_tempdir();
+    let system_socket = dir.path().join("sys.sock");
+    let user_socket = dir.path().join("user.sock");
+    let _service = tisvlay_session::serve(tisvlay_session::SessionOptions {
+        system_socket,
+        user_socket: user_socket.clone(),
+        site: "t".into(),
+        store: None,
+        sunshine: tisvlay_session::sunshine::StaticProbe::absent(),
+    })
+    .await
+    .unwrap();
+    // Each client dials a link of its own, so each run races the lookup
+    // against the mirror's first lifetime anew.
+    for _ in 0..20 {
+        let session = SessionClient::connect(&user_socket, "t").await.unwrap();
+        assert!(!session.is_available() || session.is_presence_known());
+        tokio::time::timeout(Duration::from_secs(10), session.presence_known())
+            .await
+            .expect("a running session service is found");
+        assert!(
+            session.is_available(),
+            "known with the session service up means available"
+        );
+    }
+    let tray = tisvlay::TrayClient::connect(&user_socket, "t")
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), tray.presence_known())
+        .await
+        .expect("the lookup answers for a tray that isn't on the socket");
+    assert!(!tray.is_available());
+}
+
+/// With a tray up before its client, the tray's presence is never known
+/// as absent either.
+#[tokio::test(flavor = "multi_thread")]
+async fn presence_is_known_as_available_for_a_tray_already_up() {
+    let dir = tisvlay_test::socket_tempdir();
+    let socket = dir.path().join("tray-up.sock");
+    let _tray_stub = FakeService::start(&socket, Family::Tray, tisvlay_protocol::VERSION).await;
+    for _ in 0..20 {
+        let tray = tisvlay::TrayClient::connect(&socket, "t").await.unwrap();
+        assert!(!tray.is_available() || tray.is_presence_known());
+        tokio::time::timeout(Duration::from_secs(10), tray.presence_known())
+            .await
+            .expect("a running tray is found");
+        assert!(
+            tray.is_available(),
+            "known with the tray up means available"
+        );
+    }
+}
+
+/// A session client over a session it was handed looks the service up
+/// at the socket it is told.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_client_over_its_callers_session_looks_up_where_told() {
+    let dir = tisvlay_test::socket_tempdir();
+    let socket = dir.path().join("handed-user.sock");
+    let session =
+        zenoh::open(tisvlay_protocol::bootstrap::client_config_resilient(&socket).unwrap())
+            .await
+            .unwrap();
+    let client = SessionClient::with_session(session, "t").await.unwrap();
+    assert!(!client.is_presence_known(), "nothing has been asked yet");
+    client.look_up(&socket);
+    tokio::time::timeout(Duration::from_secs(10), client.presence_known())
+        .await
+        .expect("the lookup answers for a session service that isn't there");
+    assert!(!client.is_available());
+}
