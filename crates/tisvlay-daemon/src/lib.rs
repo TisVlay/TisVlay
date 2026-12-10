@@ -433,7 +433,7 @@ pub async fn serve(
     vendors: Vec<VendorReg>,
     store_path: Option<&Path>,
 ) -> Result<Stack> {
-    serve_stack(socket, site, vendors, store_path, false, None, None, None).await
+    serve_stack(socket, site, vendors, store_path, Host::default()).await
 }
 
 /// [`serve`], also running the desktop probe over `displays`: the stack
@@ -451,30 +451,47 @@ pub async fn serve_with_displays(
         site,
         vendors,
         store_path,
-        false,
-        None,
-        None,
-        Some(displays),
+        Host {
+            displays: Some(displays),
+            ..Host::default()
+        },
     )
     .await
 }
 
-/// [`serve`], optionally attaching the device watcher's outlet before the
-/// boot dials. With it attached, a local-device TV's dial waits for the
-/// watcher's first report, so only an entry point that then spawns the
-/// watcher ([`run`]) attaches it; the wire tests serve without one and dial
-/// their CEC fakes as before. With `greeter`, the socket's ACL is grounded
-/// as it is bound; without, no ACL is touched.
+/// What a stack takes from the machine it runs on. The default is none of
+/// it, as [`serve`] boots one.
+#[derive(Default)]
+struct Host<'a> {
+    /// Attach the device watcher's outlet before the boot dials. With it
+    /// attached, a local-device TV's dial waits for the watcher's first
+    /// report, so only an entry point that then spawns the watcher
+    /// ([`run`]) attaches it; the wire tests serve without one and dial
+    /// their CEC fakes as before.
+    watch_devices: bool,
+    /// The sleep modes logind grants, for the info reply.
+    sleep: Option<tisvlay_protocol::rpc::SleepSupport>,
+    /// With it, the socket's ACL is grounded as it is bound; without, no
+    /// ACL is touched.
+    greeter: Option<&'a GreeterAccess>,
+    /// With it, the desktop probe runs over these displays.
+    displays: Option<Displays>,
+}
+
+/// [`serve`], with what `host` gives the stack.
 async fn serve_stack(
     socket: &Path,
     site: &str,
     vendors: Vec<VendorReg>,
     store_path: Option<&Path>,
-    watch_devices: bool,
-    sleep: Option<tisvlay_protocol::rpc::SleepSupport>,
-    greeter: Option<&GreeterAccess>,
-    displays: Option<Displays>,
+    host: Host<'_>,
 ) -> Result<Stack> {
+    let Host {
+        watch_devices,
+        sleep,
+        greeter,
+        displays,
+    } = host;
     let session = open_socket(socket, greeter).await?;
     let connectors: Vec<(&str, Arc<dyn TvConnector>)> = vendors
         .iter()
@@ -850,14 +867,16 @@ pub async fn run(options: DaemonOptions) -> Result<()> {
         &options.site,
         vendors,
         options.store.as_deref(),
-        true,
-        sleep,
-        Some(&options.greeter),
-        Some(Displays {
-            sysfs: PathBuf::from("/sys/class/drm"),
-            probe_period: Duration::from_secs(60),
-            dpms_period: DPMS_PERIOD,
-        }),
+        Host {
+            watch_devices: true,
+            sleep,
+            greeter: Some(&options.greeter),
+            displays: Some(Displays {
+                sysfs: PathBuf::from("/sys/class/drm"),
+                probe_period: Duration::from_secs(60),
+                dpms_period: DPMS_PERIOD,
+            }),
+        },
     )
     .await?;
     if options.seat_access {
