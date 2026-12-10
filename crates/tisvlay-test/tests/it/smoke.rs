@@ -65,23 +65,16 @@ async fn fake_logind_emits_prepare_for_sleep() {
         .await
         .expect("emit signal");
 
-    // Drain messages until we find our start=true signal. On a shared
-    // bus (cargo test, cargo llvm-cov), other tests in this binary may
-    // emit PrepareForSleep(false) concurrently.
+    // The bus is this test's own, so the first signal on it is the one
+    // emitted above.
     use futures_util::StreamExt;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    loop {
-        let msg = tokio::time::timeout_at(deadline, stream.next())
-            .await
-            .expect("signal did not arrive within 2s")
-            .expect("stream ended")
-            .expect("message");
-
-        let body: bool = msg.body().deserialize().expect("deserialize body");
-        if body {
-            break;
-        }
-    }
+    let msg = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("signal did not arrive within 2s")
+        .expect("stream ended")
+        .expect("message");
+    let start: bool = msg.body().deserialize().expect("deserialize body");
+    assert!(start, "the signal carries the value the test emitted");
 }
 
 #[traced_test]
@@ -132,21 +125,21 @@ async fn fake_logind_emits_locked_hint_change() {
     use futures_util::StreamExt;
     use std::collections::HashMap;
     use zbus::zvariant::OwnedValue;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    loop {
-        let msg = tokio::time::timeout_at(deadline, stream.next())
-            .await
-            .expect("signal did not arrive within 2s")
-            .expect("stream ended")
-            .expect("message");
-
-        let (iface, changed, _invalidated): (String, HashMap<String, OwnedValue>, Vec<String>) =
-            msg.body().deserialize().expect("deserialize body");
-        if iface == "org.freedesktop.login1.Session"
-            && let Some(value) = changed.get("LockedHint")
-            && bool::try_from(value).expect("LockedHint is a bool")
-        {
-            break;
-        }
-    }
+    // The bus is this test's own, so the first change on the session's
+    // path is the one made above.
+    let msg = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("signal did not arrive within 2s")
+        .expect("stream ended")
+        .expect("message");
+    let (iface, changed, _invalidated): (String, HashMap<String, OwnedValue>, Vec<String>) =
+        msg.body().deserialize().expect("deserialize body");
+    assert_eq!(iface, "org.freedesktop.login1.Session");
+    let locked = changed
+        .get("LockedHint")
+        .expect("the change carries LockedHint");
+    assert!(
+        bool::try_from(locked).expect("LockedHint is a bool"),
+        "LockedHint carries the value the test set",
+    );
 }

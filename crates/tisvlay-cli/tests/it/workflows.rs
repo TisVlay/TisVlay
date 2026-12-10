@@ -24,6 +24,7 @@ struct CliDaemon {
     _directory: tempfile::TempDir,
     _stack: tisvlay_daemon::Stack,
     session: Option<tisvlay_session::SessionStack>,
+    mock: tisvlay_mock::MockHandle,
     socket: PathBuf,
     user_socket: PathBuf,
 }
@@ -32,7 +33,7 @@ impl CliDaemon {
     async fn start() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let socket = directory.path().join("daemon.sock");
-        let (connector, discovery, _handle) = tisvlay_mock::new_test_parts();
+        let (connector, discovery, mock) = tisvlay_mock::new_test_parts();
         let stack = tisvlay_daemon::serve(
             &socket,
             "test",
@@ -49,6 +50,7 @@ impl CliDaemon {
             _directory: directory,
             _stack: stack,
             session: None,
+            mock,
             socket,
             user_socket,
         }
@@ -347,6 +349,20 @@ async fn profiles_configuration_and_catalog_commands_round_trip() {
     rig.silent(&["primary-input", tv, "--clear"]).await;
     assert_eq!(rig.success(&["primary-input", tv]).await, "");
 
+    assert_eq!(rig.success(&["display-connector", tv]).await, "");
+    assert_eq!(rig.json(&["display-connector", tv]).await, Value::Null);
+    rig.silent(&["display-connector", tv, "pci-0000:01:00.0/HDMI-A-1"])
+        .await;
+    assert_eq!(
+        rig.success(&["display-connector", tv]).await,
+        "pci-0000:01:00.0/HDMI-A-1\n"
+    );
+    rig.silent(&["display-connector", tv, "--clear"]).await;
+    assert_eq!(rig.success(&["display-connector", tv]).await, "");
+    // The rig's daemon watches no displays.
+    assert_eq!(rig.success(&["displays"]).await, "");
+    assert_eq!(rig.json(&["displays"]).await, serde_json::json!([]));
+
     rig.silent(&["screen", tv, "off"]).await;
     rig.silent(&["screen", tv, "on"]).await;
     assert_eq!(rig.success(&["repair", tv]).await.trim(), tv);
@@ -567,6 +583,43 @@ async fn a_reader_closing_the_pipe_ends_watch_quietly() {
     assert_eq!(stderr, "watching tisvlay/test/** (ctrl-c to stop)\n");
 }
 
+/// `discover --watch` prints each TV once, so after its first pass it
+/// writes nothing a closed pipe could fail: it must notice the reader
+/// leaving by itself, and stop the daemon's session on its way out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reader_closing_the_pipe_ends_discover_watch() {
+    let rig = CliDaemon::start().await;
+    rig.mock.publish_tv(tisvlay_core::DiscoveredTv::new(
+        "den",
+        "Den",
+        "mock://den",
+        "mock",
+    ));
+    let mut child = rig
+        .cli(&["discover", "--watch", "--vendor", "mock"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap()).lines();
+    let finding = tokio::time::timeout(SETTLE, stdout.next_line())
+        .await
+        .expect("no finding")
+        .unwrap()
+        .unwrap();
+    assert!(finding.contains("mock://den"), "{finding:?}");
+    // As `| head -1` does: the one TV is printed, and every later pass
+    // republishes only it.
+    drop(stdout);
+    let output = tokio::time::timeout(SETTLE, child.wait_with_output())
+        .await
+        .expect("discover --watch kept running after its reader left")
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{:?}: {stderr}", output.status);
+    assert!(stderr.ends_with("stopped\n"), "{stderr:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_stderr_doesnt_fail_the_command() {
     let rig = CliDaemon::start().await;
@@ -596,6 +649,333 @@ async fn a_closed_stderr_doesnt_fail_the_command() {
     assert!(status.success(), "{status:?}");
 }
 
+type Stderr = tokio::io::Lines<BufReader<tokio::process::ChildStderr>>;
+
+/// Read a spawned CLI's stderr up to the pairing prompt's line. `pair`
+/// prints it from the loop that also takes ctrl-c, so from here on a
+/// SIGINT reaches its handler.
+async fn until_prompted(stderr: &mut Stderr) {
+    loop {
+        let line = tokio::time::timeout(SETTLE, stderr.next_line())
+            .await
+            .expect("no pairing prompt")
+            .unwrap()
+            .expect("pair exited before its prompt");
+        if line.starts_with("[awaiting_tv]") {
+            return;
+        }
+    }
+}
+
+/// Send `child` the SIGINT a ctrl-c would.
+fn interrupt(child: &tokio::process::Child) {
+    let pid = libc::pid_t::try_from(child.id().unwrap()).unwrap();
+    // SAFETY: `pid` is our own child and we hold its handle, so it can't
+    // have been reaped and the id can't name another process.
+    let sent = unsafe { libc::kill(pid, libc::SIGINT) };
+    assert_eq!(sent, 0);
+}
+
+/// The rest of a CLI's stderr, once it has exited.
+async fn rest(mut stderr: Stderr) -> String {
+    let mut rest = String::new();
+    while let Some(line) = stderr.next_line().await.unwrap() {
+        rest.push_str(&line);
+        rest.push('\n');
+    }
+    rest
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_c_ends_a_pairing_whose_daemon_is_gone() {
+    let rig = CliDaemon::start().await;
+    // No outcome seeded: the mock's pairing waits to be cancelled.
+    let params = json!({ "address": "10.0.0.9" }).to_string();
+    let mut child = rig
+        .cli(&["pair", "Den", "--vendor", "mock", "--params", &params])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap()).lines();
+    until_prompted(&mut stderr).await;
+    // The daemon stops with the session open: no terminal sample is
+    // published for it.
+    let CliDaemon {
+        _directory,
+        _stack: stack,
+        ..
+    } = rig;
+    stack.run_until(std::future::ready(())).await.unwrap();
+    interrupt(&child);
+    let status = tokio::time::timeout(SETTLE, child.wait())
+        .await
+        .expect("pair kept waiting for a daemon that's gone")
+        .unwrap();
+    assert_eq!(status.code(), Some(1), "{status:?}");
+    let rest = rest(stderr).await;
+    assert!(rest.contains("cancel the pairing"), "{rest:?}");
+}
+
+/// A stand-in daemon for the endings the real one can't be made to reach
+/// on cue. It starts a pairing, publishes its prompt, and refuses every
+/// cancel as naming no session, as a daemon restarted since would. With
+/// `completes`, the attempt's `complete` sample follows the refusal, as
+/// when the pairing ended just before the cancel arrived.
+struct LostPairing {
+    directory: tempfile::TempDir,
+    /// Held open: the publisher and the queryable go with the session.
+    _session: zenoh::Session,
+    id: uuid::Uuid,
+    /// One message per cancel refused.
+    refused: tokio::sync::mpsc::UnboundedReceiver<()>,
+}
+
+impl LostPairing {
+    async fn start(completes: bool) -> Self {
+        use tisvlay_protocol::payload::{PairingPhase, PairingProgress};
+        use zenoh_ext::{AdvancedPublisherBuilderExt, CacheConfig};
+
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let session = zenoh::open(tisvlay_protocol::bootstrap::peer_config(&socket).unwrap())
+            .await
+            .unwrap();
+        let (id, attempt) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        // Cached, as the daemon's is: `pair` subscribes after the rpc
+        // that starts the session, and reads the prompt from history.
+        let publisher = session
+            .declare_publisher(tisvlay_protocol::keys::pairing_progress("test", &id))
+            .cache(CacheConfig::default().max_samples(8))
+            .publisher_detection()
+            .await
+            .unwrap();
+        let queryable = session
+            .declare_queryable(manager::Incoming::wild("test"))
+            .await
+            .unwrap();
+        let (refusals, refused) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let progress = |phase| {
+                serde_json::to_vec(&PairingProgress {
+                    attempt,
+                    phase,
+                    message: String::new(),
+                    code: None,
+                    path: None,
+                    link_mac: None,
+                })
+                .unwrap()
+            };
+            while let Ok(query) = queryable.recv_async().await {
+                match manager::Incoming::receive("test", query).await {
+                    Some(((), manager::Incoming::Info((), responder))) => {
+                        let info = rpc::ServiceInfo {
+                            version: tisvlay_protocol::VERSION.into(),
+                            state_path: String::new(),
+                            sleep: None,
+                            keys: Vec::new(),
+                        };
+                        responder.ok(&info).await;
+                    }
+                    Some(((), manager::Incoming::Pair(_, responder))) => {
+                        publisher
+                            .put(progress(PairingPhase::AwaitingTv))
+                            .await
+                            .unwrap();
+                        responder.ok(&rpc::PairStarted { id, attempt }).await;
+                    }
+                    Some(((), manager::Incoming::CancelPair(tv, responder))) => {
+                        let refusal = tisvlay_protocol::error::WireError::pairing_not_found(tv.id);
+                        responder.err(&refusal).await;
+                        if completes {
+                            publisher
+                                .put(progress(PairingPhase::Complete))
+                                .await
+                                .unwrap();
+                        }
+                        let _ = refusals.send(());
+                    }
+                    _ => {}
+                }
+            }
+        });
+        Self {
+            directory,
+            _session: session,
+            id,
+            refused,
+        }
+    }
+
+    /// Spawn `pair` against this daemon and read it up to the prompt.
+    async fn pair(&self) -> (tokio::process::Child, Stderr) {
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"))
+            .env_remove("COMPLETE")
+            .env("TOKIO_WORKER_THREADS", "2")
+            .arg("--socket")
+            .arg(self.directory.path().join("daemon.sock"))
+            .arg("--user-socket")
+            .arg(self.directory.path().join("session.sock"))
+            .args(["--site", "test"])
+            .args(["pair", "Den", "--vendor", "mock", "--params", "{}"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stderr = BufReader::new(child.stderr.take().unwrap()).lines();
+        until_prompted(&mut stderr).await;
+        (child, stderr)
+    }
+
+    /// Wait until the daemon has refused a cancel.
+    async fn until_refused(&mut self) {
+        tokio::time::timeout(SETTLE, self.refused.recv())
+            .await
+            .expect("no cancel reached the daemon")
+            .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_ctrl_c_ends_a_pairing_the_daemon_no_longer_holds() {
+    let mut daemon = LostPairing::start(false).await;
+    let (mut child, stderr) = daemon.pair().await;
+    interrupt(&child);
+    daemon.until_refused().await;
+    interrupt(&child);
+    let status = tokio::time::timeout(SETTLE, child.wait())
+        .await
+        .expect("pair kept waiting for a sample that isn't coming")
+        .unwrap();
+    assert_eq!(status.code(), Some(1), "{status:?}");
+    let rest = rest(stderr).await;
+    assert!(rest.contains("interrupted"), "{rest:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_c_just_after_a_pairing_completed_still_prints_the_tv() {
+    let mut daemon = LostPairing::start(true).await;
+    let (child, _stderr) = daemon.pair().await;
+    interrupt(&child);
+    daemon.until_refused().await;
+    let output = tokio::time::timeout(SETTLE, child.wait_with_output())
+        .await
+        .expect("pair didn't read the pairing's ending")
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.status);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        daemon.id.to_string()
+    );
+}
+
+/// `status` answers for a daemon that is down: `--json` prints its object
+/// with nothing on stderr, and the plain form says the daemon is
+/// unreachable. Both exit unsuccessfully.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_reports_a_daemon_that_is_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    // A socket nobody listens on, as a stopped daemon leaves it.
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    let status = |json: bool| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"));
+        command
+            .arg("--socket")
+            .arg(&socket)
+            .args(["--site", "test"]);
+        if json {
+            command.arg("--json");
+        }
+        command.arg("status").output()
+    };
+
+    let output = status(true).await.unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["alive"], false, "{report}");
+    assert_eq!(report["reason"], "unreachable", "{report}");
+    assert_eq!(report["site"], "test", "{report}");
+    assert_eq!(report["release"], Value::Null, "{report}");
+    assert_eq!(report["compatible"], Value::Null, "{report}");
+
+    let output = status(false).await.unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("daemon unreachable"),
+    );
+}
+
+/// `--json status` tells a socket the caller may not use from one nobody
+/// answers at: a daemon is listening, behind permissions that refuse the
+/// connect. The plain form points at `enable-access`.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_says_when_access_to_the_socket_is_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Permissions don't bind root, who has nothing to tell apart here.
+    if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+        return;
+    }
+    let status = |json: bool| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"));
+        command
+            .arg("--socket")
+            .arg(&socket)
+            .args(["--site", "test"]);
+        if json {
+            command.arg("--json");
+        }
+        command.arg("status").output()
+    };
+
+    let output = status(true).await.unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["alive"], false, "{report}");
+    assert_eq!(report["reason"], "no-access", "{report}");
+
+    let output = status(false).await.unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("tisvlay enable-access"),
+    );
+}
+
+/// A live daemon's object has no reason, and a socket that answers with
+/// no daemon announcing itself for the site says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_json_gives_a_reason_only_for_a_daemon_that_is_not_alive() {
+    let rig = CliDaemon::start().await;
+    let report = rig.json(&["status"]).await;
+    assert_eq!(report["alive"], true, "{report}");
+    assert_eq!(report["reason"], Value::Null, "{report}");
+
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"))
+        .env_remove("COMPLETE")
+        .arg("--socket")
+        .arg(&rig.socket)
+        .args(["--site", "another-site", "--json", "status"])
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["alive"], false, "{report}");
+    assert_eq!(report["reason"], "no-token", "{report}");
+}
 #[tokio::test(flavor = "multi_thread")]
 async fn reload_reports_service_failures_and_absent_services() {
     let rig = CliDaemon::start().await;

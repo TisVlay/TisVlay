@@ -132,6 +132,96 @@ async fn a_command_running_at_removal_still_answers() {
     collect_until(&mut effects, |e| reply_to(e, 2)).await;
 }
 
+/// Commands queued behind a power-off that closes the link answer their
+/// callers too: a setting fails, since it never ran, and a second
+/// power-off is done, since the TV is off as asked.
+#[tokio::test]
+async fn commands_queued_behind_a_closing_power_off_still_answer() {
+    let (mut effects, client, _handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    let mut config = mock_config("mock://slow-off");
+    config.insert("power_off_delay_ms", 300);
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(id, "Den", config)),
+        reply: None,
+    });
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+    client.command(Command::PowerOff {
+        id,
+        reply: Some(Reply::new(2)),
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    client.command(Command::SetVolume {
+        id,
+        level: 10,
+        reply: Some(Reply::new(3)),
+    });
+    client.command(Command::PowerOff {
+        id,
+        reply: Some(Reply::new(4)),
+    });
+    let mut pending = vec![2, 3, 4];
+    let seen = collect_until(&mut effects, |e| {
+        pending.retain(|to| !reply_to(e, *to));
+        pending.is_empty()
+    })
+    .await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 3)),
+        Some(tisvlay_protocol::error::ErrorCode::CommandFailed),
+        "the volume never ran: {seen:#?}"
+    );
+    assert!(
+        seen.iter().any(|e| matches!(
+            e,
+            WireEffect::Reply {
+                to: 4,
+                result: Ok(_)
+            }
+        )),
+        "the second power-off found the TV off: {seen:#?}"
+    );
+}
+
+/// Commands queued when the link is cut under a running one answer their
+/// callers, whether they ran before the task saw the cut or not.
+#[tokio::test]
+async fn commands_queued_when_the_link_is_cut_still_answer() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    // A standby-reachable link stays up through the slow power-off, so
+    // the cut is what ends it.
+    let mut config = mock_config("mock://cut");
+    config.insert("power_off_delay_ms", 300);
+    config.insert("reachable_in_standby", true);
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(id, "Den", config)),
+        reply: None,
+    });
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+    client.command(Command::PowerOff {
+        id,
+        reply: Some(Reply::new(2)),
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // Enough of them that the task all but surely sees the cut with some
+    // still queued.
+    let mut pending: Vec<u64> = (10..26).collect();
+    for to in &pending {
+        client.command(Command::SetVolume {
+            id,
+            level: 10,
+            reply: Some(Reply::new(*to)),
+        });
+    }
+    handle.cut_link("mock://cut");
+    collect_until(&mut effects, |e| {
+        pending.retain(|to| !reply_to(e, *to));
+        pending.is_empty()
+    })
+    .await;
+}
+
 /// The M1 exit criterion: remove-during-in-flight is a boring test.
 /// Removal despawns at a sync point; late commands and stale backend events
 /// for the dead uuid just miss the index — typed error out, silent drop in.
@@ -271,4 +361,67 @@ async fn connect_failure_backs_off_and_gives_up() {
     // Attempt budget spent: further time advances dial nothing.
     client.tick(base + Duration::from_secs(20));
     assert_quiet(&mut effects, Duration::from_millis(300), failed).await;
+}
+
+/// A dial whose state subscription fails is a failed dial, with the
+/// reason: a link that can't report the TV's state can't report its own
+/// end either. The redial retries it on the usual budget.
+#[tokio::test]
+async fn a_failed_state_subscription_fails_the_dial_and_is_retried() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let base = Instant::now();
+    handle.set_subscribe_state_fails("mock://deaf", true);
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(
+            Uuid::new_v4(),
+            "Deaf",
+            mock_config("mock://deaf"),
+        )),
+        reply: None,
+    });
+
+    let failed = |e: &WireEffect| is_publish_on(e, "event/connect-failed").is_some();
+    let seen = collect_until(&mut effects, failed).await;
+    assert!(
+        !seen.iter().any(|e| link_connected(e, true)),
+        "a link without its state stream never reads connected: {seen:#?}"
+    );
+    let report = seen
+        .last()
+        .and_then(|e| is_publish_on(e, "event/connect-failed"))
+        .expect("the drain ends on the failure");
+    assert_eq!(report["attempt"], 1);
+    assert!(
+        report["error"]
+            .as_str()
+            .is_some_and(|error| error.starts_with("state subscription failed")),
+        "the failure names the subscription: {report}"
+    );
+
+    // The subscription works again: the backoff's redial connects.
+    handle.set_subscribe_state_fails("mock://deaf", false);
+    client.tick(base + Duration::from_secs(4));
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+    assert_eq!(handle.connect_call_count("mock://deaf"), 2);
+}
+
+/// A poll-only backend refuses the subscription with `NotSupported`, which
+/// is an answer and no failure: its dial connects.
+#[tokio::test]
+async fn a_poll_only_backend_connects_without_a_state_subscription() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let mut config = mock_config("mock://polled");
+    config.insert("disable_subscription", true);
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(Uuid::new_v4(), "Polled", config)),
+        reply: None,
+    });
+    let seen = collect_until(&mut effects, |e| link_connected(e, true)).await;
+    assert!(
+        !seen
+            .iter()
+            .any(|e| is_publish_on(e, "event/connect-failed").is_some()),
+        "a refused subscription isn't a failed dial: {seen:#?}"
+    );
+    assert_eq!(handle.connect_call_count("mock://polled"), 1);
 }

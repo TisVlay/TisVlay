@@ -25,6 +25,10 @@ export global Tray {
     /// switches-enabled rendering.
     in property <bool> available: false;
 
+    /// True until it is known whether the tray runs: the settings pane
+    /// says the tray isn't running only with this false.
+    in property <bool> loading: true;
+
     /// Last-known notification settings. Seeded Rust-side from
     /// `NotificationSettings::default()` before any successful
     /// fetch; refreshed when the tray appears and whenever its

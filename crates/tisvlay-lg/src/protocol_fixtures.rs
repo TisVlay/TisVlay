@@ -10,15 +10,7 @@ use crate::protocol::{
     VolumeResponse,
 };
 use rstest::rstest;
-use serde::Deserialize;
-
-/// The `getPowerState` payload's fields, as the fixtures carry them.
-#[derive(Debug, Deserialize)]
-struct PowerState {
-    state: String,
-    #[serde(default)]
-    processing: Option<String>,
-}
+use tisvlay_core::PowerState;
 
 // ---------------------------------------------------------------------------
 // Response deserialization from fixture JSON
@@ -103,28 +95,23 @@ fn registered_payload_extracts_client_key() {
     assert_eq!(payload.client_key.expose(), "abc123def456");
 }
 
+/// The power fixtures read through the parser the client and the
+/// subscription use.
 #[rstest]
-#[case::active("fixtures/power_state_active.json", "Active", Some("None"))]
-#[case::screen_off("fixtures/power_state_screen_off.json", "Screen Off", None)]
-fn power_state_extraction(
-    #[case] fixture: &str,
-    #[case] expected_state: &str,
-    #[case] expected_processing: Option<&str>,
-) {
-    // include_str! requires a literal, so match on the fixture path.
-    let json = match fixture {
-        "fixtures/power_state_active.json" => {
-            include_str!("protocol_fixtures/power_state_active.json")
-        }
-        "fixtures/power_state_screen_off.json" => {
-            include_str!("protocol_fixtures/power_state_screen_off.json")
-        }
-        _ => unreachable!(),
-    };
+#[case::active(
+    include_str!("protocol_fixtures/power_state_active.json"),
+    PowerState::Active
+)]
+#[case::screen_off(
+    include_str!("protocol_fixtures/power_state_screen_off.json"),
+    PowerState::ScreenOff
+)]
+fn power_state_extraction(#[case] json: &str, #[case] expected: PowerState) {
     let response: Response = serde_json::from_str(json).unwrap();
-    let power: PowerState = serde_json::from_value(response.payload).unwrap();
-    assert_eq!(power.state, expected_state);
-    assert_eq!(power.processing.as_deref(), expected_processing);
+    assert_eq!(
+        crate::connection::parse_power_state_payload(&response.payload),
+        Some(expected)
+    );
 }
 
 #[test]

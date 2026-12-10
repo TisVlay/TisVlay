@@ -3,6 +3,10 @@
 //! feeds transitions into the world as system events. The base directory is
 //! injectable so tests drive it with plain files.
 //!
+//! The connector is given by its stable spelling and its directory is
+//! looked up on every poll, so a card the kernel numbers differently
+//! under a running daemon is followed.
+//!
 //! `scope_events` picks the dispatch audience: the desktop probe's
 //! auto-spawned watchers tag events with their connector so the world
 //! routes them to the one TV matched there; the `--dpms-connector`
@@ -22,23 +26,24 @@ pub async fn watch_dpms(
     period: Duration,
     world: WorldClient,
 ) {
-    let dpms_path: PathBuf = base.join(&connector).join("dpms");
-    let status_path: PathBuf = base.join(&connector).join("status");
     let mut last: Option<bool> = None;
     let mut ticker = tokio::time::interval(period);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    info!(connector, dpms = %dpms_path.display(), "DPMS watcher started");
+    info!(connector, "DPMS watcher started");
     loop {
         ticker.tick().await;
+        let Some(dir) = crate::probe::resolve(&base, &connector) else {
+            continue;
+        };
         // A powered-off TV drops its EDID link and reads `disconnected` —
         // skip rather than misread that as a DPMS transition.
-        let connected = std::fs::read_to_string(&status_path)
+        let connected = std::fs::read_to_string(dir.join("status"))
             .map(|s| s.trim() == "connected")
             .unwrap_or(false);
         if !connected {
             continue;
         }
-        let Ok(raw) = std::fs::read_to_string(&dpms_path) else {
+        let Ok(raw) = std::fs::read_to_string(dir.join("dpms")) else {
             continue;
         };
         let on = raw.trim() == "On";

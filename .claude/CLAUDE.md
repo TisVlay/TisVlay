@@ -15,7 +15,7 @@ Architecture (since v0.3.0): a **bevy_ecs world** holds all daemon state machine
 
 ## What's Next
 
-- **Cutting a release:** [packaging/README.md](../packaging/README.md) § Release checklist. The bump runs locally (`just release-bump` on a branch, merged as `chore(release): X.Y.Z`), then a `v*` tag builds the signed packages, and approving `publish-crates` publishes the three `publish = true` crates (core, protocol and the `tisvlay` SDK) through crates.io trusted publishing. The release-PR workflow stays off: its PRs wouldn't trigger CI without a GitHub App token.
+- **Cutting a release:** [packaging/README.md](../packaging/README.md) § Release checklist. The bump runs locally (`just release-bump` on a branch, merged as `chore(release): X.Y.Z`), then a `v*` tag builds the signed packages, and approving `publish-crates` publishes the three `publish = true` crates (core, protocol and the `tisvlay` SDK) through crates.io trusted publishing. The release-PR workflow runs only when started by hand: its PRs wouldn't trigger CI without a GitHub App token.
 - **Follow-ups:** docs/ideas/switchover-followups.md (IPC performance harness, tray gettext), docs/ideas/automation-followups.md (an in-place wake nothing answers, the notification's longer blips), docs/ideas/screencast-detection-coverage.md (no desktop-agnostic signal exists; options for GNOME and others).
 
 ## Current Project Structure
@@ -158,7 +158,7 @@ Zenoh stack findings: the full list, with the reasons, is [docs/architecture.md]
 Deployment model:
 
 - Socket access is layered: `tisvlay` group membership, plus daemon-applied ACLs for the greeter group and each seat's active graphical user. Canonical: [packaging/README.md](../packaging/README.md) § "Socket access & the ACL integration".
-- With no `--socket`, clients use the per-user dev socket when it accepts a connection, else `/run/tisvlay/zenoh.sock` if it exists, else the dev path (and wait for a dev daemon); listen-side defaults never fall back (a dev daemon must not take over the packaged socket).
+- With no `--socket`, clients use the per-user dev socket when it accepts a connection, else `/run/tisvlay/zenoh.sock` if it exists, else the dev path (and wait for a dev daemon); listen-side defaults never fall back (a dev daemon must not take over the packaged socket). The per-user sockets (the dev daemon socket and the user socket) exist only under `XDG_RUNTIME_DIR`: with it unset, clients use `/run/tisvlay/zenoh.sock` alone and have no user socket unless `--user-socket` names one, a service started without its socket flag refuses to start, and nothing is placed in or read from the shared temp directory.
 - Shell completions for the `tisvlay` CLI (bash/zsh/fish) ship in every package and the nix build. They use clap_complete's dynamic engine, so `<TAB>` completes live TV UUIDs by calling back into the binary; generation and per-distro caveats are in [packaging/README.md](../packaging/README.md).
 
 ## Quick Reference

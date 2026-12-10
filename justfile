@@ -131,9 +131,15 @@ test-ci:
     cargo llvm-cov report {{ cov_exclude }} \
         --fail-under-lines {{ cov_baseline_lines }} --summary-only
 
+# Validate the settings window's desktop entry, as the packages ship it,
+# against the Desktop Entry specification.
+[group('check')]
+desktop-entry:
+    desktop-file-validate packaging/freedesktop/org.tisvlay.Gui.desktop
+
 # Run all fast checks in order (what prek runs)
 [group('check')]
-check: deny shear typos actionlint zizmor licenses-html fmt build clippy doc test
+check: deny shear typos actionlint zizmor desktop-entry licenses-html fmt build clippy doc test
 
 # --- Slow / networked checks (CI jobs) ---------------------------------
 #
@@ -385,7 +391,7 @@ cov-ratchet lines=cov_baseline_lines: _cov-collect
 #
 #   SITE=home just daemon-start                # env-var override
 #   just --set site home daemon-start          # --set override
-#   DPMS_CONNECTOR=card1-HDMI-A-1 just daemon-start
+#   DPMS_CONNECTOR=pci-0000:01:00.0/HDMI-A-1 just daemon-start
 #   EPHEMERAL=true just daemon-start           # no state file
 #   GUI_MCP=true just gui-start                # Slint MCP on :9315
 #
@@ -406,7 +412,7 @@ site := env("SITE", "main")
 ephemeral := env("EPHEMERAL", "false")
 
 # Extra DRM connector to watch for DPMS transitions, dispatched to
-# every automated TV (e.g. card1-HDMI-A-1) — the override for mocks
+# every automated TV (e.g. pci-0000:01:00.0/HDMI-A-1) — the override for mocks
 # and failed EDID matches. EDID-matched connectors are watched
 # automatically, scoped per TV. Empty = automatic watchers only.
 dpms_connector := env("DPMS_CONNECTOR", "")
@@ -732,8 +738,10 @@ package-test: package-all
     try fedora:latest "dnf install -y -q /dist/$rpm >/dev/null"
     # Arch's image does the same through pacman's NoExtract, and comes
     # with no package database, which the window's libraries are
-    # resolved from.
-    try archlinux:latest "sed -i '/^NoExtract/d' /etc/pacman.conf && pacman -Sy --noconfirm >/dev/null && pacman -U --noconfirm /dist/$arch >/dev/null"
+    # resolved from. Installing the package over itself is an upgrade to
+    # pacman, which runs a scriptlet of its own for one: the postinstall
+    # script has to run then too, and its closing words show that it did.
+    try archlinux:latest "sed -i '/^NoExtract/d' /etc/pacman.conf && pacman -Sy --noconfirm >/dev/null && pacman -U --noconfirm /dist/$arch >/dev/null && pacman -U --noconfirm /dist/$arch | grep 'tisvlay installed' >/dev/null"
 
 sbom_dir := "target/sbom"
 

@@ -14,7 +14,9 @@ use tisvlay_protocol::{keys, payload};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::events::{BackendCmd, SleepRequest, StoreSnapshot, TransportInfo, WakeList, WireEffect};
+use crate::events::{
+    BackendCmd, SleepRequest, StoreSnapshot, StoredMatch, TransportInfo, WakeList, WireEffect,
+};
 
 /// Stable identity of a TV entity — the uuid chunk of its keys.
 ///
@@ -165,9 +167,16 @@ pub(crate) struct Reconnecting;
 /// The most recently spawned dial for this TV, numbered from [`DialSeq`].
 /// Every backend event carries the dial its task was spawned for; events
 /// from any other (superseded) dial are dropped, so a dial a re-pair
-/// overtook can't settle the verification or touch the live link.
+/// overtook can't settle the verification or touch the live link. `wake`
+/// is how the dial was spawned, which its outcome is judged by: a
+/// power-on may replace [`PendingConnect`] while a plain dial is in
+/// flight, and that dial woke nothing.
 #[derive(Component, Debug)]
-pub(crate) struct LatestDial(pub u64);
+pub(crate) struct LatestDial {
+    pub id: u64,
+    /// Spawned through `wake_and_connect`, not a plain connect.
+    pub wake: bool,
+}
 
 /// Monotonic dial numbering for [`LatestDial`].
 #[derive(Resource, Debug, Default)]
@@ -273,6 +282,12 @@ pub(crate) struct MonitoredInterface(pub Option<String>);
 /// events to the right TV.
 #[derive(Component, Debug)]
 pub(crate) struct MirrorsConnector(pub String);
+
+/// The connector match the desktop probe made for this TV by itself: the
+/// store keeps it on the TV's record, so the match stands across restarts.
+/// Absent while the TV's display connector setting decides its match.
+#[derive(Component, Debug)]
+pub(crate) struct RememberedConnector(pub String);
 
 /// Live connection: channel into the tokio task that owns the
 /// `TvConnection`. Dropping this (despawn, disconnect) closes the channel
@@ -711,6 +726,9 @@ pub(crate) enum Effect {
     Persist(Box<StoreSnapshot>),
     /// Tell the store writer a reload finished (see `StoreMsg::Reloaded`).
     StoreReloaded(Option<Box<StoreSnapshot>>),
+    /// A connector match taken from the store (the daemon's desktop
+    /// probe).
+    StoredMatch(StoredMatch),
 }
 
 /// A TV's state payload as a component. The payloads are the protocol's

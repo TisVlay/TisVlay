@@ -9,14 +9,14 @@ Launch **TisVlay** from your application menu. Launching it again focuses the ex
 The sidebar has four pages (**TVs**, **Profiles**, **Settings**, **About**). Under them is a line for each managed TV, with the mark for [how its automation stands](./automation.md#how-a-tvs-automation-stands); click one to open that TV from any page. At the bottom:
 
 - **Reload**, which re-reads the configuration files from disk. You only need it if you edit them by hand; see [Hand-editing and reloading](./configuration.md#hand-editing-and-reloading). If a file can't be applied, a banner above the page names the file and the problem until you dismiss it or a later Reload succeeds.
-- Three status dots for the **Daemon**, **Session**, and **Tray** services. A filled dot means the service is running: green if it works with this window, amber if it's on a slightly different patch release (still compatible), red if it can't be used. A hollow dot means it isn't running.
+- Three status dots for the **Daemon**, **Session**, and **Tray** services. A filled dot means the service is running: green if it works with this window, amber if it's on a slightly different patch release (still compatible), red if it can't be used. A hollow red dot means it isn't running, and a hollow gray one that the window is still looking for it.
 
 Two banners can appear above any page:
 
 - **Enable TV control**: your account can't reach the service yet. Click the button, then log out and back in; see [Access](../getting-started/installation.md#access).
 - **Version mismatch**: a service is on a different release than the window, usually right after an upgrade. See [Troubleshooting](../operations/troubleshooting.md#version-mismatch).
 
-**Tips.** An **ⓘ** button reveals a longer explanation of the option beside it (click it, or press OK on it), and icon-only buttons show a short tip when you hover, or when the focus ring rests on them. **Alt+←** and **Alt+→** (or your mouse's back and forward buttons) step through the pages you've visited, like a browser. They're inactive while the pairing wizard or a TV edit form is open. The whole window also works without a mouse: see [From a remote or gamepad](#from-a-remote-or-gamepad).
+**Tips.** An **ⓘ** button reveals a longer explanation of the option beside it (click it, or press OK on it), and icon-only buttons show a short tip when you hover, or when the focus ring rests on them. **Alt+←** and **Alt+→** (or your mouse's back and forward buttons) step through the pages you've visited, like a browser. They're inactive while the pairing wizard is open. With a TV's edit form open they work, asking first when the form has unsaved changes. The whole window also works without a mouse: see [From a remote or gamepad](#from-a-remote-or-gamepad).
 
 ### TVs
 
@@ -31,13 +31,14 @@ The list on the left shows each TV with [how its automation stands](./automation
 | **PICTURE** | **Backlight** and **Screen** (on/off). Turning the screen off blanks the panel while the TV stays powered. |
 | **AUDIO** | **Volume** and **Mute**. |
 | **INPUT** | The **Current** input (changing it switches the live input) and the **Primary** input, which is the one your PC is on. Automation uses the primary input to avoid interrupting you when the TV is showing something else. |
+| **DISPLAY** | The **Connector** on this PC that the TV is cabled to, whose blanking and waking the TV follows. **Automatic** lets TisVlay match it, and shows the connector it matched, which it remembers from then on; pick one yourself when two TVs of the same make got each other's. A connector you picked that this PC doesn't have right now reads *not found*. See [Automation](./automation.md#the-machine-system-profiles). |
 | **CONFIG** | The TV's name and connection details (for an LG TV, its IP and MAC). Click the pencil to edit, then **Save** or **Cancel**. Clearing an optional field puts it back to its default. |
-| **INFO** | Read-only details: **TV ID**, **Make**, **Model**, **Serial**, **Connector**, and anything else the TV reports. Each value has a copy button. |
+| **INFO** | Read-only details: **TV ID**, **Make**, **Model**, **Serial**, and anything else the TV reports. Each value has a copy button. |
 | **DANGER ZONE** | **Re-pair** to refresh the TV's credentials, and **Remove TV**. See [Adding a TV](../getting-started/pairing.md#re-pairing-a-tv). |
 
 Groups and controls the TV can't use are hidden: an HDMI-CEC TV has no backlight, volume, mute, or input controls, for example. If a TV is off the network and TisVlay has no MAC address for it, **Power on** is disabled and says why; see [The Wake-on-LAN MAC](../getting-started/pairing.md#the-wake-on-lan-mac).
 
-When the TV list is empty, it says why: **Daemon offline**, **TVs hidden: version mismatch**, **Loading** (the service just started or came back, and its TVs are still arriving), or **No TVs configured**.
+When the TV list is empty, it says why: **Daemon offline**, **TVs hidden: version mismatch**, **Loading** (the window is still looking for the daemon, or the daemon just started or came back and its TVs are still arriving), or **No TVs configured**.
 
 ### Profiles
 

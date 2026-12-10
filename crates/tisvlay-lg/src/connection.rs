@@ -7,6 +7,16 @@
 //! ([`parse_power_state_payload`]) is shared with the client's
 //! synchronous power query.
 
+// External-input profile: this module handles SSAP payloads from the TV,
+// so indexing, arithmetic, string slicing and narrowing casts must be
+// checked here (docs/build.md, Lint policy).
+#![warn(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::string_slice,
+    clippy::cast_possible_truncation
+)]
+
 use crate::client::WebOsClient;
 use crate::config::LgVendorConfig;
 use crate::protocol::Response;
@@ -98,6 +108,7 @@ impl LgConnection {
             &self.config.ip,
             self.config.scheme,
             self.config.client_key.clone(),
+            None,
         )
         .await
     }
@@ -537,8 +548,13 @@ pub(crate) fn update_state_from_subscription(
     } else if uri.contains("getVolume") {
         if let Some(vol) = payload.get("volume").and_then(Value::as_i64) {
             state.volume = Some(vol.clamp(0, 100) as u8);
-            // Some firmware includes mute in volume updates.
-            if let Some(muted) = payload.get("mute").and_then(Value::as_bool) {
+            // The flat reply carries the mute flag as `muted`, the key the
+            // one-shot read (`VolumeResponse`) takes; `mute` is read too.
+            if let Some(muted) = payload
+                .get("muted")
+                .or_else(|| payload.get("mute"))
+                .and_then(Value::as_bool)
+            {
                 state.muted = Some(muted);
             }
             return true;
@@ -584,6 +600,17 @@ pub(crate) fn update_state_from_subscription(
                     })
                 })
                 .collect();
+            // The foreground app may have been read before this list (a
+            // subscription's first answer can come late), and was then
+            // taken as it stood: map it now.
+            if let Some(app_id) = &state.current_app {
+                let input_id = state
+                    .input_app_id_map
+                    .get(app_id)
+                    .cloned()
+                    .unwrap_or_else(|| app_id.clone());
+                state.current_input = Some(input_id);
+            }
             return true;
         }
     } else if uri.contains("getForegroundAppInfo") {
@@ -860,6 +887,26 @@ mod tests {
         assert_eq!(state.muted, Some(false));
     }
 
+    /// The flat reply names the flag `muted`, as the one-shot volume read
+    /// takes it: the same payload reads the same through both.
+    #[test]
+    fn subscription_volume_flat_reads_the_fixture_as_the_one_shot_does() {
+        let fixture = include_str!("protocol_fixtures/volume_flat.json");
+        let response: Response = serde_json::from_str(fixture).unwrap();
+        let one_shot =
+            serde_json::from_value::<crate::protocol::VolumeResponse>(response.payload.clone())
+                .unwrap()
+                .into_volume_info()
+                .expect("the fixture carries a volume");
+
+        let mut state = TvState::new();
+        let changed =
+            update_state_from_subscription(&mut state, "ssap://audio/getVolume", &response.payload);
+        assert!(changed);
+        assert_eq!(state.volume.map(i32::from), Some(one_shot.volume));
+        assert_eq!(state.muted, Some(one_shot.muted));
+    }
+
     #[test]
     fn subscription_mute() {
         let mut state = TvState::new();
@@ -914,6 +961,31 @@ mod tests {
             &mut state,
             "ssap://com.webos.applicationManager/getForegroundAppInfo",
             &json!({"appId": "com.webos.app.hdmi1"}),
+        );
+        assert!(changed);
+        assert_eq!(state.current_input.as_deref(), Some("HDMI_1"));
+        assert_eq!(state.current_app.as_deref(), Some("com.webos.app.hdmi1"));
+    }
+
+    /// A subscription's first answer can come late, so the input list may
+    /// follow the foreground app it maps.
+    #[test]
+    fn subscription_input_list_after_the_foreground_app_maps_the_current_input() {
+        let mut state = TvState::new();
+        update_state_from_subscription(
+            &mut state,
+            "ssap://com.webos.applicationManager/getForegroundAppInfo",
+            &json!({"appId": "com.webos.app.hdmi1"}),
+        );
+        assert_eq!(state.current_input.as_deref(), Some("com.webos.app.hdmi1"));
+        let changed = update_state_from_subscription(
+            &mut state,
+            "ssap://tv/getExternalInputList",
+            &json!({
+                "devices": [
+                    {"id": "HDMI_1", "label": "PC", "connected": true, "appId": "com.webos.app.hdmi1"},
+                ]
+            }),
         );
         assert!(changed);
         assert_eq!(state.current_input.as_deref(), Some("HDMI_1"));
@@ -1094,8 +1166,11 @@ mod tests {
         assert!(!state.inputs.is_empty());
     }
 
+    /// A link the TV closed is seen as closed, so the next command dials a
+    /// fresh one before it is sent. A link gone stale with no close, which
+    /// only a failed command finds out, is the `stall()` tests' case.
     #[tokio::test]
-    async fn with_retry_reconnects_after_drop() {
+    async fn a_command_after_a_closed_link_runs_on_a_fresh_one() {
         let server = crate::test_server::FakeSsapServer::start().await;
         let client = WebOsClient::connect_url(&server.ws_url(), None)
             .await
@@ -1113,15 +1188,17 @@ mod tests {
         let state = conn.get_state().await.unwrap();
         assert!(state.is_on);
 
-        // Server drops connection.
+        // The server closes the connection, and the client's reader sees
+        // the close.
         server.drop_connection();
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!conn.is_connected(), "the close was noticed");
 
-        // with_retry detects the stale connection, reconnects — aimed at
-        // the fake server, which accepts a fresh connection — and the
-        // retried command succeeds.
-        let state = conn.get_state().await.expect("reconnected and retried");
+        // The command finds no live link and dials one, aimed at the fake
+        // server, which accepts a fresh connection.
+        let state = conn.get_state().await.expect("read on a fresh link");
         assert!(state.is_on);
+        assert!(conn.is_connected());
     }
 
     /// An `LgConnection` on the fake server whose first link answers within

@@ -50,7 +50,7 @@ Next to each dropdown are two small icon toggles:
 - **Land on primary input** (the remote icon): after this action, switch the TV to your PC's input. This needs the TV's *Primary* input set on its page, and a TV that can switch inputs (not HDMI-CEC).
 - **Suppressed / fires while streaming** (the network icon): whether this event still happens while a stream has the TV armed. See [Streaming](./streaming.md).
 
-The idle events have two timers, **Idle timeout (locked)** and **Idle timeout (unlocked)**, each in seconds, where `0` turns the timer off. The first applies at the lock screen, the second while you're logged in and active. The same timer is how long a TV whose screen comes on while the PC is idle (a stray remote press, or a TV back from a network outage with its screen on) is left before the idle action goes out again, so with that timer off such a TV stays on. The **On idle timeout** and **On idle resume** actions say what happens when either timer fires and when activity returns.
+The idle events have two timers, **Idle timeout (locked)** and **Idle timeout (unlocked)**, each in seconds, where `0` turns the timer off. The first applies at the lock screen, the second while you're logged in and active. The same timer is how long a TV whose screen comes on while the PC is idle (a stray remote press, a TV back from a network outage with its screen on, or one you switch to the PC's input when **Automate when** had left it alone) is left before the idle action goes out again, so with that timer off such a TV stays on. The **On idle timeout** and **On idle resume** actions say what happens when either timer fires and when activity returns.
 
 ### Creating, duplicating, and assigning profiles
 
@@ -86,6 +86,8 @@ The idle events have two timers, **Idle timeout (locked)** and **Idle timeout (u
 ### The machine (system profiles)
 
 On startup, on shutdown, on reboot, on sleep, and on wake are handled by the system service, with no one logged in. **On DPMS off** and **On DPMS on** mirror your host display's power state onto the TV that shares its connector, so the TV follows your monitor blanking even before you log in. When a session is running, the lock and idle events can fire for the same blank; that overlap is harmless.
+
+TisVlay works out which connector a TV is on by comparing what each connected display reports about itself with what the TV reports. It does that once and remembers the result, so the match is the same on every start after the first, whichever TVs are on. Two TVs of the same make can report the same thing on their connectors, and then that first match is a guess: one TV may blank or wake with the other's display, and keeps doing so. The same goes for a TV beside a monitor of its own make. If that happens, tell TisVlay where each TV is plugged in with the **Connector** setting on the TV's page (see [The Window & Tray](./gui-tray.md)) or `tisvlay display-connector`; a TV with the setting follows that connector whatever the displays report, and the other TV is matched again to what is left. `tisvlay displays` lists the connectors, each as the value to set, and what is on each. Turning one TV off and listing them again shows which connector went quiet.
 
 ### Login-screen idle
 

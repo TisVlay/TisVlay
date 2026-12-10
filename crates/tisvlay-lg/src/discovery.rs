@@ -5,6 +5,16 @@
 //! SSDP transport itself lives in the vendor-neutral [`tisvlay_ssdp`]
 //! crate.
 
+// External-input profile: this module handles SSDP replies from the
+// network, so indexing, arithmetic, string slicing and narrowing casts
+// must be checked here (docs/build.md, Lint policy).
+#![warn(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::string_slice,
+    clippy::cast_possible_truncation
+)]
+
 use futures_util::{Stream, StreamExt};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -31,7 +41,7 @@ const LG_TARGETS: &[&str] = &[
 ///
 /// De-dup is by IP address (each TV answers from several UPnP services
 /// with different UUIDs), preferring entries that carry a real DLNA
-/// device name over the `LG TV (ip)` fallback.
+/// device name over the fallback one ([`admit`]).
 async fn collect_lg_tvs(stream: impl Stream<Item = SsdpResponse>) -> Vec<DiscoveredTv> {
     tokio::pin!(stream);
     let mut tvs: HashMap<String, DiscoveredTv> = HashMap::new();
@@ -44,21 +54,38 @@ async fn collect_lg_tvs(stream: impl Stream<Item = SsdpResponse>) -> Vec<Discove
             continue;
         };
         tracing::debug!(id = %tv.id, name = %tv.name, address = %tv.address, "Discovered LG TV");
-        let dominated = tvs
-            .get(&tv.address)
-            .is_some_and(|existing| has_dlna_name(existing) && !has_dlna_name(&tv));
-        if !dominated {
-            tvs.insert(tv.address.clone(), tv);
-        }
+        admit(&mut tvs, tv);
     }
 
     tracing::info!(count = tvs.len(), "LG SSDP discovery complete");
     tvs.into_values().collect()
 }
 
-/// Check if a discovered TV has a real DLNA device name (vs fallback).
+/// Keep one finding per address: one that carries the TV's DLNA name
+/// over one that doesn't, and between two alike the lower id. The same
+/// replies then give the same finding, id included, whatever order they
+/// arrive in.
+fn admit(tvs: &mut HashMap<String, DiscoveredTv>, tv: DiscoveredTv) {
+    fn rank(tv: &DiscoveredTv) -> (bool, std::cmp::Reverse<&str>) {
+        (has_dlna_name(tv), std::cmp::Reverse(&tv.id))
+    }
+    let outranked = tvs
+        .get(&tv.address)
+        .is_some_and(|existing| rank(existing) >= rank(&tv));
+    if !outranked {
+        tvs.insert(tv.address.clone(), tv);
+    }
+}
+
+/// The name a finding gets when its reply carries no DLNA device name.
+fn fallback_name(address: &str) -> String {
+    format!("LG TV ({address})")
+}
+
+/// Check if a discovered TV has a real DLNA device name (vs fallback),
+/// whether LG's stock one or one its owner gave it.
 fn has_dlna_name(tv: &DiscoveredTv) -> bool {
-    tv.name.starts_with("[LG]")
+    tv.name != fallback_name(&tv.address)
 }
 
 /// Check if an SSDP response is from an LG WebOS TV.
@@ -83,7 +110,7 @@ fn parse_response(resp: &SsdpResponse) -> Option<DiscoveredTv> {
         .extra_header("DLNADeviceName.lge.com")
         .and_then(|s| urlencoding::decode(s).ok())
         .map(std::borrow::Cow::into_owned)
-        .unwrap_or_else(|| format!("LG TV ({ip})"));
+        .unwrap_or_else(|| fallback_name(&ip));
 
     // LG's EDID PNPID is "GSM" — always fill it so downstream matching
     // (e.g. EDID cross-reference for display matching) has a
@@ -218,11 +245,95 @@ mod tests {
         };
         assert!(has_dlna_name(&with_dlna));
 
+        // A name the owner gave the TV is a DLNA name too.
+        let renamed = DiscoveredTv {
+            name: "Den".to_string(),
+            ..with_dlna.clone()
+        };
+        assert!(has_dlna_name(&renamed));
+
         let fallback = DiscoveredTv {
             name: "LG TV (192.168.1.170)".to_string(),
             ..with_dlna
         };
         assert!(!has_dlna_name(&fallback));
+    }
+
+    fn finding(id: &str, name: &str) -> DiscoveredTv {
+        DiscoveredTv {
+            id: id.to_string(),
+            name: name.to_string(),
+            address: "192.168.1.170".to_string(),
+            hardware_id: None,
+            vendor: "lg".to_string(),
+            location: String::new(),
+            vendor_data: HashMap::new(),
+        }
+    }
+
+    /// One TV's replies, in each order they can arrive in, and the id and
+    /// name of the finding kept for its address.
+    fn kept(replies: &[DiscoveredTv]) -> Vec<(String, String)> {
+        let orders: [[usize; 3]; 6] = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        orders
+            .iter()
+            .map(|order| {
+                let mut tvs = HashMap::new();
+                for &i in order {
+                    admit(&mut tvs, replies[i].clone());
+                }
+                assert_eq!(tvs.len(), 1, "one finding per address");
+                let tv = &tvs["192.168.1.170"];
+                (tv.id.clone(), tv.name.clone())
+            })
+            .collect()
+    }
+
+    /// A TV answers from several services, each with its own UUID: the
+    /// finding kept for it doesn't depend on which answer came last.
+    #[test]
+    fn the_finding_kept_for_a_tv_ignores_the_order_of_its_replies() {
+        let fallback = "LG TV (192.168.1.170)";
+        // No reply carries the name.
+        let unnamed = [
+            finding("uuid-b", fallback),
+            finding("uuid-a", fallback),
+            finding("uuid-c", fallback),
+        ];
+        for kept in kept(&unnamed) {
+            assert_eq!(kept, ("uuid-a".to_string(), fallback.to_string()));
+        }
+        // One reply carries the name the owner gave the TV.
+        let renamed = [
+            finding("uuid-a", fallback),
+            finding("uuid-c", "Den"),
+            finding("uuid-b", fallback),
+        ];
+        for kept in kept(&renamed) {
+            assert_eq!(kept, ("uuid-c".to_string(), "Den".to_string()));
+        }
+        // Two do.
+        let named = [
+            finding("uuid-c", "[LG] webOS TV OLED42C3PUA"),
+            finding("uuid-a", fallback),
+            finding("uuid-b", "[LG] webOS TV OLED42C3PUA"),
+        ];
+        for kept in kept(&named) {
+            assert_eq!(
+                kept,
+                (
+                    "uuid-b".to_string(),
+                    "[LG] webOS TV OLED42C3PUA".to_string()
+                )
+            );
+        }
     }
 
     #[test]

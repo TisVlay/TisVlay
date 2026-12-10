@@ -6,10 +6,10 @@
 //! same daemon-side validation error so per-field reasons round-trip
 //! back to the originating widget.
 
-use slint::{ComponentHandle, ModelRc, SharedString};
+use slint::ModelRc;
 
 use crate::schema_form::{compute_schema_valid, mark_row_invalid};
-use crate::{AppWindow, EditPane, PairingFieldRow, on_ui};
+use crate::{EditPane, PairingFieldRow};
 use tisvlay::ErrorCode;
 
 /// The `(field, reason)` of the daemon's `invalid-field` refusal, so the
@@ -58,21 +58,11 @@ pub(crate) fn mark_edit_field_invalid(
     true
 }
 
-/// Push a generic edit-mode error message onto the EditPane banner
-/// from a worker thread. Called when the prefetch flow (the vendor's
-/// schema, the TV's config) fails before the form is even populated.
-pub(crate) fn publish_edit_error(app_weak: &slint::Weak<AppWindow>, message: String) {
-    on_ui(app_weak, move |app| {
-        let edit_pane = app.global::<EditPane>();
-        edit_pane.set_error(SharedString::from(message));
-        edit_pane.set_saving(false);
-    });
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use slint::{Model, VecModel};
+    use crate::AppWindow;
+    use slint::{ComponentHandle, Model, SharedString, VecModel};
 
     fn field_row(name: &str) -> PairingFieldRow {
         PairingFieldRow {
@@ -182,8 +172,6 @@ pub(crate) mod tests {
 
     pub(crate) fn worker_ui_updates_apply_on_the_event_loop() {
         let app = AppWindow::new().expect("AppWindow::new");
-        let edit_pane = app.global::<EditPane>();
-        edit_pane.set_saving(true);
         let profiles = app.global::<crate::Profiles>();
         profiles.set_selected_kind(crate::ProfileKind::System);
         profiles.set_selected_uuid(SharedString::from("profile-1"));
@@ -205,7 +193,6 @@ pub(crate) mod tests {
             ..Default::default()
         }])));
 
-        publish_edit_error(&app.as_weak(), "schema unavailable".into());
         crate::push_tvs_error(
             &app.as_weak(),
             "Power on failed".into(),
@@ -229,8 +216,6 @@ pub(crate) mod tests {
         slint::quit_event_loop().expect("quit the test event loop");
         slint::run_event_loop().expect("drain the test event loop");
 
-        assert_eq!(edit_pane.get_error().as_str(), "schema unavailable");
-        assert!(!edit_pane.get_saving());
         let tv_error = app.global::<crate::Errors>().get_tvs();
         assert_eq!(tv_error.title, "Power on failed");
         assert_eq!(tv_error.message, "TV is unavailable");

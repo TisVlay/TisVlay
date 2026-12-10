@@ -33,14 +33,14 @@ use crate::components::{
     KnownVendors, LastPersisted, LatestDial, Managed, MirrorsConnector, MonitoredInterface, Outage,
     Outbox, PairVerifying, PairingEnroll, PairingFor, PairingIndex, PairingRef, Parked,
     PendingConnect, PowerEdges, ProfileAction, ProfileBody, ProfileId, ProfileIndex, ProfileIntent,
-    Reconnecting, RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending, State, StreamArmed,
-    TransportTraits, TvId, TvIndex, Unanswered, Unresponsive, VendorRef, WakingInPlace,
-    dependency_absent,
+    Reconnecting, RememberedConnector, RemoteKeysSent, RetryAt, RetryPromptly, Site, SleepPending,
+    State, StreamArmed, TransportTraits, TvId, TvIndex, Unanswered, Unresponsive, VendorRef,
+    WakingInPlace, dependency_absent,
 };
 use crate::events::{
     AckReply, AnyReply, BackendCmd, BackendEvent, DialFailureCause, InEvent, PairingUpdate,
-    ProfileRecord, SleepMode, SleepRequest, StoreSnapshot, SystemEvent, TvRecord, WakeList,
-    WireEffect, WireError,
+    ProfileRecord, SleepMode, SleepRequest, StoreSnapshot, StoredMatch, SystemEvent, TvRecord,
+    WakeList, WireEffect, WireError,
 };
 
 /// Dial attempts per connect request before giving up.
@@ -83,6 +83,7 @@ pub(crate) fn build_schedule() -> Schedule {
         (
             apply_backend_events,
             apply_connector_matches,
+            forget_match_under_setting,
             apply_transport_facts,
             apply_pairing_updates,
             apply_route_resolutions,
@@ -225,15 +226,20 @@ fn drop_screen_on_intent(e: &mut EntityCommands) {
     });
 }
 
-/// A newer off intent cancels a held wake: a pending wake dial that isn't
-/// in flight. The TV still reconnects, as a plain connect, which never
-/// powers it on, and the wake reports failed so a client following it
-/// stops waiting. The wake's input restore goes with it: the reconnect
-/// may land hours later, on a TV someone is watching. A wake already
-/// dialing is left to finish: its outcome is already on its way.
+/// A newer off intent cancels a wake nothing has been sent for: a held
+/// wake (a pending wake dial that isn't in flight), and a power-on owed
+/// behind a plain dial in flight. The TV still connects, as a plain
+/// connect, which never powers it on. The wake's input restore goes with
+/// it: the reconnect may land hours later, on a TV someone is watching. A
+/// held wake reports failed, so a client following what it announced
+/// stops waiting. An owed power-on announced nothing and ends silently,
+/// and the dial in flight becomes the first attempt of the plain budget.
+/// A wake already dialing is left to finish: its outcome is already on
+/// its way.
 fn cancel_held_wake(commands: &mut Commands, entity: Entity) {
     commands.entity(entity).queue(|mut e: EntityWorldMut| {
-        if e.contains::<Reconnecting>() {
+        let dialing = e.contains::<Reconnecting>();
+        if dialing && e.get::<LatestDial>().is_none_or(|dial| dial.wake) {
             return;
         }
         let Some(mut pending) = e.get_mut::<PendingConnect>() else {
@@ -243,6 +249,9 @@ fn cancel_held_wake(commands: &mut Commands, entity: Entity) {
             return;
         }
         pending.wake = false;
+        if dialing {
+            pending.attempts = pending.attempts.max(1);
+        }
         e.remove::<(HeldWake, DesiredInput)>();
         if e.get::<DispatchVerify>().is_some_and(|v| v.target_on) {
             e.remove::<DispatchVerify>();
@@ -250,6 +259,10 @@ fn cancel_held_wake(commands: &mut Commands, entity: Entity) {
         let Some(tv) = e.get::<TvId>().map(|id| id.0) else {
             return;
         };
+        if dialing {
+            tracing::info!(%tv, "an off intent cancelled the power-on asked for during the dial");
+            return;
+        }
         tracing::info!(%tv, "an off intent cancelled a held wake");
         e.world_scope(|world| {
             let site = Site(world.resource::<Site>().0.clone());
@@ -270,7 +283,8 @@ fn cancel_held_wake(commands: &mut Commands, entity: Entity) {
 /// Emits `Effect::Facts` so the reactor evaluates the connector-derived
 /// statics (wake support, primary descriptor, display rows) at
 /// enrollment — a deferred-dial (routeless) TV still publishes them
-/// without waiting for its first dial spawn. Returns the new entity: the
+/// without waiting for its first dial spawn. A record's connector match
+/// goes to the desktop probe as `Effect::StoredMatch`. Returns the new entity: the
 /// index only learns it when `Commands` flush.
 fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> Entity {
     outbox.0.push(Effect::Facts {
@@ -278,8 +292,28 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
         vendor: record.vendor.clone(),
         config: record.config.clone(),
     });
+    // The match the probe made for this TV on an earlier run is in effect
+    // from here, before the probe's first pass. The setting wins over a
+    // record that holds both.
+    let matched = record
+        .matched_connector
+        .as_ref()
+        .filter(|_| record.display_connector.is_none())
+        .filter(|name| {
+            let usable = crate::is_display_connector(name);
+            if !usable {
+                tracing::warn!(tv = %record.id, matched_connector = %name, "ignoring a stored connector match that can't name a connector");
+            }
+            usable
+        });
+    if let Some(connector) = matched {
+        outbox.0.push(Effect::StoredMatch(StoredMatch {
+            tv: record.id,
+            connector: Some(connector.clone()),
+        }));
+    }
     let mut identity = payload::Identity::new(record.name.clone(), record.vendor.clone());
-    identity.connector = None;
+    identity.connector = matched.cloned();
     let mut entity = commands.spawn((
         TvId(record.id),
         VendorRef {
@@ -291,6 +325,7 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
             managed: record.managed,
             system_profile: record.system_profile,
             primary_input: record.primary_input.clone(),
+            display_connector: record.display_connector.clone(),
             // Read-only projection of the resolved profile policy;
             // derive_eligible overwrites it every frame.
             automate_when: tisvlay_core::AutomateWhen::Always,
@@ -320,7 +355,40 @@ fn spawn_tv(commands: &mut Commands, outbox: &mut Outbox, record: &TvRecord) -> 
     if record.managed {
         entity.insert(Managed);
     }
+    if let Some(connector) = matched {
+        entity.insert((
+            MirrorsConnector(connector.clone()),
+            RememberedConnector(connector.clone()),
+        ));
+    }
     entity.id()
+}
+
+/// Put a connector match into effect for a TV, or end it (`None`): its
+/// identity's connector and the scope of its DPMS events. `remembered`
+/// keeps the match for the TV's record.
+fn set_connector_match(
+    entity: &mut EntityCommands,
+    identity: &mut Mut<State<payload::Identity>>,
+    connector: Option<&str>,
+    remembered: bool,
+) {
+    if identity.connector.as_deref() != connector {
+        identity.connector = connector.map(str::to_string);
+    }
+    match connector {
+        Some(connector) => {
+            entity.insert(MirrorsConnector(connector.to_string()));
+            if remembered {
+                entity.insert(RememberedConnector(connector.to_string()));
+            } else {
+                entity.remove::<RememberedConnector>();
+            }
+        }
+        None => {
+            entity.remove::<(MirrorsConnector, RememberedConnector)>();
+        }
+    }
 }
 
 /// Pairing-session state shared by the command and update handlers.
@@ -467,7 +535,8 @@ mod tests {
 
     /// `session_action` threads the resolved action's `while_streaming`
     /// gate (and `restore_input`) alongside the mapped `ProfileAction`.
-    /// The bare form fires while armed; a gated table suppresses.
+    /// The bare form is suppressed while armed; a table with
+    /// `while_streaming = true` fires.
     #[test]
     fn session_action_carries_the_while_streaming_gate() {
         // A bare action: gated (gate implicitly false, suppress-by-

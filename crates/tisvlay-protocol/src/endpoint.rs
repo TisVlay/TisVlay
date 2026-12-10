@@ -39,8 +39,8 @@ pub trait Unary: Rpc {
     const REISSUE: bool;
 }
 
-/// An rpc answered by one reply per finding, collected until the window
-/// closes.
+/// An rpc answered by one reply per finding, collected until the service
+/// finishes the query or the window closes.
 pub trait Streaming: Rpc {
     /// How long to collect replies for this request.
     fn window(request: &Self::Request) -> Duration;
@@ -217,6 +217,9 @@ pub mod manager {
             Reload = "reload" (()) -> rpc::ReloadReport, write;
             /// A MAC hint for a manually entered TV, from the ARP cache.
             Enrich = "enrich" (rpc::Enrich) -> rpc::EnrichReply, read;
+            /// The PC's display connectors as the daemon sees them now. Empty
+            /// on a daemon that watches no displays.
+            Displays = "displays" (()) -> Vec<rpc::Display>, read;
             /// A bounded scan; each finding streams back as its own reply.
             Discover = "discover" (rpc::Discover) -> tisvlay_core::DiscoveredTv, stream;
             /// Open a scan session publishing findings until stopped.
@@ -320,6 +323,9 @@ pub mod tv {
             /// Set (or clear) the input a power-on or screen-on with
             /// `restore_input` lands the TV on.
             SetPrimaryInput = "set-primary-input" (rpc::SetPrimaryInput) -> rpc::Ack, write;
+            /// Set (or clear) the display connector the TV is cabled to, which
+            /// then wins over the daemon's EDID match.
+            SetDisplayConnector = "set-display-connector" (rpc::SetDisplayConnector) -> rpc::Ack, write;
             /// Switch the TV's input, cancelling any pending input restore;
             /// acked once the TV completes it.
             SwitchInput = "switch-input" (rpc::SwitchInput) -> rpc::Ack, write;

@@ -85,6 +85,10 @@ pub(crate) struct CecConnection {
     /// The PC's physical address, which the monitor compares routes with
     /// to follow whether the TV is showing the PC.
     physical_address: PhysicalAddress,
+    /// Whether the TV is showing the PC ([`Shown`]), shared with the monitor
+    /// task: it follows the bus, and `power_on` marks the PC shown after a
+    /// wake the TV answered.
+    shown: Arc<AtomicBool>,
 }
 
 impl CecConnection {
@@ -107,6 +111,7 @@ impl CecConnection {
             physical_address: crate::config::CecVendorConfig::default()
                 .physical_address
                 .to_linux(),
+            shown: Arc::default(),
         }
     }
 
@@ -164,7 +169,7 @@ fn is_power_key(command: UiCommand) -> bool {
 /// not put the PC to sleep (libcec's rule, `efe7d98c`). Power Off can't
 /// mean a wake.
 fn powers_off(command: UiCommand, shown: &Shown) -> bool {
-    command == UiCommand::PowerOffFunction || shown.shown
+    command == UiCommand::PowerOffFunction || shown.is_shown()
 }
 
 /// The remote's power key, debounced: one press however long the key is
@@ -197,35 +202,44 @@ impl PowerKey {
     }
 }
 
-/// Whether the TV is showing this PC, followed from the bus: a route, a
-/// stream path or an active source names the address being shown, and the
-/// PC is shown while that's its own; the TV going to standby shows nothing.
+/// Whether the TV is showing this PC. The monitor follows it from the bus:
+/// a route, a stream path or an active source names the address being
+/// shown, and the PC is shown while that's its own; the TV going to standby
+/// shows nothing. The monitor isn't counted on to hear the PC's own Active
+/// Source, a frame the adapter sent and didn't receive, so the connection
+/// sets the flag for a wake it sent (`CecConnection::power_on`).
 #[derive(Debug)]
 struct Shown {
     /// The PC's physical address.
     ours: PhysicalAddress,
-    shown: bool,
+    /// Shared with the connection.
+    shown: Arc<AtomicBool>,
 }
 
 impl Shown {
-    /// Follow `message` from `initiator`, any device on the bus: another
-    /// source's Active Source moves the TV off the PC, and the PC's own
-    /// (looped back from the adapter) onto it.
-    fn observe(&mut self, initiator: LogicalAddress, message: &Message) {
-        match message {
+    fn is_shown(&self) -> bool {
+        self.shown.load(Ordering::SeqCst)
+    }
+
+    /// Follow `message` from `initiator`, any device on the bus: a route or
+    /// a stream path from the TV, or another source's Active Source, which
+    /// moves the TV off the PC.
+    fn observe(&self, initiator: LogicalAddress, message: &Message) {
+        let shown = match message {
             Message::RoutingChange {
                 new_address: address,
                 ..
             }
             | Message::RoutingInformation { address }
             | Message::SetStreamPath { address }
-            | Message::ActiveSource { address } => self.shown = *address == self.ours,
+            | Message::ActiveSource { address } => *address == self.ours,
             Message::Standby
             | Message::ReportPowerStatus {
                 status: PowerStatus::Standby,
-            } if initiator == LogicalAddress::Tv => self.shown = false,
-            _ => {}
-        }
+            } if initiator == LogicalAddress::Tv => false,
+            _ => return,
+        };
+        self.shown.store(shown, Ordering::SeqCst);
     }
 }
 
@@ -322,10 +336,13 @@ impl TvConnection for CecConnection {
         let connected = Arc::clone(&self.connected);
         let events = Arc::clone(&self.events);
         // A TV that's on at subscribe is taken to be showing the PC: a
-        // daemon restart sees no route until the TV next switches.
-        let mut shown = Shown {
+        // daemon restart sees no route until the TV next switches. Each
+        // monitor gets a flag of its own, so one being aborted can't write
+        // to its successor's.
+        self.shown = Arc::new(AtomicBool::new(initial == PowerState::Active));
+        let shown = Shown {
             ours: self.physical_address,
-            shown: initial == PowerState::Active,
+            shown: Arc::clone(&self.shown),
         };
         let task = tokio::spawn(async move {
             let mut power_key = PowerKey::default();
@@ -354,11 +371,11 @@ impl TvConnection for CecConnection {
                     Ok(Some((initiator, message))) => {
                         consecutive_errors = 0;
                         shown.observe(initiator, &message);
-                        // Only the TV's own broadcasts define its power —
-                        // ignore the adapter's looped-back wake / Active
-                        // Source frames and unrelated sources on the bus.
-                        // Its key presses reach this follower only when
-                        // addressed to us, so the power key is aimed here.
+                        // Only the TV's own frames define its power: another
+                        // device's Active Source or Standby says nothing of
+                        // the TV's. Its key presses reach this follower
+                        // only when addressed to us, so the power key is
+                        // aimed here.
                         if initiator != LogicalAddress::Tv {
                             continue;
                         }
@@ -473,7 +490,15 @@ impl TvConnection for CecConnection {
             crate::confirm::OnSendError::Resend,
         )
         .await?;
-        if !woke {
+        if woke {
+            // The wake announced the PC as the active source and the TV is
+            // on. That is marked here and not left to the monitor: a
+            // follower handle isn't counted on to hear a frame its own
+            // adapter sent, and a TV needn't broadcast a route of its own
+            // after One Touch Play. A wake the TV didn't answer leaves the
+            // flag to the bus.
+            self.shown.store(true, Ordering::SeqCst);
+        } else {
             tracing::info!(device = %self.device, "the TV didn't report on after the wake");
         }
         Ok(())
@@ -626,9 +651,8 @@ mod tests {
 
     #[tokio::test]
     async fn subscribe_state_ignores_non_tv_initiators() {
-        // A <Standby> that did not originate from the TV — the adapter's own
-        // looped-back frame, or an unrelated bus device — must not flip the
-        // reported power.
+        // A <Standby> that did not originate from the TV (an unrelated bus
+        // device's) must not flip the reported power.
         let opener = Arc::new(FakeCecLinkOpener::with_monitor_script_from(vec![(
             LogicalAddress::Tuner1,
             Message::Standby,
@@ -717,25 +741,30 @@ mod tests {
         PhysicalAddress::from(0x1000)
     }
 
+    /// A flag for the PC at [`ours`], starting as `shown`.
+    fn shown_flag(shown: bool) -> Shown {
+        Shown {
+            ours: ours(),
+            shown: Arc::new(AtomicBool::new(shown)),
+        }
+    }
+
     /// Routes, stream paths and active sources move the TV onto or off the
     /// PC, from any device; the TV's standby shows nothing.
     #[test]
     fn shown_follows_the_bus() {
-        let mut shown = Shown {
-            ours: ours(),
-            shown: false,
-        };
+        let shown = shown_flag(false);
         let other = PhysicalAddress::from(0x4000);
         shown.observe(
             LogicalAddress::Tv,
             &Message::SetStreamPath { address: ours() },
         );
-        assert!(shown.shown, "a stream path to the PC");
+        assert!(shown.is_shown(), "a stream path to the PC");
         shown.observe(
             LogicalAddress::PlaybackDevice1,
             &Message::ActiveSource { address: other },
         );
-        assert!(!shown.shown, "another source's Active Source");
+        assert!(!shown.is_shown(), "another source's Active Source");
         shown.observe(
             LogicalAddress::Tv,
             &Message::RoutingChange {
@@ -743,29 +772,23 @@ mod tests {
                 new_address: ours(),
             },
         );
-        assert!(shown.shown, "a route to the PC");
+        assert!(shown.is_shown(), "a route to the PC");
         shown.observe(LogicalAddress::Tv, &Message::Standby);
-        assert!(!shown.shown, "the TV's standby");
+        assert!(!shown.is_shown(), "the TV's standby");
         shown.observe(
             LogicalAddress::PlaybackDevice2,
             &Message::ActiveSource { address: ours() },
         );
-        assert!(shown.shown, "the PC's own Active Source, looped back");
+        assert!(shown.is_shown(), "an Active Source naming the PC's address");
         shown.observe(LogicalAddress::PlaybackDevice1, &Message::Standby);
-        assert!(shown.shown, "another device's standby isn't the TV's");
+        assert!(shown.is_shown(), "another device's standby isn't the TV's");
     }
 
     /// A toggle powers the PC off only while shown; Power Off always does.
     #[test]
     fn only_power_off_acts_unshown() {
-        let unshown = Shown {
-            ours: ours(),
-            shown: false,
-        };
-        let shown = Shown {
-            ours: ours(),
-            shown: true,
-        };
+        let unshown = shown_flag(false);
+        let shown = shown_flag(true);
         for toggle in [UiCommand::Power, UiCommand::PowerToggleFunction] {
             assert!(!powers_off(toggle, &unshown), "{toggle:?} may be a wake");
             assert!(powers_off(toggle, &shown), "{toggle:?} while shown");
@@ -810,6 +833,68 @@ mod tests {
         }
         let more = tokio::time::timeout(Duration::from_millis(100), events.recv()).await;
         assert!(more.is_err(), "the unshown toggle: {more:?}");
+    }
+
+    /// A TV that showed the PC, was powered off and has broadcast its
+    /// standby, then is sent a wake and a toggle from its remote. The wake
+    /// lands unless `ignores_wakes`. Returns whether the toggle was reported
+    /// as the remote's power key.
+    ///
+    /// The bus carries nothing between the standby and the toggle: the fake
+    /// monitor, like a follower handle, hears none of what the link sends,
+    /// and this TV broadcasts no route as it comes on.
+    async fn toggle_counts_after_a_wake(ignores_wakes: bool) -> bool {
+        let opener = Arc::new(FakeCecLinkOpener::new(PowerStatus::On));
+        let bus = opener.monitor_feed();
+        let link = FakeCecLink::new(PowerStatus::On).with_ignored_wakes(if ignores_wakes {
+            usize::MAX
+        } else {
+            0
+        });
+        let mut conn = CecConnection::new(
+            Box::new(link),
+            opener,
+            "/dev/cec0".to_string(),
+            crate::identity::CecIdentity::default(),
+        )
+        .with_physical_address(ours());
+        let mut events = conn.subscribe_events().await.expect("subscribe events");
+        let mut state = conn.subscribe_state().await.expect("subscribe state");
+        conn.power_off().await.expect("power off");
+        bus.send((LogicalAddress::Tv, Message::Standby))
+            .expect("the monitor holds the feed");
+        // The monitor has followed the standby once it pushes it.
+        for power in [PowerState::Active, PowerState::Standby] {
+            let pushed = tokio::time::timeout(Duration::from_secs(1), state.recv())
+                .await
+                .expect("a state push within 1s")
+                .expect("state channel open");
+            assert_eq!(pushed.power_state, power);
+        }
+        conn.power_on().await.expect("power on");
+        bus.send((LogicalAddress::Tv, pressed(UiCommand::Power)))
+            .expect("the monitor holds the feed");
+        match tokio::time::timeout(Duration::from_secs(1), events.recv()).await {
+            Ok(event) => {
+                assert_eq!(event, Some(TvEvent::RemotePower));
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// A wake the TV answers shows the PC again, with no word from the bus:
+    /// the toggle that follows powers the PC off.
+    #[tokio::test(start_paused = true)]
+    async fn a_wake_the_tv_answers_shows_the_pc() {
+        assert!(toggle_counts_after_a_wake(false).await);
+    }
+
+    /// A wake the TV never answers leaves it showing nothing, so the toggle
+    /// may still be the TV waking the PC.
+    #[tokio::test(start_paused = true)]
+    async fn a_wake_the_tv_ignores_leaves_the_pc_unshown() {
+        assert!(!toggle_counts_after_a_wake(true).await);
     }
 
     /// The monitor reports the TV's power-key presses as events, one per

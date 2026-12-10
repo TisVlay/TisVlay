@@ -51,8 +51,8 @@ async fn rig(file: Option<&str>) -> Rig {
     .await
     .expect("the rig's session service starts");
 
-    // Headless stand-in for the tray process: its resilient user link +
-    // the settings service (no ksni needed).
+    // Headless stand-in for the tray process: its client-mode serving link
+    // into the user router + the settings service (no ksni needed).
     let tray_link = zenoh::open(
         tisvlay_protocol::bootstrap::client_config(&user_socket)
             .expect("a client config for the user socket"),
