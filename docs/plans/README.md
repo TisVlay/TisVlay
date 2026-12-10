@@ -24,8 +24,6 @@ Working space for in-progress plan docs. Which changes need one, and the steps f
 
 When a plan is in flight, list it here with a one-line summary of the work it covers:
 
-- [`tray-translations.md`](tray-translations.md) — the tray's strings through gettext: its own domain and template, compiled and installed catalogs, a template check.
-
 > - [`example-feature.md`](example-feature.md) — short description of what's landing and why a multi-commit PR benefits from an upfront design doc.
 
 Remove the entry when the plan retires and its file deletes (per Convention above). Git history is the archive — no need to maintain a retired-plans list here.

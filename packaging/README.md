@@ -215,12 +215,12 @@ The `tisvlay` CLI ships tab-completion for bash, zsh, and fish, present after in
 
 ## Translations
 
-The tray reads its catalogs from `share/locale` under its binary's prefix ([docs/i18n.md § The tray's domain](../docs/i18n.md#the-trays-domain)), so each package installs them there.
+The tray reads its catalogs from `share/locale` under its binary's prefix ([docs/i18n.md § The tray's domain](../docs/i18n.md#the-trays-domain)), so each package installs them there. The prefix is the binary's own at run time, where the common alternative is a `LOCALEDIR` set at build time, which every packager would have to know to set.
 
 - **nfpm.** `just i18n-compile` (a prerequisite of every `package-*`) compiles each of the tray's `.po` files under `target/`, and the `contents` entry ships that directory as a tree at `/usr/share/locale`. With no language in the tree the package carries the empty directory.
 - **Nix.** `postInstall` runs the same loop into `$out/share/locale`, as it regenerates the shell completions: the sandbox has no `just`.
 - **A catalog that fails `msgfmt --check` fails the build** in both. The check for a translation that drops a `{0}` placeholder needs a gettext that knows Rust's format strings (the dev shell's and nixpkgs' do; an older one compiles the catalog without it).
-- **Nothing checks the installed catalogs yet.** `package-test` and the VM test have no file to look for until a language lands; add one to each then, with a look at the tray started by its user unit in that language.
+- **Nothing checks the installed catalogs yet.** `package-test` and the VM test have no file to look for until a language lands; add one to each then, with a look at the tray started by its user unit in that language ([docs/ideas/translation-followups.md](../docs/ideas/translation-followups.md)).
 - **The window's catalogs aren't packaged**: it doesn't read installed ones yet ([docs/i18n.md § Workflow](../docs/i18n.md#workflow)).
 
 ## The TV acting on the PC

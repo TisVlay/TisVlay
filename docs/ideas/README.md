@@ -64,6 +64,7 @@ Deferred-work index. Each entry is a self-contained spec with rationale, path fo
 
 ## Build & CI
 
+- [Translation follow-ups (the window's installed catalogs, a check of the installed ones, `i18n-check` in CI, what is unseen in a real session)](translation-followups.md)
 - [Mutation testing with cargo-mutants (scoped to pure-logic crates, on demand)](mutation-testing.md)
 - [Fuzzing the parsers (grow the never-panic properties into bolero fuzz targets)](parser-fuzzing.md)
 - [Deterministic network simulation (turmoil) for the LG reconnect logic](deterministic-network-tests.md)
