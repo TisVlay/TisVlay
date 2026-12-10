@@ -84,7 +84,7 @@ pub(crate) fn reload_store(
     tvs: Res<TvIndex>,
     profiles: Res<ProfileIndex>,
     vendors: Res<KnownVendors>,
-    mut pairing: PairingParams,
+    pairing: PairingParams,
     verifying: Query<(), With<PairVerifying>>,
     links: Query<LinkQuery>,
     mut writes: SettingsWrites,
@@ -116,6 +116,18 @@ pub(crate) fn reload_store(
                 "TV {}: the vendor can't change; remove the TV and add it again",
                 new.id
             )));
+        }
+    }
+    for tv in diff
+        .tvs_added
+        .iter()
+        .chain(diff.tvs_changed.iter().map(|(_, new)| new))
+    {
+        if let Some(name) = &tv.display_connector {
+            commands::check_display_connector("display_connector", name)?;
+        }
+        if let Some(name) = &tv.matched_connector {
+            commands::check_display_connector("matched_connector", name)?;
         }
     }
     for tv in &diff.tvs_added {
@@ -254,7 +266,7 @@ pub(crate) fn reload_store(
             continue;
         }
         if let Some(entity) = tvs.get(&id) {
-            despawn_tv(&mut commands, &mut pairing, id, entity);
+            despawn_tv(&mut commands, &pairing, id, entity);
         }
     }
     for &id in &diff.profiles_removed {
@@ -305,6 +317,28 @@ fn apply_tv_edit(
         }
         if old.primary_input != new.primary_input {
             meta.primary_input = new.primary_input.clone();
+        }
+        if old.display_connector != new.display_connector {
+            meta.display_connector = new.display_connector.clone();
+        }
+        // The file wins over the match the probe made: the edited match
+        // is in effect at once, and the probe adopts it, or guesses again
+        // where the edit removed it. A TV with a setting has no match of
+        // the probe's to edit.
+        if old.matched_connector != new.matched_connector
+            && meta.display_connector.is_none()
+            && let Ok(mut identity) = writes.identity.get_mut(entity)
+        {
+            set_connector_match(
+                &mut commands.entity(entity),
+                &mut identity,
+                new.matched_connector.as_deref(),
+                true,
+            );
+            outbox.0.push(Effect::StoredMatch(StoredMatch {
+                tv: new.id,
+                connector: new.matched_connector.clone(),
+            }));
         }
     }
     if old.config == new.config {
@@ -363,6 +397,8 @@ mod tests {
             managed: true,
             system_profile: None,
             primary_input: None,
+            display_connector: None,
+            matched_connector: None,
             config: VendorConfig::new(),
         }
     }

@@ -142,17 +142,18 @@ pub struct PairingField {
     ///   matches `vendor_data["address"]`).
     pub name: String,
 
-    /// User-facing label (English source). When `translation_key`
-    /// is set, the GUI routes this through gettext for display.
+    /// User-facing label (English source). Clients show it as
+    /// written: `translation_key` is reserved for the lookup that
+    /// would translate it.
     pub label: String,
 
     /// Optional helper / explanation text shown under the field.
-    /// Same translation pathway as `label`.
+    /// Shown as written, like `label`.
     #[serde(default)]
     pub helper: String,
 
-    /// Optional gettext key for `label` + `helper` lookup. `None`
-    /// = use the English literals. Per-vendor `.mo` catalogs keyed
+    /// Reserved: the gettext key a `label` + `helper` lookup would
+    /// use. Nothing reads it yet. Per-vendor `.mo` catalogs keyed
     /// off these IDs are the planned home for vendor strings
     /// (`docs/i18n.md` in the repository).
     #[serde(default)]
@@ -187,11 +188,6 @@ pub struct PairingField {
     /// Choices for `field_type: Select`. Ignored for other types.
     #[serde(default)]
     pub options: Vec<String>,
-
-    /// Optional client-side validation regex, for early feedback in
-    /// the form-validation lifecycle.
-    #[serde(default)]
-    pub validation: Option<String>,
 
     /// Where the value comes from + whether it's safe to display.
     /// Drives projection: pairing wizard shows `UserInput` only,

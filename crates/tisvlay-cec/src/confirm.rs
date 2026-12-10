@@ -102,22 +102,27 @@ pub(crate) async fn wake_until_on(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::link::FakeCecLinkOpener;
     use async_trait::async_trait;
     use linux_cec::operand::PowerStatus;
     use parking_lot::Mutex;
     use std::sync::Arc;
 
-    /// A TV that never takes the frame, recording when each one was sent;
-    /// `closes` makes every poll find the link closed.
+    /// A TV that never takes the frame, recording when each one was sent
+    /// and each power poll. `closes` makes every poll find the link closed,
+    /// and `send_error` fails every send with the error it makes.
     #[derive(Debug, Default)]
     struct Deaf {
         sends: Arc<Mutex<Vec<Instant>>>,
+        polls: Arc<Mutex<usize>>,
         closes: bool,
+        send_error: Option<fn() -> Error>,
     }
 
     #[async_trait]
     impl CecLink for Deaf {
         async fn query_power(&self) -> Result<PowerStatus> {
+            *self.polls.lock() += 1;
             if self.closes {
                 Err(Error::ConnectionClosed)
             } else {
@@ -126,7 +131,7 @@ mod tests {
         }
         async fn power_on(&self) -> Result<()> {
             self.sends.lock().push(Instant::now());
-            Ok(())
+            self.send_error.map_or(Ok(()), |error| Err(error()))
         }
         async fn power_off(&self) -> Result<()> {
             Ok(())
@@ -153,7 +158,7 @@ mod tests {
         let sends = Arc::new(Mutex::new(Vec::new()));
         let mut link: Box<dyn CecLink> = Box::new(Deaf {
             sends: sends.clone(),
-            closes: false,
+            ..Deaf::default()
         });
         let t0 = Instant::now();
         let woke = wake_until_on(&mut link, IN_PLACE_WINDOW, OnSendError::Resend)
@@ -181,5 +186,79 @@ mod tests {
             .expect_err("the link closed");
         assert!(matches!(error, Error::ConnectionClosed));
         assert!(t0.elapsed() < RESEND_INTERVAL, "{:?}", t0.elapsed());
+    }
+
+    /// The dial path's answer to a failed send: re-open through `opener`,
+    /// advertising a name.
+    fn reclaim(opener: &FakeCecLinkOpener) -> OnSendError<'_> {
+        OnSendError::Reclaim {
+            opener,
+            device: "/dev/cec0",
+            physical_address: PhysicalAddress::from(0x1000),
+            claim: Claim::Advertise(Some("HTPC")),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_send_on_the_dial_path_reclaims_and_wakes_on_the_new_link() {
+        // The held link fails every send and never reports on, so only the
+        // re-opened one (a standby TV that takes the frame) can wake.
+        let opener = FakeCecLinkOpener::new(PowerStatus::Standby);
+        let mut link: Box<dyn CecLink> = Box::new(Deaf {
+            send_error: Some(|| Error::RequestTimeout),
+            ..Deaf::default()
+        });
+        let woke = wake_until_on(&mut link, DIAL_WINDOW, reclaim(&opener))
+            .await
+            .expect("the re-opened link stays open");
+        assert!(woke, "the wake went on with the re-opened link");
+        assert_eq!(
+            opener.opened_osd_names(),
+            vec![Some("HTPC".to_string())],
+            "one re-open, taking the claim back with its name"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reclaim_that_cant_open_keeps_sending_on_the_held_link() {
+        let opener = FakeCecLinkOpener::permission_denied();
+        let sends = Arc::new(Mutex::new(Vec::new()));
+        let mut link: Box<dyn CecLink> = Box::new(Deaf {
+            sends: sends.clone(),
+            send_error: Some(|| Error::RequestTimeout),
+            ..Deaf::default()
+        });
+        let woke = wake_until_on(&mut link, DIAL_WINDOW, reclaim(&opener))
+            .await
+            .expect("a failed re-open doesn't end the wake");
+        assert!(!woke);
+        let sends = sends.lock().len();
+        assert!(sends >= 2, "re-sent on the held link: {sends}");
+        assert_eq!(
+            opener.opened_osd_names().len(),
+            sends,
+            "every failed send tried the re-open"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_send_that_finds_the_link_closed_ends_the_wake() {
+        let opener = FakeCecLinkOpener::new(PowerStatus::Standby);
+        let polls = Arc::new(Mutex::new(0));
+        let mut link: Box<dyn CecLink> = Box::new(Deaf {
+            polls: polls.clone(),
+            send_error: Some(|| Error::ConnectionClosed),
+            ..Deaf::default()
+        });
+        let error = wake_until_on(&mut link, DIAL_WINDOW, reclaim(&opener))
+            .await
+            .expect_err("the link closed");
+        assert!(matches!(error, Error::ConnectionClosed));
+        assert_eq!(*polls.lock(), 0, "returned before any power poll");
+        assert_eq!(
+            opener.opened_osd_names(),
+            Vec::<Option<String>>::new(),
+            "a closed link isn't re-opened"
+        );
     }
 }

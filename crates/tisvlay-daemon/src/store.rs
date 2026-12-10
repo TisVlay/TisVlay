@@ -221,6 +221,8 @@ mod tests {
             managed: true,
             system_profile: None,
             primary_input: None,
+            display_connector: None,
+            matched_connector: None,
             config: tisvlay_core::VendorConfig::new(),
         });
         persist_tx
@@ -366,6 +368,8 @@ mod tests {
             managed: true,
             system_profile: None,
             primary_input: None,
+            display_connector: None,
+            matched_connector: None,
             config: tisvlay_core::VendorConfig::new(),
         });
         snapshot
@@ -436,6 +440,8 @@ mod tests {
                 managed: true,
                 system_profile: Some(Uuid::new_v4()),
                 primary_input: Some("HDMI_1".into()),
+                display_connector: None,
+                matched_connector: None,
                 config: toml::Table::from_iter([(
                     "address".to_string(),
                     toml::Value::String("mock://den".into()),

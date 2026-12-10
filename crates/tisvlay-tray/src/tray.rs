@@ -1,7 +1,6 @@
 //! ksni `Tray` implementation: renders the view, funnels every click
 //! into `TrayCommand`s over an mpsc — the async processor owns the zenoh
-//! rpcs. Strings are English literals: the tray isn't translated yet
-//! (docs/i18n.md).
+//! rpcs. Every string it shows is a `gettext` message (docs/i18n.md).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +14,7 @@ use tracing::{debug, info};
 use uuid::Uuid;
 
 use crate::badge::{Badge, Icons};
+use crate::i18n::gettext;
 use crate::state::{TvView, View};
 
 /// Resolve `names` to the icon name that exists in the active desktop's
@@ -76,6 +76,27 @@ pub enum TrayCommand {
     Quit,
 }
 
+impl TrayCommand {
+    /// The TV a command is for, or `None` for one that is the tray's own.
+    pub fn tv(&self) -> Option<Uuid> {
+        match self {
+            Self::PowerOn(tv)
+            | Self::PowerOff(tv)
+            | Self::ScreenOn(tv)
+            | Self::ScreenOff(tv)
+            | Self::SwitchInput(tv, _)
+            | Self::SetSystemProfile(tv, _)
+            | Self::SetUserProfile(tv, _)
+            | Self::ScrollBy(tv, _, _)
+            | Self::ToggleMute(tv)
+            | Self::SetManaged(tv, _) => Some(*tv),
+            Self::OpenGui => None,
+            #[cfg(debug_assertions)]
+            Self::Quit => None,
+        }
+    }
+}
+
 /// Raw wheel delta per notch on a standard click-wheel.
 const SCROLL_NOTCH: i32 = 120;
 
@@ -87,13 +108,16 @@ pub struct TvTray {
     /// a device menu. `None` until then — the effective target is derived
     /// (backlight when any live TV offers it, else volume).
     pub scroll_target: Option<ScrollTarget>,
-    /// TV the wheel adjusts; middle-click cycles it.
+    /// The TV picked for the wheel, from a device menu or by middle-click.
+    /// The wheel drives it while it is live and has the target, and the
+    /// first TV that does otherwise.
     pub scroll_tv: Option<Uuid>,
     /// The icon with each mark drawn into it, once
     /// [`compose_icons`](Self::compose_icons) has made them.
     icons: Icons,
-    /// Whether a view has been taken yet: until one has, nothing is
-    /// known of the daemon, and the icon says nothing of it.
+    /// Whether a view has been taken with the daemon's presence known:
+    /// until one has, neither the icon nor the title, the tooltip or
+    /// the menu says it is away.
     pub heard: bool,
     /// Coalescer for the Settings menu item — set when an `OpenGui`
     /// is enqueued, cleared by the processor once the Activate call
@@ -120,8 +144,9 @@ impl TvTray {
     }
 
     /// Make the icon with each mark in it from the desktop's theme, into
-    /// `dir`. Until this is called, or where the theme hasn't what it
-    /// takes, the icon is the theme's display in every state.
+    /// `dir`, and the display alone. A state whose icon couldn't be made
+    /// is shown by the display alone. Until this is called, or where
+    /// that couldn't be made either, the icon is the theme's own display.
     pub fn compose_icons(&mut self, dir: &std::path::Path) {
         self.icons = Icons::make(dir);
     }
@@ -130,6 +155,12 @@ impl TvTray {
     /// the same set.
     pub(crate) fn icons(&self) -> &Icons {
         &self.icons
+    }
+
+    /// Whether the daemon is known not to be there: a view has been
+    /// taken, and found none.
+    fn daemon_away(&self) -> bool {
+        self.heard && !self.view.daemon_alive
     }
 
     /// Whether the daemon is known not to be there, or to be another
@@ -227,27 +258,37 @@ impl Tray for TvTray {
         ksni::Category::Hardware
     }
 
+    /// The name alone until a view has been taken, and with no TVs: the
+    /// daemon is said to be offline once a view has found it so.
     fn title(&self) -> String {
         let connected = self.view.tvs.values().filter(|tv| tv.connected).count();
         let total = self.view.tvs.len();
-        if !self.view.daemon_alive {
-            "TisVlay [daemon offline]".into()
+        if self.daemon_away() {
+            gettext("TisVlay [daemon offline]")
+        } else if !self.view.daemon_alive {
+            "TisVlay".into()
         } else if self.view.daemon_mismatch.is_some() {
-            "TisVlay [version mismatch]".into()
+            gettext("TisVlay [version mismatch]")
         } else if total == 0 {
             "TisVlay".into()
         } else {
-            format!("TisVlay [{connected}/{total}]")
+            // Translators: how many of the TVs are connected, as in "TisVlay [1/2]"
+            gettext("TisVlay [{0}/{1}]")
+                .replace("{0}", &connected.to_string())
+                .replace("{1}", &total.to_string())
         }
     }
 
-    /// The display with the mark for what there is to say, where it was
-    /// made, and the theme's own display otherwise.
+    /// The display with the mark for what there is to say, where that
+    /// icon was made. With nothing to say, or for a state whose icon
+    /// wasn't made, the display alone as it was made beside them, which
+    /// looks as the display in the others does. The theme's own display
+    /// only where that wasn't made either.
     fn icon_name(&self) -> String {
-        let made = match self.badge() {
-            Some(badge) => self.icons.name(badge),
-            None => self.icons.plain(),
-        };
+        let made = self
+            .badge()
+            .and_then(|badge| self.icons.name(badge))
+            .or_else(|| self.icons.plain());
         made.map_or_else(
             || themed(&["video-display"], Variant::Color),
             ToString::to_string,
@@ -272,8 +313,11 @@ impl Tray for TvTray {
     fn tool_tip(&self) -> ToolTip {
         let scroll_tv = self.effective_scroll_tv();
         let scroll_target = self.effective_target();
-        let description = if !self.view.daemon_alive {
-            "Daemon not available".into()
+        let description = if self.daemon_away() {
+            gettext("Daemon unavailable")
+        } else if !self.view.daemon_alive {
+            // No view taken yet: nothing to say of the daemon or its TVs.
+            String::new()
         } else if let Some(theirs) = &self.view.daemon_mismatch {
             mismatch_text(theirs)
         } else {
@@ -283,37 +327,54 @@ impl Tray for TvTray {
                 .map(|(id, tv)| {
                     let active = |t| scroll_tv == Some(*id) && scroll_target == Some(t);
                     let marker = |t| if active(t) { "►" } else { " " };
+                    // The name goes in last: it is the user's own text,
+                    // and may hold anything.
                     let name = match automation_words(tv) {
-                        Some(words) => format!("{} ({words})", tv.name),
+                        // Translators: a TV's name, then how its automation stands, as in "Den (Unreachable)"
+                        Some(words) => gettext("{0} ({1})")
+                            .replace("{1}", &words)
+                            .replace("{0}", &tv.name),
                         None => tv.name.clone(),
                     };
-                    if !tv.connected {
+                    // Off as the menu has it: a TV reachable in standby
+                    // is connected, and no more on than one that isn't.
+                    if !(tv.connected && tv.is_on) {
                         let state = match tv.waiting_for {
-                            Some(payload::LinkWait::Device) => "waiting for its adapter",
-                            Some(payload::LinkWait::Network) => "waiting for the network",
-                            // Unreachable with nothing known missing is
-                            // an outage: not off, and being tried again.
+                            Some(payload::LinkWait::Device) => gettext("waiting for its adapter"),
+                            Some(payload::LinkWait::Network) => gettext("waiting for the network"),
+                            // Unreachable with nothing known missing: an
+                            // outage, or a dial nothing answered.
                             None if tv.automation == payload::Automation::Unreachable => {
-                                "not answering"
+                                gettext("not answering")
                             }
-                            None => "off",
+                            // Translators: a TV that is powered off
+                            None => gettext("off"),
                         };
                         return format!("{name}\n  {state}");
                     }
                     let volume = tv.volume.map(|v| {
-                        let muted = if tv.muted == Some(true) {
-                            " (muted)"
+                        let level = if tv.muted == Some(true) {
+                            gettext("volume {0} (muted)")
                         } else {
-                            ""
+                            gettext("volume {0}")
                         };
-                        format!("\n{} volume {v}{muted}", marker(ScrollTarget::Volume))
+                        format!(
+                            "\n{} {}",
+                            marker(ScrollTarget::Volume),
+                            level.replace("{0}", &v.to_string())
+                        )
                     });
-                    let backlight = tv
-                        .backlight
-                        .filter(|_| tv.has_backlight)
-                        .map(|b| format!("\n{} backlight {b}", marker(ScrollTarget::Backlight)));
+                    let backlight = tv.backlight.filter(|_| tv.has_backlight).map(|b| {
+                        format!(
+                            "\n{} {}",
+                            marker(ScrollTarget::Backlight),
+                            gettext("backlight {0}").replace("{0}", &b.to_string())
+                        )
+                    });
                     format!(
-                        "{name}:{}{}",
+                        "{}{}{}",
+                        // Translators: a TV's name at the head of its volume and backlight lines
+                        gettext("{0}:").replace("{0}", &name),
                         volume.unwrap_or_default(),
                         backlight.unwrap_or_default()
                     )
@@ -345,44 +406,51 @@ impl Tray for TvTray {
     }
 
     fn secondary_activate(&mut self, _x: i32, _y: i32) {
-        // Middle-click cycles the wheel to the next live TV that can drive
-        // the effective target — TVs lacking that capability are skipped,
-        // so the wheel keeps pointing at something it can actually adjust.
+        // Middle-click moves the wheel from the TV it drives to the next
+        // live TV that can drive the effective target, around to the
+        // first after the last. TVs lacking that capability are skipped,
+        // so the wheel keeps pointing at something it can actually
+        // adjust. The TV it drives is the one the tooltip marks, whether
+        // the user picked it or the wheel fell to it, so every click
+        // moves the mark while there is another TV to move it to.
         let Some(target) = self.effective_target() else {
             return;
         };
-        let live: Vec<Uuid> = self
+        let Some(driven) = self.effective_scroll_tv() else {
+            return;
+        };
+        let after = (
+            std::ops::Bound::Excluded(driven),
+            std::ops::Bound::Unbounded,
+        );
+        let next = self
             .view
             .tvs
-            .iter()
-            .filter(|(_, tv)| is_live_target(tv, target))
-            .map(|(id, _)| *id)
-            .collect();
-        if live.is_empty() {
-            return;
+            .range(after)
+            .chain(self.view.tvs.iter())
+            .find(|(_, tv)| is_live_target(tv, target))
+            .map(|(id, _)| *id);
+        if let Some(next) = next {
+            debug!(tv = %next, target = ?target, "scroll target switched");
+            self.scroll_tv = Some(next);
         }
-        let next = match self
-            .scroll_tv
-            .and_then(|c| live.iter().position(|id| *id == c))
-        {
-            Some(i) => live[(i + 1) % live.len()],
-            None => live[0],
-        };
-        debug!(tv = %next, target = ?target, "scroll target switched");
-        self.scroll_tv = Some(next);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let mut items: Vec<MenuItem<Self>> = Vec::new();
-        if !self.view.daemon_alive {
-            items.push(disabled("Daemon unavailable"));
-        } else if let Some(theirs) = &self.view.daemon_mismatch {
-            items.push(disabled(&mismatch_text(theirs)));
-        } else if self.view.tvs.is_empty() {
-            items.push(disabled("No TVs configured"));
-        } else {
-            for (id, tv) in &self.view.tvs {
-                items.push(self.tv_submenu(*id, tv));
+        // Until a view has been taken the menu says nothing of the daemon
+        // or its TVs, and is the tray's own items alone.
+        if self.daemon_away() {
+            items.push(disabled(&gettext("Daemon unavailable")));
+        } else if self.view.daemon_alive {
+            if let Some(theirs) = &self.view.daemon_mismatch {
+                items.push(disabled(&mismatch_text(theirs)));
+            } else if self.view.tvs.is_empty() {
+                items.push(disabled(&gettext("No TVs configured")));
+            } else {
+                for (id, tv) in &self.view.tvs {
+                    items.push(self.tv_submenu(*id, tv));
+                }
             }
         }
         // A read-only banner while a stream arms any TV — the
@@ -391,11 +459,13 @@ impl Tray for TvTray {
         if self.view.daemon_alive && self.view.tvs.values().any(|tv| tv.stream_armed) {
             items.push(MenuItem::Separator);
             items.push(status_line(
-                "Stream active",
+                &gettext("Stream active"),
                 &["network-connect", "network-wired"],
             ));
         }
-        items.push(MenuItem::Separator);
+        if !items.is_empty() {
+            items.push(MenuItem::Separator);
+        }
         items.push({
             // Settings coalesces instead of using the plain command
             // helper: rapid clicks while an OpenGui is in flight are
@@ -406,7 +476,7 @@ impl Tray for TvTray {
             let tx = self.cmd_tx.clone();
             let pending = Arc::clone(&self.open_gui_pending);
             StandardItem {
-                label: "Settings".into(),
+                label: gettext("Settings"),
                 icon_name: themed(
                     &["settings-configure", "configure", "preferences-system"],
                     Variant::Symbolic,
@@ -433,7 +503,7 @@ impl Tray for TvTray {
             items.push(MenuItem::Separator);
             items.push(command_item(
                 &self.cmd_tx,
-                "Quit",
+                &gettext("Quit"),
                 &["application-exit"],
                 || TrayCommand::Quit,
             ));
@@ -455,7 +525,7 @@ impl TvTray {
         // say, with the glyph the icon's mark is drawn from.
         if let (Some(words), Some(badge)) = (automation_words(tv), Badge::of(tv.automation)) {
             submenu.insert(0, MenuItem::Separator);
-            submenu.insert(0, status_line(words, badge.glyph()));
+            submenu.insert(0, status_line(&words, badge.glyph()));
         }
         // The row's icon is the automation's glyph alone, dimmed for a TV
         // that is off, and the display's outline for a TV nothing acts
@@ -489,7 +559,7 @@ impl TvTray {
         let mut items = Vec::new();
         items.push(command_item(
             tx,
-            "Power Off",
+            &gettext("Power Off"),
             &["system-shutdown"],
             move || TrayCommand::PowerOff(id),
         ));
@@ -507,20 +577,20 @@ impl TvTray {
         if tv.has_backlight {
             if let Some(level) = tv.backlight {
                 items.push(status_line(
-                    &format!("Backlight: {level}"),
+                    &gettext("Backlight: {0}").replace("{0}", &level.to_string()),
                     &["high-brightness", "display-brightness"],
                 ));
             }
             items.push(backlight_item(
                 tx,
-                "Backlight Up (+10)",
+                &gettext("Backlight Up (+10)"),
                 &["high-brightness", "display-brightness"],
                 id,
                 move || TrayCommand::ScrollBy(id, ScrollTarget::Backlight, 10),
             ));
             items.push(backlight_item(
                 tx,
-                "Backlight Down (-10)",
+                &gettext("Backlight Down (-10)"),
                 &["low-brightness", "display-brightness"],
                 id,
                 move || TrayCommand::ScrollBy(id, ScrollTarget::Backlight, -10),
@@ -530,14 +600,14 @@ impl TvTray {
             if tv.is_screen_on {
                 items.push(command_item(
                     tx,
-                    "Screen Off",
+                    &gettext("Screen Off"),
                     &["view-hidden", "view-conceal"],
                     move || TrayCommand::ScreenOff(id),
                 ));
             } else {
                 items.push(command_item(
                     tx,
-                    "Screen On",
+                    &gettext("Screen On"),
                     &["view-visible", "view-reveal"],
                     move || TrayCommand::ScreenOn(id),
                 ));
@@ -549,26 +619,26 @@ impl TvTray {
         }
         if tv.has_volume {
             if let Some(volume) = tv.volume {
-                let muted = if tv.muted == Some(true) {
-                    " (muted)"
+                let level = if tv.muted == Some(true) {
+                    gettext("Volume: {0} (muted)")
                 } else {
-                    ""
+                    gettext("Volume: {0}")
                 };
                 items.push(status_line(
-                    &format!("Volume: {volume}{muted}"),
+                    &level.replace("{0}", &volume.to_string()),
                     &["audio-volume-medium"],
                 ));
             }
             items.push(volume_item(
                 tx,
-                "Volume Up (+10)",
+                &gettext("Volume Up (+10)"),
                 &["audio-volume-high"],
                 id,
                 move || TrayCommand::ScrollBy(id, ScrollTarget::Volume, 10),
             ));
             items.push(volume_item(
                 tx,
-                "Volume Down (-10)",
+                &gettext("Volume Down (-10)"),
                 &["audio-volume-medium"],
                 id,
                 move || TrayCommand::ScrollBy(id, ScrollTarget::Volume, -10),
@@ -578,7 +648,11 @@ impl TvTray {
             let muted = tv.muted == Some(true);
             items.push(volume_item(
                 tx,
-                if muted { "Unmute" } else { "Mute" },
+                &if muted {
+                    gettext("Unmute")
+                } else {
+                    gettext("Mute")
+                },
                 if muted {
                     &["audio-volume-high"]
                 } else {
@@ -595,7 +669,7 @@ impl TvTray {
         let tx = &self.cmd_tx;
         let mut items = vec![command_item(
             tx,
-            "Power On (Wake)",
+            &gettext("Power On (Wake)"),
             &["system-run"],
             move || TrayCommand::PowerOn(id),
         )];
@@ -613,7 +687,8 @@ impl TvTray {
         let inputs: Vec<String> = tv.inputs.iter().map(|(input, _)| input.clone()).collect();
         let tx = self.cmd_tx.clone();
         SubMenu {
-            label: "Input".into(),
+            // Translators: the TV's input, such as HDMI 1; the menu that picks it
+            label: gettext("Input"),
             icon_name: themed(
                 &["input-tvremote", "tv", "video-display"],
                 Variant::Symbolic,
@@ -649,7 +724,8 @@ impl TvTray {
         let submenu = vec![
             profile_picker(
                 &self.cmd_tx,
-                "User",
+                // Translators: the user's profile assigned to a TV, by its name
+                |profile| gettext("User: {0}").replace("{0}", profile),
                 &["im-user", "avatar-default"],
                 &self.view.user_profiles,
                 tv.user_profile,
@@ -658,7 +734,8 @@ impl TvTray {
             ),
             profile_picker(
                 &self.cmd_tx,
-                "System",
+                // Translators: the system's profile assigned to a TV, by its name
+                |profile| gettext("System: {0}").replace("{0}", profile),
                 &["system-users"],
                 &self.view.system_profiles,
                 tv.system_profile,
@@ -667,7 +744,7 @@ impl TvTray {
             ),
         ];
         SubMenu {
-            label: "Profiles".into(),
+            label: gettext("Profiles"),
             icon_name: themed(&["system-user-list", "system-users"], Variant::Symbolic),
             submenu,
             ..Default::default()
@@ -676,12 +753,14 @@ impl TvTray {
     }
 }
 
-/// One "User: {current}" / "System: {current}" picker: a radio over
-/// the catalog (the reserved default is a real, editable entity; an
-/// unassigned TV renders as the default selected).
+/// One picker, labeled by `label` with the current profile's name: a
+/// radio over the catalog (the reserved default is a real, editable
+/// entity; an unassigned TV renders as the default selected). The
+/// default is known by its id and shown by its translated name, as the
+/// window shows it; every other name is the user's own.
 fn profile_picker(
     tx: &mpsc::UnboundedSender<TrayCommand>,
-    kind: &str,
+    label: impl Fn(&str) -> String,
     icon: &[&str],
     catalog: &std::collections::BTreeMap<Uuid, String>,
     assigned: Option<Uuid>,
@@ -691,20 +770,26 @@ fn profile_picker(
     let ids: Vec<Uuid> = catalog.keys().copied().collect();
     let effective = assigned.unwrap_or(default_id);
     let selected = ids.iter().position(|id| *id == effective).unwrap_or(0);
+    let shown = |id: &Uuid, name: &str| {
+        if *id == default_id {
+            default_profile_name()
+        } else {
+            name.to_owned()
+        }
+    };
     let current = catalog
         .get(&effective)
-        .map(String::as_str)
-        .unwrap_or("default");
+        .map_or_else(default_profile_name, |name| shown(&effective, name));
     let options: Vec<RadioItem> = catalog
-        .values()
-        .map(|name| RadioItem {
-            label: name.clone(),
+        .iter()
+        .map(|(id, name)| RadioItem {
+            label: shown(id, name),
             ..Default::default()
         })
         .collect();
     let tx = tx.clone();
     SubMenu {
-        label: format!("{kind}: {current}"),
+        label: label(&current),
         icon_name: themed(icon, Variant::Symbolic),
         submenu: vec![
             RadioGroup {
@@ -721,6 +806,12 @@ fn profile_picker(
     .into()
 }
 
+/// The reserved default profile's name.
+fn default_profile_name() -> String {
+    // Translators: the name of the profile a TV has until another is assigned
+    gettext("default")
+}
+
 /// The "Manage"/"Unmanage" toggle with the play/pause icon pair.
 fn managed_toggle(
     tx: &mpsc::UnboundedSender<TrayCommand>,
@@ -730,7 +821,13 @@ fn managed_toggle(
     let managed = tv.managed;
     command_item(
         tx,
-        if managed { "Unmanage" } else { "Manage" },
+        &if managed {
+            // Translators: stop the profiles acting on this TV
+            gettext("Unmanage")
+        } else {
+            // Translators: let the profiles act on this TV
+            gettext("Manage")
+        },
         if managed {
             &["media-playback-pause"]
         } else {
@@ -800,26 +897,28 @@ fn status_line(label: &str, icon: &[&str]) -> MenuItem<TvTray> {
 /// A TV's automation in words, where it isn't simply automated: its name
 /// first, as the window says it, and then the reason where there is one.
 /// For the TV's line in the tooltip and the head of its menu.
-fn automation_words(tv: &TvView) -> Option<&'static str> {
-    match tv.automation {
+fn automation_words(tv: &TvView) -> Option<String> {
+    Some(match tv.automation {
         payload::Automation::Unresponsive => {
-            Some("Unresponsive: the last action didn't take effect")
+            gettext("Unresponsive: the last action didn't take effect")
         }
-        payload::Automation::Unreachable => Some("Unreachable"),
-        payload::Automation::Paused if tv.stream_armed => Some("Paused: a stream is live"),
-        payload::Automation::Paused => Some("Paused: on another input"),
-        payload::Automation::Unmanaged => Some("Unmanaged"),
-        payload::Automation::Automated => None,
-    }
+        // Translators: a TV whose automation can't reach it
+        payload::Automation::Unreachable => gettext("Unreachable"),
+        payload::Automation::Paused if tv.stream_armed => gettext("Paused: a stream is live"),
+        payload::Automation::Paused => gettext("Paused: on another input"),
+        // Translators: a TV the profiles don't act on
+        payload::Automation::Unmanaged => gettext("Unmanaged"),
+        payload::Automation::Automated => return None,
+    })
 }
 
 /// What the menu and tooltip say about a daemon on release `theirs` this
 /// tray can't talk to. The GUI's banner names both releases too.
 pub fn mismatch_text(theirs: &str) -> String {
-    format!(
-        "Version mismatch: daemon {theirs}, tray {}. Log out and back in.",
-        tisvlay_protocol::VERSION
-    )
+    // Translators: {0} and {1} are release numbers, such as 0.7.0
+    gettext("Version mismatch: daemon {0}, tray {1}. Log out and back in.")
+        .replace("{1}", tisvlay_protocol::VERSION)
+        .replace("{0}", theirs)
 }
 
 fn disabled(label: &str) -> MenuItem<TvTray> {
@@ -953,12 +1052,49 @@ mod tests {
             (c, tv("C", true, true, true)),
         ]);
         // Derived default is backlight, so the cycle visits a and c only.
-        tray.secondary_activate(0, 0);
-        assert_eq!(tray.scroll_tv, Some(a));
+        // With no TV picked the wheel drives a, so the first click
+        // already moves on from it.
+        assert_eq!(tray.effective_scroll_tv(), Some(a));
         tray.secondary_activate(0, 0);
         assert_eq!(tray.scroll_tv, Some(c));
         tray.secondary_activate(0, 0);
         assert_eq!(tray.scroll_tv, Some(a));
+        tray.secondary_activate(0, 0);
+        assert_eq!(tray.scroll_tv, Some(c));
+    }
+
+    /// The click moves on from the TV the wheel drives, which isn't the
+    /// TV last picked once that one is off and the wheel has fallen to
+    /// another.
+    #[test]
+    fn middle_click_moves_on_from_the_tv_the_wheel_fell_to() {
+        let (a, b, c) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let mut tray = tray_with(&[
+            (a, tv("A", true, true, true)),
+            (b, tv("B", true, true, true)),
+            (c, tv("C", true, true, true)),
+        ]);
+        tray.scroll_tv = Some(b);
+        tray.view.tvs.get_mut(&b).unwrap().is_on = false;
+        assert_eq!(tray.effective_scroll_tv(), Some(a));
+        tray.secondary_activate(0, 0);
+        assert_eq!(tray.scroll_tv, Some(c));
+        assert_eq!(tray.effective_scroll_tv(), Some(c));
+    }
+
+    /// With one TV to drive, the click has nowhere to move to and the
+    /// wheel stays on it.
+    #[test]
+    fn middle_click_with_one_capable_tv_stays_on_it() {
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut tray = tray_with(&[
+            (a, tv("A", true, true, false)),
+            (b, tv("B", true, true, true)),
+        ]);
+        tray.secondary_activate(0, 0);
+        assert_eq!(tray.scroll_tv, Some(b));
+        tray.secondary_activate(0, 0);
+        assert_eq!(tray.scroll_tv, Some(b));
     }
 
     #[test]
@@ -1026,6 +1162,7 @@ mod tests {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let pending = Arc::new(AtomicBool::new(false));
         let mut tray = TvTray::new(tx, Arc::clone(&pending));
+        tray.heard = true;
         let menu = tray.menu();
         assert!(matches!(
             menu.first(),
@@ -1143,13 +1280,35 @@ mod tests {
         assert!(!item.enabled);
     }
 
+    /// Until a view has been taken nothing is known of the daemon, and
+    /// the title, the tooltip and the menu say nothing of it, as the icon
+    /// doesn't. A daemon that is down is said to be once a view has found
+    /// it so.
+    #[test]
+    fn the_daemon_is_said_to_be_away_only_once_a_view_has_been_taken() {
+        let mut tray = tray_with(&[]);
+        assert_eq!(tray.title(), "TisVlay");
+        assert_eq!(tray.status(), ksni::Status::Passive);
+        assert_eq!(tray.tool_tip().description, "");
+        assert!(matches!(
+            tray.menu().first(),
+            Some(MenuItem::Standard(item)) if item.label == "Settings" && item.enabled
+        ));
+
+        tray.heard = true;
+        assert_eq!(tray.title(), "TisVlay [daemon offline]");
+        assert_eq!(tray.status(), ksni::Status::Active);
+        assert_eq!(tray.tool_tip().description, "Daemon unavailable");
+        let menu = tray.menu();
+        assert!(matches!(
+            menu.first(),
+            Some(MenuItem::Standard(item)) if item.label == "Daemon unavailable" && !item.enabled
+        ));
+        assert!(matches!(menu.get(1), Some(MenuItem::Separator)));
+    }
+
     #[test]
     fn status_title_and_tooltip_follow_the_view() {
-        let offline = tray_with(&[]);
-        assert_eq!(offline.title(), "TisVlay [daemon offline]");
-        assert_eq!(offline.status(), ksni::Status::Passive);
-        assert_eq!(offline.tool_tip().description, "Daemon not available");
-
         let (connected_id, down_id) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let mut connected = tv("Office", true, true, true);
         connected.volume = Some(42);
@@ -1173,6 +1332,16 @@ mod tests {
             tray.tool_tip().description,
             "Office:\n  volume 42 (muted)\n► backlight 50\nBedroom\n  off"
         );
+
+        // A TV reachable in standby is off like one that isn't reachable,
+        // whatever levels it last reported.
+        let mut standby = tv("Lounge", false, true, true);
+        standby.volume = Some(20);
+        standby.backlight = Some(50);
+        standby.automation = payload::Automation::Automated;
+        let mut tray = tray_with(&[(Uuid::from_u128(4), standby)]);
+        tray.view.daemon_alive = true;
+        assert_eq!(tray.tool_tip().description, "Lounge\n  off");
 
         // A TV known to be missing its adapter says so instead of "off".
         let waiting = TvView {
@@ -1282,9 +1451,50 @@ mod tests {
         if dir.path().join("tisvlay-paused.svg").exists() {
             assert_eq!(tray.icon_name(), "tisvlay-paused");
             assert_eq!(tray.icon_theme_path(), dir.path().to_string_lossy());
+        } else if dir.path().join("tisvlay-display.svg").exists() {
+            assert_eq!(tray.icon_name(), "tisvlay-display");
+            assert_eq!(tray.icon_theme_path(), dir.path().to_string_lossy());
         } else {
             assert_eq!(tray.icon_name(), themes);
         }
+    }
+
+    /// A state whose icon couldn't be made is shown by the display the
+    /// tray made alone, as no state is, and not by the theme's own: the
+    /// icon keeps its looks as that state comes and goes.
+    #[test]
+    fn a_state_whose_icon_wasnt_made_is_the_display_alone() {
+        const DISPLAY: &[u8] = br##"<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg"><rect width="32" height="16" fill="#888"/></svg>"##;
+        const GLYPH: &[u8] = br##"<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="m2 2v12h4v-12z" fill="#fcfcfc"/></svg>"##;
+        let dir = tempfile::tempdir().unwrap();
+        let (display, glyph) = (dir.path().join("display.svg"), dir.path().join("glyph.svg"));
+        std::fs::write(&display, DISPLAY).unwrap();
+        std::fs::write(&glyph, GLYPH).unwrap();
+        // The theme has the glyph for an automated TV and none for a
+        // paused one.
+        let icons = Icons::from(
+            &dir.path().join("made"),
+            Some(&display),
+            None,
+            |names, _| (names == Badge::Automated.glyph()).then(|| glyph.clone()),
+        );
+
+        let id = Uuid::from_u128(1);
+        let mut tray = tray_with(&[(
+            id,
+            automation_tv("Den", payload::Automation::Automated, false),
+        )]);
+        tray.view.daemon_alive = true;
+        tray.icons = icons;
+        assert_eq!(tray.icon_name(), "tisvlay-automated");
+
+        tray.view.tvs.get_mut(&id).unwrap().automation = payload::Automation::Paused;
+        assert_eq!(tray.badge(), Some(Badge::Paused));
+        assert_eq!(tray.icon_name(), "tisvlay-display");
+
+        tray.view.tvs.get_mut(&id).unwrap().automation = payload::Automation::Unmanaged;
+        assert_eq!(tray.badge(), None);
+        assert_eq!(tray.icon_name(), "tisvlay-display");
     }
 
     /// A TV's row takes its automation's glyph alone, the dimmed one when
@@ -1344,7 +1554,9 @@ mod tests {
             );
         }
         let id = Uuid::from_u128(1);
-        let mut tray = tray_with(&[(id, automation_tv("Den", Automation::Automated, false))]);
+        let mut on = automation_tv("Den", Automation::Automated, false);
+        on.is_on = true;
+        let mut tray = tray_with(&[(id, on)]);
         tray.view.daemon_alive = true;
         assert!(tray.tool_tip().description.starts_with("Den:"));
     }

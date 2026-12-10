@@ -7,7 +7,7 @@ High-level overview of every channel we ship through, why the build pipeline is 
 | Channel | Source of truth | Use case |
 |---|---|---|
 | **Nix flake / NixOS module** | [`nix/package.nix`](nix/package.nix), [`nix/module.nix`](nix/module.nix) | NixOS hosts, declarative service config. See [`nix/README.md`](nix/README.md) for the full deep-dive on the Nix derivation, hardening posture, VM test, and module options. |
-| **`.deb` / `.rpm` / `.pkg.tar.zst`** (this directory) | [`crates/tisvlay-cli/Cargo.toml`](../crates/tisvlay-cli/Cargo.toml) `[package.metadata.nfpm*]` + [`justfile`](../justfile) `package-*` recipes | Debian/Ubuntu, Fedora/RHEL, Arch Linux. One bundled package per format containing both binaries (`tisvlay` and `tisvlay-gui`) plus systemd units, the GUI desktop entry, and the CLI's shell completions. |
+| **`.deb` / `.rpm` / `.pkg.tar.zst`** (this directory) | [`crates/tisvlay-cli/Cargo.toml`](../crates/tisvlay-cli/Cargo.toml) `[package.metadata.nfpm*]` + [`justfile`](../justfile) `package-*` recipes | Debian/Ubuntu, Fedora/RHEL, Arch Linux. One bundled package per format containing both binaries (`tisvlay` and `tisvlay-gui`) plus systemd units, the GUI desktop entry, the CLI's shell completions, and the tray's translations. |
 | **Test container** | [`docker/Dockerfile`](docker/Dockerfile) | Reproducible Ubuntu environment for verifying the build matrix without touching CI, and for smoke-testing the resulting `.rpm`/`.deb` against a clean glibc target. |
 | **Dev-shell native build** | [`flake.nix`](../flake.nix) `devShells.default` | `cargo run` / `cargo test` / `just check` directly from the Nix dev shell. **Not** what produces shippable binaries — see "Build pipeline" below. |
 
@@ -191,7 +191,7 @@ release.yml
 - **Sigstore bundles as assets, not only attestations.** `gh attestation verify` looks attestations up through the GitHub API, so the verifier needs gh signed in; the bundles let anyone verify offline, they're locked in with the release, and they're what OpenSSF Scorecard's Signed-Releases check reads.
 - **The maintainer's approval to publish, not only a `v*` tag.** A second account has write access, and write access can push tags and publish releases, while the environments only check the tag's name. So `crates-io` and `cachix` need the maintainer's approval, and the tag ruleset limits `v*` tags to admins. release-plz's per-crate tags (`tisvlay-core-v…`) don't match `v*`.
 - **Not attested:** the Nix outputs (Cachix signs them, and Nix users verify with the cache key) and the `.crate` files (crates.io users don't check GitHub attestations, and trusted publishing already ties each publish to `release.yml`).
-- **The version bump runs locally.** `just release-bump` runs `release-plz update`, which picks the version from the conventional-commit history and writes the CHANGELOGs, and the result merges as a normal PR. The release-PR workflow (`release-plz.yml`) stays off: a PR opened with the workflow's own token doesn't trigger CI, so it could never pass the checks `main` requires. Turning it on means giving it a GitHub App token.
+- **The version bump runs locally.** `just release-bump` runs `release-plz update`, which picks the version from the conventional-commit history and writes the CHANGELOGs, and the result merges as a normal PR. The release-PR workflow (`release-plz.yml`) runs only when started by hand (`workflow_dispatch` is its one trigger): a PR opened with the workflow's own token doesn't trigger CI, so it could never pass the checks `main` requires. It is kept for when it has a GitHub App token, which is what running it on pushes to `main` takes.
 
 ### Release checklist
 
@@ -212,6 +212,16 @@ The `tisvlay` CLI ships tab-completion for bash, zsh, and fish, present after in
 - **Zero-config caveats.** Bash needs the `bash-completion` loader present — the `.deb`/`.rpm` `recommends` it (apt installs Recommends by default; Arch/minimal/container images may not, and it is not a hard dep). Zsh needs `compinit` run (normal for interactive zsh). Fish autoloads with nothing extra. On NixOS the shell's own completion must be enabled (`programs.bash.completion.enable`, `programs.zsh.enable`, `programs.fish.enable`).
 - **Manual install** on an unsupported distro: `COMPLETE=bash tisvlay > ~/.local/share/bash-completion/completions/tisvlay` (and the zsh/fish analogs). The `<TAB>` callback resolves a bare `tisvlay` on `$PATH`.
 - **Live-value scope.** Completing TV/profile UUIDs and vendor ids queries the daemon per `<TAB>`, bounded by a short timeout and empty on failure so a downed daemon never hangs the prompt. Because the completer runs before the CLI parses argv, it can't see `--socket`/`--site`/`--user-socket` and always targets the default sockets + the `main` site (see [docs/ideas/completion-followups.md](../docs/ideas/completion-followups.md) for lifting that).
+
+## Translations
+
+The tray reads its catalogs from `share/locale` under its binary's prefix ([docs/i18n.md § The tray's domain](../docs/i18n.md#the-trays-domain)), so each package installs them there. The prefix is the binary's own at run time, where the common alternative is a `LOCALEDIR` set at build time, which every packager would have to know to set.
+
+- **nfpm.** `just i18n-compile` (a prerequisite of every `package-*`) compiles each of the tray's `.po` files under `target/`, and the `contents` entry ships that directory as a tree at `/usr/share/locale`. With no language in the tree the package carries the empty directory.
+- **Nix.** `postInstall` runs the same loop into `$out/share/locale`, as it regenerates the shell completions: the sandbox has no `just`.
+- **A catalog that fails `msgfmt --check` fails the build** in both. The check for a translation that drops a `{0}` placeholder needs a gettext that knows Rust's format strings (the dev shell's and nixpkgs' do; an older one compiles the catalog without it).
+- **Nothing checks the installed catalogs yet.** `package-test` and the VM test have no file to look for until a language lands; add one to each then, with a look at the tray started by its user unit in that language ([docs/ideas/translation-followups.md](../docs/ideas/translation-followups.md)).
+- **The window's catalogs aren't packaged**: it doesn't read installed ones yet ([docs/i18n.md § Workflow](../docs/i18n.md#workflow)).
 
 ## The TV acting on the PC
 
@@ -242,6 +252,7 @@ Auto-enrolling "the user" at install time is an industry-wide refusal, not an ov
 `crates/tisvlay-daemon/src/acl.rs` writes the `system.posix_acl_access` xattr directly — no libacl dependency. A plain access ACL is a small stable blob, and *removing* the xattr reverts a file to its mode bits, which is exactly what keeps grants revocable on a runtime dir that `RuntimeDirectoryPreserve=restart` carries across daemon restarts. Load-bearing semantics, each learned the hard way:
 
 - **Apply after the `0660` chmod, never chmod after.** A chmod recomputes the ACL mask and would clamp every named entry.
+- **The directory's greeter grant comes first, the socket's at bind.** The greeter's idle client retries a socket that isn't there, and gives up for the whole login screen on one it is denied (its unit restarts on failure only, and a greeter the daemon doesn't admit must not loop). So a daemon that is still starting must never read as a denial: the greeter groups go on the runtime directory first thing, before the daemon does anything slow, and on the socket right after its chmod. Seat users a previous run left on the preserved directory keep their entries through that first pass; the pass at bind grounds socket and directory on an empty seat, and the seat watch fills it in. What is left is the instant between the bind and the chmod, and on a first boot the moment between the service manager creating the directory and the daemon's first lines.
 - **ACL evaluation is first-match-by-class** (owner → named users → owning + named groups → other), *not* a union: a named entry decides its principal alone. Every named entry therefore carries the full class permission (`rw` on the socket, `r-x` on the dir) — anything narrower would *subtract* access from a user who is also a group member. The mask carries the same permission so the owning `tisvlay` group keeps effective access.
 - **Mode and ACL are two views of one state**: setting the ACL rewrites the file's mode bits, and the desired blob is derived from a fresh `stat` — never assumed.
 - **Writes are compare-before-write**: reconcile reads the stored xattr and rewrites only on drift, so the seat watch can re-ground on a timer (every 5 minutes, wall-clock — property events can't reset it) to repair a failed or externally-clobbered write without churn or log spam.
@@ -260,7 +271,7 @@ Auto-enrolling "the user" at install time is an industry-wide refusal, not an ov
 
 ### Maintainer-script lifecycle
 
-One shared script pair (nfpm embeds [`scripts/postinstall.sh`](scripts/postinstall.sh) / [`scripts/preremove.sh`](scripts/preremove.sh) into all three formats), but the managers pass **three different `$1` conventions**:
+One shared script pair (nfpm embeds [`scripts/postinstall.sh`](scripts/postinstall.sh) / [`scripts/preremove.sh`](scripts/preremove.sh) into all three formats, and the postinstall a second time into the Arch package as its `post_upgrade`, through `archlinux.scripts.postupgrade`: pacman runs that on an upgrade, not `post_install`), but the managers pass **three different `$1` conventions**:
 
 | Manager | remove-time script | upgrade indicator |
 |---|---|---|
@@ -304,7 +315,7 @@ The build host produces the package, but only the target distro proves it instal
 
 ### Installing each package in a clean container
 
-`just package-test` builds the three packages and installs each with its distribution's own package manager in a container that has never seen the build: the `.deb` in Debian 13 and Ubuntu 24.04 (the oldest glibc the baseline covers), the `.rpm` in Fedora, the Arch package in Arch. Each is then asked that the command and the window run and say their release, that the command completes its own words, and that every file the package ships is in place. It needs docker. The containers have no systemd, so the units are checked for being there, not for starting.
+`just package-test` builds the three packages and installs each with its distribution's own package manager in a container that has never seen the build: the `.deb` in Debian 13 and Ubuntu 24.04 (the oldest glibc the baseline covers), the `.rpm` in Fedora, the Arch package in Arch. Each is then asked that the command and the window run and say their release, that the command completes its own words, and that every file the package ships is in place. The Arch package is first installed a second time, an upgrade to pacman, which must run the postinstall script again. It needs docker. The containers have no systemd, so the units are checked for being there, not for starting.
 
 ### Quick local smoke test (Docker / Podman)
 

@@ -19,8 +19,10 @@ use tisvlay_protocol::caller::{Caller, RpcError};
 use tisvlay_protocol::endpoint::{Unary, manager, user_profile, user_stream};
 use tisvlay_protocol::error::ErrorCode;
 use tisvlay_protocol::{bootstrap, keys, rpc};
+use tisvlay_runtime::wayland::{IdleNotification, IdleTransition};
 use tisvlay_session::sunshine::{Observation, StaticProbe};
 use tisvlay_session::{SessionEvent, SessionOptions, SessionStack, StreamReport};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 use zenoh::Session;
 use zenoh::handlers::FifoChannelHandler;
@@ -37,7 +39,8 @@ struct Rig {
     system_socket: PathBuf,
     /// Held for the test: dropping the daemon's stack withdraws its
     /// liveliness token, and the session follows the daemon's lifetime.
-    _daemon: tisvlay_daemon::Stack,
+    /// `None` only inside [`restart_daemon`].
+    daemon: Option<tisvlay_daemon::Stack>,
     stack: SessionStack,
     /// Client on the system socket — TV state and rpcs.
     client: Session,
@@ -58,24 +61,33 @@ async fn rig() -> Rig {
 }
 
 async fn rig_with_store(store: Option<&Path>) -> Rig {
+    rig_dialing(store, Path::to_path_buf).await
+}
+
+/// A rig whose session reaches the daemon through a relay the test can
+/// cut. The rig's own clients dial the daemon directly, so they keep
+/// watching and driving it while the session can't.
+async fn relayed_rig() -> (Rig, tisvlay_test::Relay) {
+    let mut relay = None;
+    let rig = rig_dialing(None, |system_socket| {
+        let front = system_socket.with_file_name("relay.sock");
+        relay = Some(tisvlay_test::Relay::start(&front, system_socket));
+        front
+    })
+    .await;
+    (rig, relay.expect("the rig asks where its session dials"))
+}
+
+/// [`rig_with_store`], with the session dialing the path `dial` gives for
+/// the daemon's socket.
+async fn rig_dialing(store: Option<&Path>, dial: impl FnOnce(&Path) -> PathBuf) -> Rig {
     let dir = tisvlay_test::socket_tempdir();
     let system_socket = dir.path().join("sys.sock");
     let user_socket = dir.path().join("user.sock");
-    let (connector, discovery, handle) = new_test_parts();
-    let daemon = tisvlay_daemon::serve(
-        &system_socket,
-        "t",
-        vec![
-            tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
-                .with_discovery(Arc::new(discovery)),
-        ],
-        None,
-    )
-    .await
-    .unwrap();
+    let (daemon, handle) = boot_daemon(&system_socket, None).await;
     let sunshine = StaticProbe::absent();
     let stack = tisvlay_session::serve(SessionOptions {
-        system_socket: system_socket.clone(),
+        system_socket: dial(&system_socket),
         user_socket: user_socket.clone(),
         site: "t".into(),
         store: store.map(Path::to_path_buf),
@@ -92,7 +104,7 @@ async fn rig_with_store(store: Option<&Path>) -> Rig {
     Rig {
         _dir: dir,
         system_socket,
-        _daemon: daemon,
+        daemon: Some(daemon),
         stack,
         caller: Caller::new(client.clone(), "t"),
         user_caller: Caller::new(user.clone(), "t"),
@@ -102,6 +114,46 @@ async fn rig_with_store(store: Option<&Path>) -> Rig {
         mock: handle,
         sunshine,
     }
+}
+
+/// A daemon with the mock backend on `socket`. With `dark`, the TV at that
+/// address reports its screen off from its first connection, as one an
+/// earlier daemon left blanked.
+async fn boot_daemon(
+    socket: &Path,
+    dark: Option<&str>,
+) -> (tisvlay_daemon::Stack, tisvlay_mock::MockHandle) {
+    let (connector, discovery, handle) = new_test_parts();
+    if let Some(address) = dark {
+        handle.set_initial_power_state_override(address, tisvlay_core::PowerState::ScreenOff);
+    }
+    let daemon = tisvlay_daemon::serve(
+        socket,
+        "t",
+        vec![
+            tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                .with_discovery(Arc::new(discovery)),
+        ],
+        None,
+    )
+    .await
+    .unwrap();
+    (daemon, handle)
+}
+
+/// Restart the rig's daemon under its session: the old one stops, and a
+/// new one, knowing no TV, binds the same socket. The rig's system client
+/// and mock are the new daemon's; `dark` is [`boot_daemon`]'s.
+async fn restart_daemon(rig: &mut Rig, dark: Option<&str>) {
+    let old = rig.daemon.take().expect("the rig holds a daemon");
+    old.daemon.close().await.unwrap();
+    let (daemon, handle) = boot_daemon(&rig.system_socket, dark).await;
+    rig.daemon = Some(daemon);
+    rig.mock = handle;
+    rig.client = zenoh::open(bootstrap::client_config(&rig.system_socket).unwrap())
+        .await
+        .unwrap();
+    rig.caller = Caller::new(rig.client.clone(), "t");
 }
 
 async fn history_sub(session: &Session, key: String) -> Sub {
@@ -213,6 +265,20 @@ async fn wait_all_tv_state<const N: usize>(
 /// absorbs the session core's fleet-mirror hydration lag (dispatch is
 /// idempotent).
 async fn drive_until(rig: &Rig, sub: &Sub, event: SessionEvent, id: Uuid, want: &str) {
+    drive_all_until(rig, sub, event, [id], want).await;
+}
+
+/// [`drive_until`] for several TVs: every one has reached `want` once, in
+/// a single drain, so one TV's sample can't be consumed while waiting on
+/// another.
+async fn drive_all_until<const N: usize>(
+    rig: &Rig,
+    sub: &Sub,
+    event: SessionEvent,
+    ids: [Uuid; N],
+    want: &str,
+) {
+    let mut pending: Vec<Uuid> = ids.into();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         assert!(rig.stack.client.send(event), "session core gone");
@@ -221,10 +287,13 @@ async fn drive_until(rig: &Rig, sub: &Sub, event: SessionEvent, id: Uuid, want: 
             let recv = tokio::time::timeout_at(step, sub.recv_async()).await;
             match recv {
                 Ok(Ok(sample)) => {
-                    if keys::parse_tv_path(&rig.site, sample.key_expr().as_str())
-                        .is_some_and(|(tv, p)| tv == id && p == "state/power")
+                    if let Some((tv, "state/power")) =
+                        keys::parse_tv_path(&rig.site, sample.key_expr().as_str())
                         && payload_json(&sample)["state"] == want
                     {
+                        pending.retain(|id| *id != tv);
+                    }
+                    if pending.is_empty() {
                         return;
                     }
                 }
@@ -576,6 +645,7 @@ async fn screen_drift_while_idle_reasserts_after_grace() {
     let rig = rig().await;
     let tv = add_tv(&rig, "Den", "mock://drift").await;
     let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    let tap = history_sub(&rig.client, keys::session_event(&rig.site, "*")).await;
     wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
         v["connected"] == true
     })
@@ -608,19 +678,17 @@ async fn screen_drift_while_idle_reasserts_after_grace() {
         .store(true, std::sync::atomic::Ordering::SeqCst);
     drive_until(&rig, &sub, SessionEvent::IdleTimeout, tv, "screenoff").await;
 
-    // The couch press: the panel lights itself, no desktop activity.
-    rig.mock
-        .inject_power_state("mock://drift", tisvlay_core::PowerState::Active);
-    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
-        v["state"] == "active"
-    })
-    .await;
-
-    // One grace period later the idle action re-asserts and the panel
-    // goes dark again — with no further session event.
-    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
-        v["state"] == "screenoff"
-    })
+    // The couch press: the panel lights itself, no desktop activity. One
+    // grace period later the idle action re-asserts and the panel goes
+    // dark again, with no further session event.
+    lit_panel_reblanks_after_the_grace(
+        &rig,
+        &sub,
+        &tap,
+        tv,
+        "mock://drift",
+        Duration::from_secs(1),
+    )
     .await;
 }
 
@@ -653,6 +721,61 @@ async fn lock_watcher_seed_reads_a_preexisting_lock() {
         assert!(
             tokio::time::Instant::now() < deadline,
             "LockedHint seed never landed"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A watcher that starts before its user has a seat session (a seatless
+/// login, a run over SSH) waits for one, however many other sessions end
+/// meanwhile. Their removals are read as they come: left unread they fill
+/// the stream's queue, the bus connection stops reading, and the
+/// `SessionNew` behind them never arrives.
+#[tokio::test(flavor = "multi_thread")]
+async fn lock_watcher_waiting_for_a_session_outlasts_other_sessions_ending() {
+    let bus = tisvlay_test::PrivateBus::isolated();
+    let service_conn = bus.connect().await.expect("private bus service conn");
+    let fake = tisvlay_test::fake_logind::FakeLogind::register(&service_conn)
+        .await
+        .expect("fake logind");
+    fake.start_logged_out().await;
+    // Locked by the time it logs in, so the watcher's seed shows it attached.
+    fake.set_locked(true).await.unwrap();
+
+    let rig = rig().await;
+    let watcher_conn = bus.connect().await.expect("watcher conn");
+    let client = rig.stack.client.clone();
+    let is_locked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let locked = is_locked.clone();
+    let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    tokio::spawn(async move {
+        let _ = tisvlay_session::watch_lock(watcher_conn, client, locked, active).await;
+    });
+
+    // The watcher lists the sessions once both its subscriptions are in
+    // place, so every signal from here on reaches it.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while fake.list_sessions_calls().await == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the watcher never listed the sessions"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Several times what a signal stream queues.
+    for n in 0..300 {
+        fake.emit_other_session_removed(&format!("c{n}"))
+            .await
+            .unwrap();
+    }
+    fake.log_in().await.unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !is_locked.load(std::sync::atomic::Ordering::SeqCst) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the session's login never reached the watcher"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -1541,6 +1664,382 @@ async fn unarmed_screencast_publishes_but_fires_no_connect_action() {
     }
 }
 
+/// A stream's edges belong to the TVs it arms. A capture arms the TV whose
+/// profile opts in and not the one beside it, so the start and end
+/// actions, and the local return after the end, go to the first alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn stream_edges_reach_only_the_tvs_the_stream_arms() {
+    use tisvlay_protocol::payload::StreamSourceKind;
+
+    let screencast = |active: bool| StreamReport {
+        kind: StreamSourceKind::Screencast,
+        detail: "1 node (running)".into(),
+        active,
+        provisional: false,
+    };
+
+    let rig = rig().await;
+    let den = add_tv(&rig, "Den", "mock://edges-den").await;
+    let desk = add_tv(&rig, "Desk", "mock://edges-desk").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_all_tv_state(&sub, &rig.site, [den, desk], "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+
+    // Capture arms the den only. Its three actions alternate, so each
+    // lands as a change; the desk's are all blanks, so any that reached
+    // it would show.
+    create_and_assign(
+        &rig,
+        den,
+        json!({
+            "name": "Capture arms",
+            "screencast_arms": true,
+            "on_stream_start": "screen_off",
+            "on_stream_end": "screen_on",
+            "on_local_return": "screen_off",
+        }),
+    )
+    .await;
+    create_and_assign(
+        &rig,
+        desk,
+        json!({
+            "name": "Capture ignored",
+            "on_stream_start": "screen_off",
+            "on_stream_end": "screen_off",
+            "on_local_return": "screen_off",
+        }),
+    )
+    .await;
+    // One lock and unlock, which go to every TV, so the session is known to
+    // hold both before the stream starts.
+    drive_all_until(&rig, &sub, SessionEvent::Lock, [den, desk], "screenoff").await;
+    drive_all_until(&rig, &sub, SessionEvent::Unlock, [den, desk], "active").await;
+
+    let power = |sample: &Sample, id: Uuid, state: &str| {
+        keys::parse_tv_path(&rig.site, sample.key_expr().as_str())
+            .is_some_and(|(tv, path)| tv == id && path == "state/power")
+            && payload_json(sample)["state"] == state
+    };
+    let desk_stayed_lit = |seen: &[Sample], edge: &str| {
+        assert!(
+            !seen.iter().any(|s| power(s, desk, "screenoff")),
+            "{edge} reached a TV the stream never armed"
+        );
+    };
+
+    assert!(rig.stack.stream.report(screencast(true)), "core gone");
+    let seen = recv_until(&sub, |s| power(s, den, "screenoff")).await;
+    desk_stayed_lit(&seen, "the stream start");
+
+    assert!(rig.stack.stream.report(screencast(false)), "core gone");
+    let seen = recv_until(&sub, |s| power(s, den, "active")).await;
+    desk_stayed_lit(&seen, "the stream end");
+
+    // The end armed the return watch before its actions went out.
+    assert!(
+        rig.stack
+            .local_return_armed
+            .load(std::sync::atomic::Ordering::SeqCst),
+        "the stream end arms the return watch"
+    );
+    assert!(
+        rig.stack.client.send(SessionEvent::LocalReturn),
+        "core gone"
+    );
+    let seen = recv_until(&sub, |s| power(s, den, "screenoff")).await;
+    desk_stayed_lit(&seen, "the local return");
+    // Each edge's actions go out together, so one quiet stretch after the
+    // last covers a late blank from any of them.
+    assert_no_sample(&sub, Duration::from_millis(800), |s| {
+        power(s, desk, "screenoff")
+    })
+    .await;
+}
+
+/// A TV armed while a stream is live starts its stream then: a profile
+/// edit that makes the running capture arm the desk runs the desk's
+/// `on_stream_start` with no new report from a detector, and the capture
+/// ending later runs the end for both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tv_armed_mid_stream_gets_its_stream_start() {
+    use tisvlay_protocol::payload::StreamSourceKind;
+
+    let screencast = |active: bool| StreamReport {
+        kind: StreamSourceKind::Screencast,
+        detail: "1 node (running)".into(),
+        active,
+        provisional: false,
+    };
+
+    let rig = rig().await;
+    let den = add_tv(&rig, "Den", "mock://late-den").await;
+    let desk = add_tv(&rig, "Desk", "mock://late-desk").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_all_tv_state(&sub, &rig.site, [den, desk], "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    let capture_arms = json!({
+        "name": "Capture arms",
+        "screencast_arms": true,
+        "on_stream_start": "screen_off",
+        "on_stream_end": "screen_on",
+    });
+    create_and_assign(&rig, den, capture_arms.clone()).await;
+    // One lock and unlock, which go to every TV, so the session is known to
+    // hold both before the stream starts.
+    drive_all_until(&rig, &sub, SessionEvent::Lock, [den, desk], "screenoff").await;
+    drive_all_until(&rig, &sub, SessionEvent::Unlock, [den, desk], "active").await;
+
+    let power = |sample: &Sample, id: Uuid, state: &str| {
+        keys::parse_tv_path(&rig.site, sample.key_expr().as_str())
+            .is_some_and(|(tv, path)| tv == id && path == "state/power")
+            && payload_json(sample)["state"] == state
+    };
+
+    // The capture arms the den alone.
+    assert!(rig.stack.stream.report(screencast(true)), "core gone");
+    let seen = recv_until(&sub, |s| power(s, den, "screenoff")).await;
+    assert!(
+        !seen.iter().any(|s| power(s, desk, "screenoff")),
+        "the capture doesn't arm the desk yet"
+    );
+
+    // The desk's profile now lets the same capture arm it.
+    let mut desk_arms = capture_arms;
+    desk_arms["name"] = json!("Capture arms the desk");
+    create_and_assign(&rig, desk, desk_arms).await;
+    let seen = recv_until(&sub, |s| power(s, desk, "screenoff")).await;
+    assert!(
+        !seen.iter().any(|s| power(s, den, "active")),
+        "the den's stream goes on"
+    );
+
+    // The capture ends for both.
+    assert!(rig.stack.stream.report(screencast(false)), "core gone");
+    let mut pending = vec![den, desk];
+    recv_until(&sub, |s| {
+        pending.retain(|tv| !power(s, *tv, "active"));
+        pending.is_empty()
+    })
+    .await;
+}
+
+/// A TV disarmed while the stream goes on ends its stream then: a profile
+/// edit that stops the running capture arming it runs its `on_stream_end`
+/// with no report from a detector. Nobody went away, so no local return
+/// is owed, and the capture ending later is nothing to the TV.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tv_disarmed_mid_stream_gets_its_stream_end() {
+    use tisvlay_protocol::payload::StreamSourceKind;
+
+    let screencast = |active: bool| StreamReport {
+        kind: StreamSourceKind::Screencast,
+        detail: "1 node (running)".into(),
+        active,
+        provisional: false,
+    };
+
+    let rig = rig().await;
+    let tv = add_tv(&rig, "Den", "mock://early-end").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    // The three actions alternate, so each lands as a change.
+    let mut profile = json!({
+        "name": "Capture arms",
+        "screencast_arms": true,
+        "on_stream_start": "screen_off",
+        "on_stream_end": "screen_on",
+        "on_local_return": "screen_off",
+    });
+    create_and_assign(&rig, tv, profile.clone()).await;
+    drive_until(&rig, &sub, SessionEvent::Lock, tv, "screenoff").await;
+    drive_until(&rig, &sub, SessionEvent::Unlock, tv, "active").await;
+
+    let power = |sample: &Sample, state: &str| {
+        keys::parse_tv_path(&rig.site, sample.key_expr().as_str())
+            .is_some_and(|(id, path)| id == tv && path == "state/power")
+            && payload_json(sample)["state"] == state
+    };
+    let return_owed = || {
+        rig.stack
+            .local_return_armed
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+
+    assert!(rig.stack.stream.report(screencast(true)), "core gone");
+    recv_until(&sub, |s| power(s, "screenoff")).await;
+
+    // The same profile without capture arming: the TV leaves the stream.
+    profile["name"] = json!("Capture ignored");
+    profile["screencast_arms"] = json!(false);
+    create_and_assign(&rig, tv, profile).await;
+    recv_until(&sub, |s| power(s, "active")).await;
+    assert!(!return_owed(), "an end by a profile edit owes no return");
+
+    // The capture ending is no second end, and leaves no return to run.
+    let fact = history_sub(&rig.user, keys::user_stream_state(&rig.site)).await;
+    assert!(rig.stack.stream.report(screencast(false)), "core gone");
+    recv_until(&fact, |s| payload_json(s)["sources"] == json!([])).await;
+    assert!(!return_owed(), "the capture ending is not this TV's end");
+    assert!(
+        rig.stack.client.send(SessionEvent::LocalReturn),
+        "core gone"
+    );
+    assert_no_sample(&sub, Duration::from_millis(500), |s| power(s, "screenoff")).await;
+}
+
+/// A stream that is live before the session knows any TV starts for a TV
+/// when the fleet brings it: the TV gets its `on_stream_start` (the
+/// stock blank) with no new report from a detector, and the stream
+/// ending later is its end, which owes it the local return.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_live_before_any_tv_starts_for_a_tv_learned_later() {
+    let rig = rig().await;
+    let fact = history_sub(&rig.user, keys::user_stream_state(&rig.site)).await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+
+    assert!(
+        rig.stack
+            .stream
+            .report(StreamReport::manual("manual", true)),
+        "core gone"
+    );
+    recv_until(&fact, |s| {
+        let v = payload_json(s);
+        v["sources"].as_array().is_some_and(|s| !s.is_empty()) && v["armed"] == json!([])
+    })
+    .await;
+
+    let tv = add_tv(&rig, "Den", "mock://cold-start").await;
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+
+    assert!(
+        rig.stack
+            .stream
+            .report(StreamReport::manual("manual", false)),
+        "core gone"
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !rig
+        .stack
+        .local_return_armed
+        .load(std::sync::atomic::Ordering::SeqCst)
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the stream's end never reached the TV it started for"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A daemon restart in the middle of a stream is no edge of a TV's own.
+/// The fleet empties and fills again, the TV comes back still armed and
+/// gets no second `on_stream_start`, and when the stream's sources end it
+/// gets the `on_stream_end` its one start is owed, and the local return.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_restart_mid_stream_starts_no_tv_again() {
+    const ADDRESS: &str = "mock://restart-mid-stream";
+    let mut rig = rig().await;
+    let tv = add_tv(&rig, "Den", ADDRESS).await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    // The start and the end alternate, and the lock and unlock reach an
+    // armed TV, so the test can tell when the session knows the TV again.
+    create_and_assign(
+        &rig,
+        tv,
+        json!({
+            "name": "Stream",
+            "on_stream_start": "screen_off",
+            "on_stream_end": "screen_on",
+            "on_session_lock": { "action": "screen_off", "while_streaming": true },
+            "on_session_unlock": { "action": "screen_on", "while_streaming": true },
+        }),
+    )
+    .await;
+    drive_until(&rig, &sub, SessionEvent::Lock, tv, "screenoff").await;
+    drive_until(&rig, &sub, SessionEvent::Unlock, tv, "active").await;
+    assert!(
+        rig.stack
+            .stream
+            .report(StreamReport::manual("manual", true)),
+        "core gone"
+    );
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+    drop(sub);
+
+    // The daemon restarts, and its TV, dark as the start left it, is
+    // paired again under the same id, as a stored TV would be.
+    restart_daemon(&mut rig, Some(ADDRESS)).await;
+    let taps = history_sub(&rig.client, keys::session_event(&rig.site, "*")).await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    let request = rpc::AddTv {
+        id: Some(tv),
+        name: "Den".into(),
+        vendor: "mock".into(),
+        managed: true,
+        config: serde_json::from_value(json!({ "address": ADDRESS })).unwrap(),
+    };
+    call::<manager::AddTv>(&rig.caller, &(), &request)
+        .await
+        .expect("add-tv ok");
+
+    // An unlock and a lock land once the session lists the TV as eligible
+    // again, which is when a second start would have gone out.
+    drive_until(&rig, &sub, SessionEvent::Unlock, tv, "active").await;
+    drive_until(&rig, &sub, SessionEvent::Lock, tv, "screenoff").await;
+    let mut locks = 0;
+    while let Ok(Ok(tap)) =
+        tokio::time::timeout(Duration::from_millis(300), taps.recv_async()).await
+    {
+        let key = tap.key_expr().as_str().to_owned();
+        assert_ne!(
+            key,
+            keys::session_event(&rig.site, "stream_start"),
+            "the restart started the TV's stream a second time"
+        );
+        assert_ne!(key, keys::session_event(&rig.site, "stream_end"));
+        locks += usize::from(key == keys::session_event(&rig.site, "lock"));
+    }
+    assert!(locks > 0, "the session's taps reach the new daemon");
+
+    // The stream ends: the TV gets the end of the start it was sent before
+    // the restart, and is owed the return.
+    assert!(
+        rig.stack
+            .stream
+            .report(StreamReport::manual("manual", false)),
+        "core gone"
+    );
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "active"
+    })
+    .await;
+    assert!(
+        rig.stack
+            .local_return_armed
+            .load(std::sync::atomic::Ordering::SeqCst),
+        "an end the sources brought owes the return"
+    );
+}
+
 /// A `Portal`-kind report (the shape the portal monitor produces for an
 /// allow-listed streaming app) is attributed, so it arms the TV with no
 /// `screencast_arms` opt-in — unlike the unattributed screencast
@@ -1859,7 +2358,7 @@ async fn the_locker_locks_the_seat_session() {
     let fake = tisvlay_test::fake_logind::FakeLogind::register(&service_conn)
         .await
         .expect("fake logind");
-    let (requests, rx) = tokio::sync::mpsc::unbounded_channel();
+    let (requests, rx) = mpsc::unbounded_channel();
     let locker_conn = bus.connect().await.expect("locker conn");
     tokio::spawn(tisvlay_session::run_locker(locker_conn, rx));
 
@@ -2238,4 +2737,336 @@ async fn a_backgrounded_sessions_idle_window_reblanks_nothing() {
             && payload_json(s)["state"] == "screenoff"
     })
     .await;
+}
+
+/// Wait until the daemon holds nothing for the idle timeouts' screen-offs:
+/// no idle timeout has reached the core for a whole window, which the
+/// daemon's check of the last blank fits in. Each timeout on the way
+/// starts the window over, one a re-drive sent late included.
+async fn idle_blanks_settled(rig: &Rig, tap: &Sub) {
+    const WINDOW: Duration = Duration::from_millis(800);
+    let idle_key = keys::session_event(&rig.site, "idle");
+    let mut quiet_until = tokio::time::Instant::now() + WINDOW;
+    while let Ok(Ok(sample)) = tokio::time::timeout_at(quiet_until, tap.recv_async()).await {
+        if sample.key_expr().as_str() == idle_key {
+            quiet_until = tokio::time::Instant::now() + WINDOW;
+        }
+    }
+}
+
+/// The panel at `address` lights itself on an idle desk, with no desktop
+/// activity, and goes dark again once `grace` has run. The daemon has
+/// settled first, so a blank of its own (the retry of a screen-off it was
+/// still checking) can't stand in for the session's re-assert, and the
+/// blank may not come sooner than the grace, as such a retry would.
+async fn lit_panel_reblanks_after_the_grace(
+    rig: &Rig,
+    sub: &Sub,
+    tap: &Sub,
+    tv: Uuid,
+    address: &str,
+    grace: Duration,
+) {
+    idle_blanks_settled(rig, tap).await;
+    let lit_at = tokio::time::Instant::now();
+    rig.mock
+        .inject_power_state(address, tisvlay_core::PowerState::Active);
+    wait_tv_state(sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "active"
+    })
+    .await;
+    wait_tv_state(sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+    assert!(
+        lit_at.elapsed() >= grace,
+        "the panel went dark {:?} after it lit, inside the grace: not the session's re-assert",
+        lit_at.elapsed()
+    );
+}
+
+/// Wait until the session resolves its idle timeouts to `want`. They are
+/// the minimums over the eligible TVs the session knows, so they also say
+/// what its fleet holds: zeros once it has no eligible TV.
+async fn wait_idle_timeouts(rig: &Rig, want: (u64, u64)) {
+    let mut watch = rig.stack.idle_timeouts.clone();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while *watch.borrow_and_update() != want {
+            watch.changed().await.expect("watch closed");
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("idle timeouts never resolved to {want:?}"));
+}
+
+/// The session loses its daemon while the desk is idle and finds the TV
+/// lit when the link is back. Its fleet starts over, so the TV's first
+/// sighting may already be lit, whatever order its keys replay in: that
+/// is a panel found lit while idle, and it goes dark after the grace.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tv_first_seen_lit_while_idle_is_reblanked() {
+    let (rig, relay) = relayed_rig().await;
+    let tv = add_tv(&rig, "Den", "mock://refound").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    create_and_assign(
+        &rig,
+        tv,
+        json!({ "name": "Refound", "locked_idle_timeout_seconds": 1 }),
+    )
+    .await;
+    rig.stack
+        .is_locked
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    drive_until(&rig, &sub, SessionEvent::IdleTimeout, tv, "screenoff").await;
+
+    // Let the daemon finish checking the idle action's own screen-off, so
+    // what follows is a panel lit afterwards and not a blank that didn't
+    // land, which the daemon would repeat by itself.
+    tokio::time::sleep(Duration::from_millis(800)).await;
+
+    // The session's link drops and it forgets the fleet; the daemon and
+    // its TV carry on, and someone lights the panel.
+    relay.cut();
+    wait_idle_timeouts(&rig, (0, 0)).await;
+    rig.mock
+        .inject_power_state("mock://refound", tisvlay_core::PowerState::Active);
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "active"
+    })
+    .await;
+
+    relay.restore();
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+}
+
+/// A TV on another input is left alone when the desk idles, lit. Switched
+/// to the PC's input while the idle action still holds, it is a panel
+/// lighting up for the session: it goes dark after the grace.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lit_tv_that_becomes_eligible_while_idle_is_blanked() {
+    use tisvlay_protocol::endpoint::{profile, tv as tv_rpc};
+
+    let rig = rig().await;
+    let tv = add_tv(&rig, "Den", "mock://eligible-late").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    create_and_assign(
+        &rig,
+        tv,
+        json!({ "name": "Eligible late", "locked_idle_timeout_seconds": 1 }),
+    )
+    .await;
+    wait_idle_timeouts(&rig, (1, 0)).await;
+
+    // The mock sits on HDMI_1; automating only on the primary, HDMI_2,
+    // gates automation off, and the session's timeouts say it saw that.
+    let system = call::<profile::Create>(
+        &rig.caller,
+        &(),
+        &body(json!({ "body": { "name": "Gated", "automate_when": "on_primary" } })),
+    )
+    .await
+    .expect("create ok")
+    .id;
+    call::<tv_rpc::SetSystemProfile>(&rig.caller, &tv, &body(json!({ "profile": system })))
+        .await
+        .expect("assign ok");
+    call::<tv_rpc::SetPrimaryInput>(&rig.caller, &tv, &body(json!({ "input": "HDMI_2" })))
+        .await
+        .expect("primary ok");
+    wait_idle_timeouts(&rig, (0, 0)).await;
+
+    // The desk idles, locked: nothing goes to the gated TV, which stays lit.
+    rig.stack
+        .is_locked
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let tap = history_sub(&rig.client, keys::session_event(&rig.site, "*")).await;
+    drive_tap(&rig, &tap, SessionEvent::IdleTimeout, "idle").await;
+
+    call::<tv_rpc::SwitchInput>(&rig.caller, &tv, &body(json!({ "input": "HDMI_2" })))
+        .await
+        .expect("switch ok");
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+}
+
+/// One watch the idle adapter attached on the fake transport: what it
+/// registered, and the channel its transitions arrive on.
+struct FakeWatch {
+    notifications: Vec<IdleNotification>,
+    transitions: mpsc::UnboundedSender<(u32, IdleTransition)>,
+}
+
+impl FakeWatch {
+    /// Report the rule registered at `timeout_ms` as idle.
+    fn idle(&self, timeout_ms: u32) {
+        let rule = self
+            .notifications
+            .iter()
+            .find(|n| n.timeout_ms == timeout_ms)
+            .expect("no rule registered at that timeout");
+        // A send to a watch the adapter has replaced is a compositor event
+        // for a destroyed notification: it goes nowhere.
+        let _ = self.transitions.send((rule.tag, IdleTransition::Idled));
+    }
+}
+
+/// Run the idle adapter against a fake transport, once the session has
+/// resolved a one-second locked timeout: each watch it attaches arrives on
+/// the returned channel, the first already taken as the second value.
+async fn fake_idle_adapter(rig: &Rig) -> (mpsc::UnboundedReceiver<FakeWatch>, FakeWatch) {
+    let mut timeouts = rig.stack.idle_timeouts.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        timeouts.wait_for(|(locked, _)| *locked == 1),
+    )
+    .await
+    .expect("locked idle timeout never resolved")
+    .expect("session core gone");
+    let (tx, mut watches) = mpsc::unbounded_channel();
+    tokio::spawn(tisvlay_session::idle_adapter_on(
+        move |notifications, transitions| {
+            let _ = tx.send(FakeWatch {
+                notifications,
+                transitions,
+            });
+            async { Some(()) }
+        },
+        rig.stack.idle_timeouts.clone(),
+        rig.stack.client.clone(),
+        rig.stack.is_locked.clone(),
+        rig.stack.local_return_armed.clone(),
+    ));
+    let first = next_watch(&mut watches).await;
+    (watches, first)
+}
+
+/// The next watch the adapter attaches; panics when it attaches none.
+async fn next_watch(watches: &mut mpsc::UnboundedReceiver<FakeWatch>) -> FakeWatch {
+    tokio::time::timeout(Duration::from_secs(5), watches.recv())
+        .await
+        .expect("the idle adapter attached no fresh watch")
+        .expect("idle adapter gone")
+}
+
+/// The locked rule's timeout in `fake_idle_adapter`'s rig.
+const LOCKED_RULE_MS: u32 = 1000;
+
+/// A lock with no input behind it (a stream's undo command locking the
+/// desk as it disconnects) lands on a desk already idle past the locked
+/// timeout. The locked rule idled while the desk was still unlocked, where
+/// it means nothing, so a watch kept across the lock never reports it
+/// again. The lock starts the rules over: the locked one counts from the
+/// lock, its idle timeout fires, and a panel that lights itself hours
+/// later is drift.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lock_on_an_idle_desk_still_idles() {
+    let rig = rig().await;
+    let tv = add_tv(&rig, "Den", "mock://idle-lock").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    let tap = history_sub(&rig.client, keys::session_event(&rig.site, "*")).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    create_and_assign(
+        &rig,
+        tv,
+        json!({ "name": "Idle lock", "locked_idle_timeout_seconds": 1 }),
+    )
+    .await;
+    let (mut watches, unlocked_watch) = fake_idle_adapter(&rig).await;
+
+    // Unlocked, and nobody at the desk: the locked rule idles and is
+    // ignored.
+    unlocked_watch.idle(LOCKED_RULE_MS);
+
+    // The lock, with no input before or after it. It blanks the TV.
+    rig.stack
+        .is_locked
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        rig.stack.client.send(SessionEvent::Lock),
+        "session core gone"
+    );
+    wait_tv_state(&sub, &rig.site, tv, "state/power", |v| {
+        v["state"] == "screenoff"
+    })
+    .await;
+
+    // The rules start over at the lock, and the locked one idles again.
+    // Re-driven until the tap shows the idle timeout: the tap is a plain
+    // put, and a repeated idle timeout on a dark TV changes nothing.
+    let locked_watch = next_watch(&mut watches).await;
+    let idle_key = keys::session_event(&rig.site, "idle");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    'tapped: loop {
+        locked_watch.idle(LOCKED_RULE_MS);
+        let step = tokio::time::Instant::now() + Duration::from_millis(500);
+        while let Ok(Ok(sample)) = tokio::time::timeout_at(step, tap.recv_async()).await {
+            if sample.key_expr().as_str() == idle_key {
+                break 'tapped;
+            }
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the locked rule's idle timeout never reached the core"
+        );
+    }
+
+    // The panel lights itself; one grace period later it is dark again.
+    lit_panel_reblanks_after_the_grace(
+        &rig,
+        &sub,
+        &tap,
+        tv,
+        "mock://idle-lock",
+        Duration::from_secs(1),
+    )
+    .await;
+}
+
+/// The mirror: an unlock with no input behind it starts the rules over
+/// too, so the unlocked one counts a full timeout from the unlock.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unlock_starts_the_idle_rules_over() {
+    let rig = rig().await;
+    let tv = add_tv(&rig, "Den", "mock://idle-unlock").await;
+    let sub = history_sub(&rig.client, keys::tv_all(&rig.site)).await;
+    wait_tv_state(&sub, &rig.site, tv, "state/link", |v| {
+        v["connected"] == true
+    })
+    .await;
+    create_and_assign(
+        &rig,
+        tv,
+        json!({ "name": "Idle unlock", "locked_idle_timeout_seconds": 1 }),
+    )
+    .await;
+    rig.stack
+        .is_locked
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (mut watches, _locked_watch) = fake_idle_adapter(&rig).await;
+
+    rig.stack
+        .is_locked
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        rig.stack.client.send(SessionEvent::Unlock),
+        "session core gone"
+    );
+    next_watch(&mut watches).await;
 }

@@ -91,10 +91,15 @@ pub fn keep_unreloaded_edit<T: DeserializeOwned>(
     }
 }
 
-/// Move `path` aside to `<path>.edited` (mode 0600, replacing an earlier
-/// one) and return where it went: a state writer's way to keep a hand
-/// edit it's about to overwrite. A single slot rather than timestamped
-/// copies, since these files hold credentials and copies would pile up.
+/// Move `path` aside to `<path>.edited` (replacing an earlier one) and
+/// return where it went: a state writer's way to keep a hand edit it's
+/// about to overwrite. A single slot rather than timestamped copies,
+/// since these files hold credentials and copies would pile up.
+///
+/// The aside is tightened to mode 0600 where the process may: a file
+/// another user owns keeps the mode that owner left, with a warning. The
+/// file has moved by then, so that isn't an error: reporting one would
+/// tell the writer its path still holds the edit.
 ///
 /// Blocking: async callers run it on `spawn_blocking`.
 pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
@@ -105,7 +110,9 @@ pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
     name.push(".edited");
     let aside = path.with_file_name(name);
     fs::rename(path, &aside)?;
-    fs::set_permissions(&aside, fs::Permissions::from_mode(0o600))?;
+    if let Err(e) = fs::set_permissions(&aside, fs::Permissions::from_mode(0o600)) {
+        warn!(%e, aside = %aside.display(), "set aside, but its mode couldn't be tightened");
+    }
     Ok(aside)
 }
 
@@ -618,6 +625,26 @@ ip = "192.168.4.170"
         let ours = |table: &toml::Table| table["version"].as_integer() == Some(1);
         assert!(!keep_unreloaded_edit(&path, ours));
         assert_eq!(fs::read_to_string(&path).unwrap(), "version = 2\n");
+    }
+
+    /// A link to itself can be moved and not chmodded (chmod follows the
+    /// link), which stands in for a file another user owns: the move
+    /// happened, so the path is free and the write goes ahead.
+    #[test]
+    fn an_edit_set_aside_with_its_mode_left_alone_doesnt_block_the_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.toml");
+        std::os::unix::fs::symlink("store.toml", &path).unwrap();
+        let ours = |table: &toml::Table| table["version"].as_integer() == Some(1);
+        assert!(keep_unreloaded_edit(&path, ours));
+        assert!(fs::symlink_metadata(&path).is_err(), "the path is free");
+        assert!(
+            fs::symlink_metadata(dir.path().join("store.toml.edited"))
+                .unwrap()
+                .is_symlink(),
+            "the edit is kept aside"
+        );
+        assert!(write_toml(&path, &toml::toml! { version = 1 }).is_ok());
     }
 
     #[test]

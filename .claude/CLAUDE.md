@@ -15,8 +15,8 @@ Architecture (since v0.3.0): a **bevy_ecs world** holds all daemon state machine
 
 ## What's Next
 
-- **Cutting a release:** [packaging/README.md](../packaging/README.md) § Release checklist. The bump runs locally (`just release-bump` on a branch, merged as `chore(release): X.Y.Z`), then a `v*` tag builds the signed packages, and approving `publish-crates` publishes the three `publish = true` crates (core, protocol and the `tisvlay` SDK) through crates.io trusted publishing. The release-PR workflow stays off: its PRs wouldn't trigger CI without a GitHub App token.
-- **Follow-ups:** docs/ideas/switchover-followups.md (IPC performance harness, tray gettext), docs/ideas/automation-followups.md (a failed wake as unreachable, a notification for a state), docs/ideas/screencast-detection-coverage.md (no desktop-agnostic signal exists; options for GNOME and others).
+- **Cutting a release:** [packaging/README.md](../packaging/README.md) § Release checklist. The bump runs locally (`just release-bump` on a branch, merged as `chore(release): X.Y.Z`), then a `v*` tag builds the signed packages, and approving `publish-crates` publishes the three `publish = true` crates (core, protocol and the `tisvlay` SDK) through crates.io trusted publishing. The release-PR workflow runs only when started by hand: its PRs wouldn't trigger CI without a GitHub App token.
+- **Follow-ups:** docs/ideas/switchover-followups.md (IPC performance harness), docs/ideas/automation-followups.md (an in-place wake nothing answers, the notification's longer blips), docs/ideas/screencast-detection-coverage.md (no desktop-agnostic signal exists; options for GNOME and others).
 
 ## Current Project Structure
 
@@ -57,9 +57,11 @@ tisvlay/
 │   │                             # logind lock/unlock, wayland and Mutter idle
 │   ├── tisvlay-greeter/           # Login-greeter idle client (ext-idle-notify → greeter/idle)
 │   ├── tisvlay-tray/              # ksni tray over the SDK clients + desktop notifications
-│   │                             # (notify.rs: settings service on the user socket)
+│   │                             # (notify.rs: settings service on the user socket;
+│   │                             # news.rs: what it tells of a TV's automation)
 │   │                             # badge.rs: its icon, menu rows and notification icons, composed
 │   │                             # with a mark for how the TVs' automation stands
+│   │                             # i18n.rs + lang/: its gettext domain; copy.rs: the notifications' words
 │   ├── tisvlay/                   # Client SDK: DaemonClient/SessionClient/TrayClient +
 │   │                             # StateWatcher
 │   ├── tisvlay-cli/               # The `tisvlay` binary: zenoh CLI client + the
@@ -160,7 +162,7 @@ Zenoh stack findings: the full list, with the reasons, is [docs/architecture.md]
 Deployment model:
 
 - Socket access is layered: `tisvlay` group membership, plus daemon-applied ACLs for the greeter group and each seat's active graphical user. Canonical: [packaging/README.md](../packaging/README.md) § "Socket access & the ACL integration".
-- With no `--socket`, clients use the per-user dev socket when it accepts a connection, else `/run/tisvlay/zenoh.sock` if it exists, else the dev path (and wait for a dev daemon); listen-side defaults never fall back (a dev daemon must not take over the packaged socket).
+- With no `--socket`, clients use the per-user dev socket when it accepts a connection, else `/run/tisvlay/zenoh.sock` if it exists, else the dev path (and wait for a dev daemon); listen-side defaults never fall back (a dev daemon must not take over the packaged socket). The per-user sockets (the dev daemon socket and the user socket) exist only under `XDG_RUNTIME_DIR`: with it unset, clients use `/run/tisvlay/zenoh.sock` alone and have no user socket unless `--user-socket` names one, a service started without its socket flag refuses to start, and nothing is placed in or read from the shared temp directory.
 - Shell completions for the `tisvlay` CLI (bash/zsh/fish) ship in every package and the nix build. They use clap_complete's dynamic engine, so `<TAB>` completes live TV UUIDs by calling back into the binary; generation and per-distro caveats are in [packaging/README.md](../packaging/README.md).
 
 ## Quick Reference
@@ -200,7 +202,7 @@ All project commands live in the `justfile` at the repo root — it is the singl
 
 ## Internationalization (i18n)
 
-`tisvlay-gui` is wired for gettext translation (Slint `@tr()` + Rust `gettext()`); the tray isn't yet. What to translate and the workflow: [docs/i18n.md](../docs/i18n.md). After adding or changing user-facing GUI strings, run `just i18n-extract` and commit the refreshed `.pot` diff. Format strings use `gettext("Foo: {0}").replace("{0}", &v.to_string())`, never `format!`, which `xgettext` can't extract from.
+The window (`tisvlay-gui`: Slint `@tr()` + Rust `gettext()`) and the tray (`tisvlay-tray`: its crate-local `gettext()`) are wired for gettext translation, each with its own domain and template. What to translate and the workflow: [docs/i18n.md](../docs/i18n.md). After adding or changing a user-facing string in either, run `just i18n-extract` and commit the refreshed `.pot` diff; `just i18n-check` (a prek hook) fails on a stale one. Format strings use `gettext("Foo: {0}").replace("{0}", &v.to_string())`, never `format!`, which `xgettext` can't extract from; a sentence is one whole message per case.
 
 ## Contributing
 

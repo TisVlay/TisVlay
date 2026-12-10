@@ -122,6 +122,8 @@ async fn an_expired_wake_drops_its_input_restore() {
     client.command(Command::AddTv {
         record: Box::new(tisvlay_world::TvRecord {
             primary_input: Some("HDMI_1".into()),
+            display_connector: None,
+            matched_connector: None,
             ..tv_record(id, "Den", config)
         }),
         reply: None,
@@ -311,4 +313,35 @@ async fn an_emulated_screen_off_cancels_a_deviceless_wake() {
         !seen.iter().any(|e| phase_published(e, "wol_sent")),
         "{seen:#?}"
     );
+}
+
+/// A profile's wake that expired waiting for its route was never sent:
+/// the TV is unreachable for as long as the route is gone, and at no
+/// point unresponsive.
+#[tokio::test]
+async fn an_expired_profile_wake_isnt_unresponsive() {
+    let (mut effects, client, _handle) = spawn_reactor();
+    let id = routeless_tv(&mut effects, &client, "mock://expire-profile").await;
+    let t0 = Instant::now();
+    client.tick(t0);
+    client.command(Command::PowerOn {
+        id,
+        restore_input: false,
+        from_profile: true,
+        reply: None,
+    });
+    let unresponsive = |e: &WireEffect| {
+        is_publish_on(e, "/meta/config").is_some_and(|p| p["automation"] == "unresponsive")
+    };
+    let mut seen = collect_until(&mut effects, |e| phase_published(e, "awaiting_network")).await;
+    client.tick(t0 + Duration::from_secs(61));
+    seen.extend(collect_until(&mut effects, |e| phase_published(e, "failed")).await);
+    assert!(
+        seen.iter()
+            .any(|e| is_publish_on(e, "/meta/config")
+                .is_some_and(|p| p["automation"] == "unreachable")),
+        "it waits for its network: {seen:#?}"
+    );
+    assert!(!seen.iter().any(unresponsive), "{seen:#?}");
+    assert_quiet(&mut effects, Duration::from_millis(300), unresponsive).await;
 }

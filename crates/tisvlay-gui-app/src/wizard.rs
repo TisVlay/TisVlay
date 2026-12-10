@@ -116,6 +116,31 @@ pub(crate) type WizardDiscoveryCancel = Arc<Mutex<Option<tokio::sync::oneshot::S
 /// one-shot manual-entry probe have different lifecycles.
 pub(crate) type WizardManualLookupCancel = Arc<Mutex<Option<tokio::sync::oneshot::Sender<()>>>>;
 
+/// Counts the configure step's schema fetches, so only the latest one's
+/// reply reaches the form. Back and a second pick, or a manual add beside
+/// a pick, leave two fetches out at once, and their replies come back in
+/// either order.
+#[derive(Clone, Default)]
+pub(crate) struct SchemaFetches(Arc<AtomicU64>);
+
+impl SchemaFetches {
+    /// Claim the form for a fetch starting now, on the UI thread as the
+    /// step turns to its TV. The check this returns holds until a later
+    /// fetch claims the form or the wizard is reset: a reply landing
+    /// after either belongs to a TV the step no longer shows.
+    pub(crate) fn claim(
+        &self,
+        wizard_gen: &WizardGen,
+    ) -> impl Fn() -> bool + Clone + Send + 'static + use<> {
+        let fetch = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        let session = wizard_gen.load(Ordering::SeqCst);
+        let (fetches, wizard_gen) = (self.0.clone(), wizard_gen.clone());
+        move || {
+            fetches.load(Ordering::SeqCst) == fetch && wizard_gen.load(Ordering::SeqCst) == session
+        }
+    }
+}
+
 /// Bundles the wizard callback family's shared handles so each
 /// callback clones once instead of cloning each handle individually.
 #[derive(Clone)]
@@ -125,6 +150,7 @@ pub(crate) struct WizardCtx {
     pub generation: WizardGen,
     pub discovery_cancel: WizardDiscoveryCancel,
     pub manual_cancel: WizardManualLookupCancel,
+    pub schema_fetches: SchemaFetches,
 }
 
 /// Cancel any in-flight wizard discovery session.
@@ -363,7 +389,8 @@ fn publish_discovery_error(app_weak: &slint::Weak<AppWindow>, e: &tisvlay::Error
 /// Fetch the vendor's pairing-form schema and publish autofilled
 /// rows into the wizard's `schema-fields` model. Failure leaves
 /// the model empty and says why in `schema-error`, which the
-/// configure step shows.
+/// configure step shows. Nothing is published once `current`, the
+/// fetch's [`SchemaFetches::claim`], no longer holds.
 ///
 /// `manual_entry: true` tells the helper-override logic that this
 /// schema fetch was triggered by the wizard's manual-add path
@@ -378,10 +405,16 @@ pub(crate) async fn fetch_and_publish_schema(
     vendor: String,
     entry: WizardEntry,
     manual_entry: bool,
+    current: impl Fn() -> bool + Clone + Send + 'static,
 ) {
-    on_ui(&app_weak, |app| {
-        app.global::<PairingWizard>()
-            .set_schema_error(SharedString::default());
+    on_ui(&app_weak, {
+        let current = current.clone();
+        move |app| {
+            if current() {
+                app.global::<PairingWizard>()
+                    .set_schema_error(SharedString::default());
+            }
+        }
     });
     match daemon.get_pairing_schema(&vendor).await {
         Ok(schema) => {
@@ -390,6 +423,9 @@ pub(crate) async fn fetch_and_publish_schema(
                 apply_manual_entry_helper_overrides(&mut raw_rows);
             }
             on_ui(&app_weak, move |app| {
+                if !current() {
+                    return;
+                }
                 let wizard = app.global::<PairingWizard>();
                 let rows: Vec<PairingFieldRow> = raw_rows
                     .into_iter()
@@ -405,6 +441,9 @@ pub(crate) async fn fetch_and_publish_schema(
             warn!(vendor = %vendor, error = %e, "pairing schema fetch failed");
             let msg = error_text(&e);
             on_ui(&app_weak, move |app| {
+                if !current() {
+                    return;
+                }
                 let wizard = app.global::<PairingWizard>();
                 wizard.set_schema_error(SharedString::from(msg));
             });
@@ -849,9 +888,9 @@ mod tests {
     };
 
     use super::{
-        AutofilledRow, WizardEntry, apply_manual_entry_helper_overrides, fill_picked_tv_name,
-        localize_pair_failure, mark_field_invalid, picked_tv_name, publish_wizard_entries,
-        reset_wizard,
+        AutofilledRow, SchemaFetches, WizardEntry, WizardGen, apply_manual_entry_helper_overrides,
+        fill_picked_tv_name, localize_pair_failure, mark_field_invalid, picked_tv_name,
+        publish_wizard_entries, reset_wizard,
     };
     use crate::{AppWindow, PairingFieldRow, PairingWizard};
     use parking_lot::Mutex;
@@ -875,6 +914,25 @@ mod tests {
             error: SharedString::default(),
             autofilled: false,
         }
+    }
+
+    #[test]
+    fn a_schema_claim_holds_until_a_later_claim_or_a_reset() {
+        let fetches = SchemaFetches::default();
+        let wizard_gen = WizardGen::default();
+        let first = fetches.claim(&wizard_gen);
+        assert!(first());
+
+        // Back and another pick: the second fetch owns the form.
+        let second = fetches.claim(&wizard_gen);
+        assert!(!first());
+        assert!(second());
+
+        // Cancel, as `reset_wizard` counts it: no fetch of the session
+        // it closed owns the next one's form.
+        wizard_gen.fetch_add(1, Ordering::SeqCst);
+        assert!(!second());
+        assert!(fetches.claim(&wizard_gen)());
     }
 
     #[test]

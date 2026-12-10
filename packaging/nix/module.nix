@@ -35,6 +35,10 @@ let
       "plasmalogin"
     else
       null;
+
+  # `RUST_LOG` replaces the services' own log filter, so it is set only
+  # for a level the user chose.
+  logEnvironment = lib.optionalAttrs (cfg.logLevel != null) { RUST_LOG = cfg.logLevel; };
 in
 {
   options.services.tisvlay = {
@@ -108,19 +112,24 @@ in
     };
 
     logLevel = lib.mkOption {
-      type = lib.types.enum [
-        "trace"
-        "debug"
-        "info"
-        "warn"
-        "error"
-      ];
-      default = "info";
+      type = lib.types.nullOr (
+        lib.types.enum [
+          "trace"
+          "debug"
+          "info"
+          "warn"
+          "error"
+        ]
+      );
+      default = null;
       description = ''
-        Log level for tisvlay-daemon (and its user services), applied
-        via the `RUST_LOG` environment variable. Use per-module
-        overrides (e.g. `"debug,zenoh=warn"`) by setting `RUST_LOG`
-        in a drop-in if you need finer control.
+        Log level for tisvlay-daemon and its user services. Unset, the
+        services keep their own filter, the one every other package
+        runs with: errors from any crate, and `info` from TisVlay's.
+        A level is applied through the `RUST_LOG` environment variable
+        and replaces that filter for every crate, third-party ones
+        included. For per-module overrides (e.g. `"debug,zenoh=warn"`),
+        set `RUST_LOG` in a drop-in.
       '';
     };
 
@@ -172,8 +181,8 @@ in
         When `true`, add `bindPort` to
         `networking.firewall.allowedUDPPorts` so the kernel accepts
         the SSDP responses the daemon's scans elicit. Requires
-        `bindPort` to be set — opening a known port is the whole
-        point.
+        `bindPort` to name a port, neither `null` nor `0` — opening
+        a known port is the whole point.
 
         Defaults to `false`. Opening a port is a deliberate
         decision and the module shouldn't widen the host's attack
@@ -314,13 +323,13 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = !cfg.openFirewall || cfg.bindPort != null;
+        assertion = !cfg.openFirewall || (cfg.bindPort != null && cfg.bindPort != 0);
         message = ''
           services.tisvlay.openFirewall = true requires
-          services.tisvlay.bindPort to be set — there's no port to
-          open otherwise. Either set bindPort to a specific UDP port
-          (e.g. 1901) or leave openFirewall = false and configure
-          the firewall manually.
+          services.tisvlay.bindPort to name a port — with null or 0
+          there's no known port to open. Either set bindPort to a
+          specific UDP port (e.g. 1901) or leave openFirewall = false
+          and configure the firewall manually.
         '';
       }
     ];
@@ -503,9 +512,7 @@ in
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
       documentation = [ "https://github.com/TisVlay/TisVlay" ];
-      environment = {
-        RUST_LOG = cfg.logLevel;
-      };
+      environment = logEnvironment;
       serviceConfig = {
         SyslogIdentifier = "tisvlay-daemon";
         ExecStart = lib.escapeShellArgs (
@@ -638,9 +645,7 @@ in
       after = [ "graphical-session.target" ];
       partOf = [ "graphical-session.target" ];
       documentation = [ "https://github.com/TisVlay/TisVlay" ];
-      environment = {
-        RUST_LOG = cfg.logLevel;
-      };
+      environment = logEnvironment;
       serviceConfig = {
         SyslogIdentifier = "tisvlay-session";
         ExecStart = lib.escapeShellArgs (
@@ -672,9 +677,7 @@ in
       ];
       partOf = [ "graphical-session.target" ];
       documentation = [ "https://github.com/TisVlay/TisVlay" ];
-      environment = {
-        RUST_LOG = cfg.logLevel;
-      };
+      environment = logEnvironment;
       serviceConfig = {
         SyslogIdentifier = "tisvlay-tray";
         ExecStart = lib.escapeShellArgs [
@@ -702,9 +705,7 @@ in
         {
           description = "tisvlay greeter idle client";
           documentation = [ "https://github.com/TisVlay/TisVlay" ];
-          environment = {
-            RUST_LOG = cfg.logLevel;
-          };
+          environment = logEnvironment;
           serviceConfig = {
             SyslogIdentifier = "tisvlay-greeter";
             ExecStart = lib.escapeShellArgs [

@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tisvlay_cli::{OnOff, Switch, hydrate};
 use tisvlay_core::{DEFAULT_SYSTEM_PROFILE_UUID, DEFAULT_USER_PROFILE_UUID};
 use tisvlay_protocol::caller::Caller;
-use tisvlay_protocol::endpoint::{profile, tv, user_profile};
+use tisvlay_protocol::endpoint::{manager, profile, tv, user_profile};
 use tisvlay_protocol::payload::{self, StatePayload};
 use tisvlay_protocol::{keys, rpc};
 use uuid::Uuid;
@@ -422,6 +422,46 @@ pub(crate) async fn primary_input(
     match (&primary, json_out) {
         (_, true) => writeln!(io::stdout(), "{}", json!(primary))?,
         (Some(input), false) => writeln!(io::stdout(), "{input}")?,
+        (None, false) => {}
+    }
+    Ok(())
+}
+
+/// `displays`: one connector a line, led by the value
+/// `display-connector` takes, with what is connected to it.
+pub(crate) async fn displays(caller: &Caller, json_out: bool) -> Result<()> {
+    let displays = call::<manager::Displays>(caller, &(), &()).await?;
+    if json_out {
+        return print_reply(&displays, true);
+    }
+    for display in displays {
+        let shown = match (display.connected, display.name) {
+            (true, Some(name)) => name,
+            (true, None) => "connected".to_string(),
+            (false, _) => "disconnected".to_string(),
+        };
+        writeln!(io::stdout(), "{}  {shown}", display.connector)?;
+    }
+    Ok(())
+}
+
+/// `display-connector`. Unset reads as `primary-input` does: empty plain
+/// output, `null` with `--json`.
+pub(crate) async fn display_connector(
+    caller: &Caller,
+    tv: Uuid,
+    connector: Option<String>,
+    clear: bool,
+    json_out: bool,
+) -> Result<()> {
+    if connector.is_some() || clear {
+        let request = rpc::SetDisplayConnector { connector };
+        return ack::<tv::SetDisplayConnector>(caller, &tv, &request).await;
+    }
+    let set = config(caller, &tv).await?.display_connector;
+    match (&set, json_out) {
+        (_, true) => writeln!(io::stdout(), "{}", json!(set))?,
+        (Some(connector), false) => writeln!(io::stdout(), "{connector}")?,
         (None, false) => {}
     }
     Ok(())

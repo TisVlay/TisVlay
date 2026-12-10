@@ -1931,7 +1931,9 @@ fn snapshot_user_body(state: &ProfileEditorState, uuid: Uuid) -> anyhow::Result<
 /// Snapshots the cached body, applies `mutate`, then writes it back
 /// and caches what it wrote, so a second edit before the published
 /// echo builds on this one. The lock is held only for the snapshot and
-/// the cache write; the daemon round-trip happens between them.
+/// the cache write; the daemon round-trip happens between them, and no
+/// other edit of a system profile runs meanwhile (the window queues
+/// them), so no snapshot is taken with a write still out.
 async fn update_system_field(
     editor: &ProfileEditor,
     daemon: &DaemonClient,
@@ -2200,6 +2202,23 @@ pub(crate) async fn dispatch_reset_field(
     }
 }
 
+/// A system profile as Reset all leaves it: its name, and every
+/// inheritable field back to inheriting.
+fn reset_system_body(snapshot: SystemProfileBody) -> SystemProfileBody {
+    SystemProfileBody {
+        name: snapshot.name,
+        ..Default::default()
+    }
+}
+
+/// User-side mirror of [`reset_system_body`].
+fn reset_user_body(snapshot: UserProfileBody) -> UserProfileBody {
+    UserProfileBody {
+        name: snapshot.name,
+        ..Default::default()
+    }
+}
+
 /// Reset every inheritable field to `None`, preserving the name. One
 /// atomic body replace; daemon-side history shows a single mutation.
 pub(crate) async fn dispatch_reset_all(
@@ -2215,10 +2234,7 @@ pub(crate) async fn dispatch_reset_all(
                 let state = editor.lock();
                 snapshot_system_body(&state, uuid)?
             };
-            let body = SystemProfileBody {
-                name: snapshot.name,
-                ..Default::default()
-            };
+            let body = reset_system_body(snapshot);
             daemon.update_system_profile(uuid, body.clone()).await?;
             editor.lock().system.cache_body(uuid, body);
             Ok(())
@@ -2228,10 +2244,7 @@ pub(crate) async fn dispatch_reset_all(
                 let state = editor.lock();
                 snapshot_user_body(&state, uuid)?
             };
-            let body = UserProfileBody {
-                name: snapshot.name,
-                ..Default::default()
-            };
+            let body = reset_user_body(snapshot);
             let session_ref = session.read().await;
             let client = session_client(&session_ref)?;
             client.update_user_profile(uuid, body.clone()).await?;
@@ -3429,11 +3442,10 @@ mod tests {
     }
 
     #[test]
-    fn gate_toggle_writes_the_whole_event_table() {
-        // A gate toggle materializes the action row as the table form,
-        // carrying the resolved verb + the resolved restore modifier +
-        // the new `while_streaming` flag (whole-value replace, the
-        // restore_input precedent).
+    fn an_event_action_patch_writes_the_whole_event_table() {
+        // The patch a gate or restore toggle sends replaces the action
+        // row whole, as the table form: the verb and both modifiers,
+        // whichever of them the toggle changed.
         let action = tisvlay_core::EventAction::With {
             action: SessionAction::ScreenOn,
             restore_input: true,
@@ -3699,54 +3711,44 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // dispatch_reset_all body shape (synchronous portion only — the
-    // daemon round-trip isn't tested here)
+    // The body Reset all writes (the service round-trip isn't tested
+    // here)
     // -----------------------------------------------------------------
 
     #[test]
     fn reset_all_body_preserves_name_and_clears_all_fields_system() {
-        // Mirrors `dispatch_reset_all`'s inner construction step.
-        let snapshot = SystemProfileBody {
+        let reset = reset_system_body(SystemProfileBody {
             name: "evening".into(),
             on_startup: Some(SessionAction::ScreenOn.into()),
             on_shutdown: Some(SessionAction::PowerOff.into()),
+            idle_timeout_seconds: Some(600),
             automate_when: Some(AutomateWhen::OnPrimary),
             ..Default::default()
-        };
-        let body = SystemProfileBody {
-            name: snapshot.name,
-            ..Default::default()
-        };
-        assert_eq!(body.name, "evening");
-        assert_eq!(body.on_startup, None);
-        assert_eq!(body.on_shutdown, None);
-        assert_eq!(body.on_reboot, None);
-        assert_eq!(body.on_sleep, None);
-        assert_eq!(body.on_wake, None);
-        assert_eq!(body.on_dpms_off, None);
-        assert_eq!(body.on_dpms_on, None);
-        assert_eq!(body.automate_when, None);
+        });
+        assert_eq!(
+            reset,
+            SystemProfileBody {
+                name: "evening".into(),
+                ..Default::default()
+            }
+        );
     }
 
     #[test]
     fn reset_all_body_preserves_name_and_clears_all_fields_user() {
-        let snapshot = UserProfileBody {
+        let reset = reset_user_body(UserProfileBody {
             name: "movies".into(),
             on_session_lock: Some(SessionAction::ScreenOff.into()),
             unlocked_idle_timeout_seconds: Some(600),
             ..Default::default()
-        };
-        let body = UserProfileBody {
-            name: snapshot.name,
-            ..Default::default()
-        };
-        assert_eq!(body.name, "movies");
-        assert_eq!(body.on_session_lock, None);
-        assert_eq!(body.on_session_unlock, None);
-        assert_eq!(body.on_lock_wake, None);
-        assert_eq!(body.on_idle_timeout, None);
-        assert_eq!(body.on_idle_resume, None);
-        assert_eq!(body.unlocked_idle_timeout_seconds, None);
+        });
+        assert_eq!(
+            reset,
+            UserProfileBody {
+                name: "movies".into(),
+                ..Default::default()
+            }
+        );
     }
 
     // -----------------------------------------------------------------

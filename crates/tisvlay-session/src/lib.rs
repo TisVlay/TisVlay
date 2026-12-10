@@ -72,6 +72,13 @@ fn fresh(at: SystemTime, now: SystemTime) -> bool {
         .is_ok_and(|age| age > TV_EVENT_MAX_AGE)
 }
 
+/// When a drifted panel's grace of `grace` seconds ends, or `None` for one
+/// that never does: the grace is a profile's idle timeout, any `u64`, and
+/// one past the clock's range can't be added to an instant.
+fn grace_end(grace: u64) -> Option<tokio::time::Instant> {
+    tokio::time::Instant::now().checked_add(Duration::from_secs(grace))
+}
+
 /// A session-scoped desktop event, from whichever adapter saw it
 /// (logind `LockedHint`, wayland/Mutter idle, or a test driver).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,16 +90,17 @@ pub enum SessionEvent {
     LockWake,
     IdleTimeout,
     IdleResume,
-    /// A stream started (the first source armed).
+    /// A stream started for some TVs: they joined the armed set. Its
+    /// actions go to them alone.
     StreamStart,
-    /// The last stream ended (all sources cleared).
+    /// A stream ended for some TVs: they left the armed set. Its actions
+    /// go to them alone.
     StreamEnd,
     /// First genuine local input after a stream ended — the panel
-    /// the disconnect blank left dark comes back for the returning person.
-    /// Deliberately not an arming edge: it flows through the while-streaming
-    /// gate, which stays load-bearing because a TV can re-arm via a
-    /// profile/meta recompute (no `StreamStart` edge) while the return
-    /// watch is still set.
+    /// the disconnect blank left dark comes back for the returning person,
+    /// on the TVs whose stream ended because its sources did.
+    /// Deliberately not an arming edge: it flows through the
+    /// while-streaming gate like any other event.
     LocalReturn,
 }
 
@@ -180,8 +188,9 @@ pub struct SessionStack {
     /// the test Rig both report through it.
     pub stream: StreamClient,
     /// Resolved user idle timeouts as `(locked, unlocked)` seconds —
-    /// each the min enabled across eligible TVs, 0 = disabled — the
-    /// wayland idle adapter re-registers on change.
+    /// each the min enabled across eligible TVs, 0 = disabled. The idle
+    /// adapter re-registers its watch on every send: a changed value, or
+    /// the same one again when the desk locks or unlocks.
     pub idle_timeouts: watch::Receiver<(u64, u64)>,
     /// Shared lock state: the lock watcher writes it (`LockedHint` seed +
     /// edges), the idle adapter's lock-wake policy reads it, and the core
@@ -192,7 +201,7 @@ pub struct SessionStack {
     /// reads it. Defaults `true` (assume active until logind says
     /// otherwise), so a non-logind host never suppresses automation.
     pub is_active: Arc<AtomicBool>,
-    /// Set on a stream end, cleared by the next dispatched event —
+    /// Set while a TV is owed a local return after its stream ended —
     /// handed to the idle adapter so the first local input after a stream
     /// wakes the panel the disconnect left dark.
     pub local_return_armed: Arc<AtomicBool>,
@@ -421,10 +430,12 @@ pub async fn serve(options: SessionOptions) -> Result<SessionStack> {
         is_active: is_active.clone(),
         local_return_armed: local_return_armed.clone(),
         idle_fired: None,
-        screen_on: HashMap::new(),
+        lit: HashMap::new(),
         drift_at: HashMap::new(),
         stream_sources: stream::StreamSources::default(),
         stream_armed: HashSet::new(),
+        stream_started: HashSet::new(),
+        stream_ended: HashSet::new(),
         stream_mirror,
         daemon,
         lock_tx,
@@ -493,7 +504,7 @@ struct Core {
     /// backgrounded (fast-switched-away) user does not drive TVs the active
     /// user is using.
     is_active: Arc<AtomicBool>,
-    /// Set on a stream end, cleared by the next dispatched event.
+    /// Set while a TV is owed a local return after its stream ended.
     /// The idle adapter reads it so the first local input after a stream
     /// wakes the panel the disconnect left dark (`LocalReturn`).
     local_return_armed: Arc<AtomicBool>,
@@ -504,9 +515,10 @@ struct Core {
     /// idled unlocked and locked afterwards keeps the unlocked timeout
     /// instead of taking on a locked one that may be off.
     idle_fired: Option<bool>,
-    /// Per TV: lit, meaning connected and reporting its screen on. A TV
-    /// nobody can see counts as dark.
-    screen_on: HashMap<Uuid, bool>,
+    /// Per TV: lit, meaning connected, reporting its screen on and
+    /// eligible. A TV nobody can see counts as dark, and so does one the
+    /// automation leaves alone.
+    lit: HashMap<Uuid, bool>,
     /// Armed drift re-asserts: TV → deadline (one idle-timeout of grace
     /// from the drift; a deliberate remote press gets its window).
     drift_at: HashMap<Uuid, tokio::time::Instant>,
@@ -515,6 +527,17 @@ struct Core {
     /// TVs the current sources arm, per their resolved profile — the
     /// while-streaming gate in `action_for` keys on membership.
     stream_armed: HashSet<Uuid>,
+    /// TVs sent their stream start and not yet their end: the armed TVs
+    /// that were eligible at some point since they armed. A started TV the
+    /// fleet no longer lists keeps its entry while a source is live, so one
+    /// that comes back still armed (the daemon restarted) isn't started
+    /// again, and one that never does (it was removed) is forgotten when
+    /// the sources end.
+    stream_started: HashSet<Uuid>,
+    /// TVs owed a local return: their stream ended because its sources
+    /// did. A TV leaves when its next stream starts, and any event from an
+    /// adapter empties the set, the return itself included.
+    stream_ended: HashSet<Uuid>,
     /// Cache-1 mirror of the remote fact on the system link. The daemon
     /// hydrates its last sample on restart, so the fact survives a daemon
     /// bounce without any re-put from the session.
@@ -539,6 +562,21 @@ struct FleetSubs {
     tv_off: zenoh::pubsub::Subscriber<zenoh::handlers::FifoChannelHandler<zenoh::sample::Sample>>,
     remote_power:
         zenoh::pubsub::Subscriber<zenoh::handlers::FifoChannelHandler<zenoh::sample::Sample>>,
+}
+
+/// What may have moved the armed set, which decides how a TV leaving it
+/// ends its stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArmedMove {
+    /// A detector report: a stream that ends went away, and its TVs are
+    /// owed a local return.
+    Source,
+    /// A profile or assignment edit, or the fleet: the end fires with no
+    /// return owed.
+    Policy,
+    /// The eager Sunshine pull ahead of an event that supersedes the end:
+    /// nothing fires.
+    Superseded,
 }
 
 /// A going-off event the user profile's PC action answers.
@@ -668,49 +706,52 @@ impl Core {
             .into_iter()
             .map(|tv| (tv.uuid, tv))
             .collect();
+        let mut lit_up = Vec::new();
         for (tv, info) in &fleet {
             // A panel is lit only while its TV is connected and says so: the
             // last report of a TV nobody can see is not a fact about its
             // panel. So a TV that comes back lit is a panel lighting up,
             // whatever it last said, and drifts like any other; nothing
-            // about the outage is remembered.
-            let lit = info.connected && info.is_screen_on;
-            let was = self.screen_on.insert(*tv, lit);
+            // about the outage is remembered. Eligibility is part of it,
+            // read from the same row: the keys of one TV arrive in no fixed
+            // order, and a lit TV whose meta lands last, or whose input
+            // switches to the PC, lights up when it becomes eligible.
+            let lit = info.connected && info.is_screen_on && info.eligible;
+            let was = self.lit.insert(*tv, lit);
             if lit && was != Some(true) {
-                self.arm_drift(*tv);
+                lit_up.push(*tv);
             } else if !lit {
                 // Back in compliance — cancel any pending re-assert.
                 self.drift_at.remove(tv);
             }
         }
-        self.screen_on.retain(|tv, _| fleet.contains_key(tv));
+        self.lit.retain(|tv, _| fleet.contains_key(tv));
         self.drift_at.retain(|tv, _| fleet.contains_key(tv));
         self.tvs = fleet;
+        for tv in lit_up {
+            self.arm_drift(tv);
+        }
         self.recompute_idle();
         // The fleet changed — a new TV (or a profile shift reflected in
         // its meta) can move the armed set. TV hydration can postdate a
         // detector report on a cold start (the system link's first connect
         // may fail and reconnect after a source is already live), so this
-        // is the edge that arms a just-learned TV.
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        // is the edge that arms a just-learned TV and starts its stream,
+        // once the TV reads eligible.
+        self.rearm_streams().await;
     }
 
     /// A panel lit itself while an idle action holds (a stray remote
     /// press at the lock screen): give it one idle-timeout of grace,
     /// then re-assert the idle action. Gated exactly like the original
-    /// dispatch — `eligible` carries the automate_when/primary-input
-    /// policy, a backgrounded session drives nothing, and a stream's gate
-    /// holds — and only dark intents re-assert.
+    /// dispatch — a lit TV is an eligible one, which carries the
+    /// automate_when/primary-input policy, a backgrounded session drives
+    /// nothing, and a stream's gate holds — and only dark intents re-assert.
     fn arm_drift(&mut self, tv: Uuid) {
         let Some(locked_when_idled) = self.idle_fired else {
             return;
         };
         if !self.is_active.load(Ordering::SeqCst) {
-            return;
-        }
-        if !self.tvs.get(&tv).is_some_and(|m| m.eligible) {
             return;
         }
         let resolved = self.resolve_for(&tv);
@@ -728,13 +769,15 @@ impl Core {
         if grace == 0 {
             return;
         }
+        let Some(deadline) = grace_end(grace) else {
+            return;
+        };
         debug!(%tv, grace, "screen drift while idle; re-assert armed");
-        self.drift_at
-            .insert(tv, tokio::time::Instant::now() + Duration::from_secs(grace));
+        self.drift_at.insert(tv, deadline);
     }
 
-    /// Fire due drift re-asserts: still idle, still lit, still eligible
-    /// → re-dispatch the idle action through the normal rpc rail.
+    /// Fire due drift re-asserts: still idle and still lit (so still
+    /// eligible) → re-dispatch the idle action through the normal rpc rail.
     fn reassert_due(&mut self) {
         let now = tokio::time::Instant::now();
         let due: Vec<Uuid> = self
@@ -747,8 +790,7 @@ impl Core {
             self.drift_at.remove(&tv);
             if self.idle_fired.is_none()
                 || !self.is_active.load(Ordering::SeqCst)
-                || self.screen_on.get(&tv) != Some(&true)
-                || !self.tvs.get(&tv).is_some_and(|m| m.eligible)
+                || self.lit.get(&tv) != Some(&true)
             {
                 continue;
             }
@@ -760,27 +802,85 @@ impl Core {
     }
 
     /// Apply a detector report: fold it into the source set, recompute
-    /// the armed projection, publish the fact once, and drive the
-    /// connect/disconnect edge on the armed-set transition.
+    /// the armed projection, publish the fact once, and drive each TV's
+    /// connect/disconnect edge as it joins or leaves the armed set.
     async fn apply_stream_report(&mut self, report: StreamReport) {
         if !self.stream_sources.apply(&report) {
             return;
         }
         debug!(?report, "stream source report applied");
-        // Edge on the ARMED-SET transition, not raw source presence: an
-        // unarmed source (a screencast with capture-arming off, OBS or a
-        // browser tab-share) must not fire the connect action and blank
-        // every TV. Any live-set change republishes the fact, but only a
-        // move of the armed set drives the connect/disconnect events.
-        let was_armed = !self.stream_armed.is_empty();
+        // Edges on the ARMED SET, not raw source presence: an unarmed
+        // source (a screencast with capture-arming off, OBS or a browser
+        // tab-share) must not fire the connect action. Any live-set change
+        // republishes the fact, but only a TV's own move in or out of the
+        // armed set drives its connect/disconnect event.
         self.recompute_stream_armed();
         self.publish_stream().await;
-        let now_armed = !self.stream_armed.is_empty();
-        match (was_armed, now_armed) {
-            (false, true) => self.dispatch(SessionEvent::StreamStart).await,
-            (true, false) => self.dispatch(SessionEvent::StreamEnd).await,
-            _ => {}
+        self.stream_edges(ArmedMove::Source).await;
+    }
+
+    /// Recompute the armed set after something other than a source report
+    /// may have moved it (a profile or assignment edit, the fleet),
+    /// publish the fact if it did, and drive the per-TV edges. The edges
+    /// run even when the set stands: an armed TV that has just become
+    /// eligible starts its stream now.
+    async fn rearm_streams(&mut self) {
+        if self.recompute_stream_armed() {
+            self.publish_stream().await;
         }
+        self.stream_edges(ArmedMove::Policy).await;
+    }
+
+    /// Drive the stream events from the armed set, per TV. A TV starts its
+    /// stream when it is armed and eligible and hasn't started
+    /// (`StreamStart` to it alone), and ends it when it is no longer
+    /// armed (`StreamEnd` to it alone), so every start has its end. A
+    /// started TV missing from the fleet is not judged while a source is
+    /// live: the armed set is computed over the fleet, which a daemon
+    /// restart empties and refills, and that is no move of the TV's own.
+    /// It ends when it is listed again and no longer armed, or when the
+    /// sources end. An end
+    /// a source report brought is the stream going away, and arms the
+    /// local return for that TV; an end from a profile edit or the fleet
+    /// leaves no return owed. The ends go out before the starts.
+    async fn stream_edges(&mut self, cause: ArmedMove) {
+        let sources_live = self.stream_sources.any();
+        let ended: HashSet<Uuid> = self
+            .stream_started
+            .difference(&self.stream_armed)
+            .filter(|tv| !sources_live || self.tvs.contains_key(tv))
+            .copied()
+            .collect();
+        let started: HashSet<Uuid> = self
+            .stream_armed
+            .difference(&self.stream_started)
+            .filter(|tv| self.tvs.get(tv).is_some_and(|info| info.eligible))
+            .copied()
+            .collect();
+        if !ended.is_empty() {
+            self.stream_started.retain(|tv| !ended.contains(tv));
+            if cause == ArmedMove::Source {
+                self.stream_ended.extend(&ended);
+                self.sync_return_watch();
+            }
+            if cause != ArmedMove::Superseded {
+                self.dispatch_to(SessionEvent::StreamEnd, Some(ended)).await;
+            }
+        }
+        if !started.is_empty() {
+            self.stream_started.extend(&started);
+            self.stream_ended.retain(|tv| !started.contains(tv));
+            self.sync_return_watch();
+            self.dispatch_to(SessionEvent::StreamStart, Some(started))
+                .await;
+        }
+    }
+
+    /// The return watch the idle adapter reads: armed while some TV is
+    /// owed a local return.
+    fn sync_return_watch(&self) {
+        self.local_return_armed
+            .store(!self.stream_ended.is_empty(), Ordering::SeqCst);
     }
 
     /// Recompute the armed set from the live source kinds crossed with each
@@ -882,9 +982,9 @@ impl Core {
     /// Bounded: awaits up to `EAGER_TIMEOUT` in the single-owner Core loop,
     /// and only when a live Sunshine source is holding down a real dispatch
     /// (see `eager_refresh_applies`) — infrequent and tight, which is why the
-    /// budget is small and the trigger narrow. It refreshes the source only:
-    /// a stream it ends this way fires no `StreamEnd` edge, and the poll,
-    /// which reports its level every tick, re-arms one that resumes.
+    /// budget is small and the trigger narrow. A stream it ends this way
+    /// ends silently (see `refresh_sunshine`), and the poll, which reports
+    /// its level every tick, re-arms one that resumes.
     async fn eager_refresh_sunshine(&mut self, event: SessionEvent) {
         let has_sunshine = self
             .stream_sources
@@ -904,7 +1004,10 @@ impl Core {
 
     /// Refresh the live Sunshine source on a tight budget, folding the
     /// observation against armed = true: Free/Absent clears the source,
-    /// Busy/Unknown leaves it.
+    /// Busy/Unknown leaves it. A TV this disarms ends its stream with no
+    /// `StreamEnd` and no return owed: the pull runs ahead of an event
+    /// from the person at the desk, which is what the TV should answer,
+    /// and an end's action sent beside that event's could land after it.
     async fn refresh_sunshine(&mut self) {
         let observation = self.sunshine.observe(sunshine::EAGER_TIMEOUT).await;
         if let (_, Some(report)) = sunshine::decide(true, observation)
@@ -912,6 +1015,7 @@ impl Core {
         {
             self.recompute_stream_armed();
             self.publish_stream().await;
+            self.stream_edges(ArmedMove::Superseded).await;
         }
     }
 
@@ -991,10 +1095,31 @@ impl Core {
         let _ = self.lock_tx.send(tv);
     }
 
-    /// Session event → per-TV user-profile action, called through the
-    /// system daemon's rpcs. The tap publish comes first so observers see
-    /// the cause before the effects.
+    /// An event from an adapter: for every TV, except that the local return
+    /// goes to the TVs owed one. Any other event supersedes the return.
+    /// The stream edges are the core's own to raise, from the armed set;
+    /// one sent in from outside names no TV and is dropped.
     async fn dispatch(&mut self, event: SessionEvent) {
+        let only = match event {
+            _ if event.is_stream_edge() => {
+                debug!(?event, "stream edge from outside the core dropped");
+                return;
+            }
+            SessionEvent::LocalReturn => Some(std::mem::take(&mut self.stream_ended)),
+            _ => {
+                self.stream_ended.clear();
+                None
+            }
+        };
+        self.sync_return_watch();
+        self.dispatch_to(event, only).await;
+    }
+
+    /// Session event → per-TV user-profile action, called through the
+    /// system daemon's rpcs: for every TV, or for the TVs in `only`. The
+    /// tap publish comes first so observers see the cause before the
+    /// effects.
+    async fn dispatch_to(&mut self, event: SessionEvent, only: Option<HashSet<Uuid>>) {
         // One observability point for every session event (lock, idle,
         // stream) as it enters the core — the audit seam across transports.
         debug!(?event, "session event");
@@ -1013,7 +1138,8 @@ impl Core {
             // under the timeout that opened it. A lock from the keyboard
             // follows activity, which closed it already; one with no
             // input behind it (a remote lock, the TV's power key locking
-            // the PC) leaves a desk nobody is at.
+            // the PC) leaves a desk nobody is at, and the locked rule,
+            // counting from this lock, opens it.
             SessionEvent::Lock => {}
             // Anything else is someone at the desk.
             _ => {
@@ -1021,11 +1147,14 @@ impl Core {
                 self.drift_at.clear();
             }
         }
-        // Post-stream return watch: a disconnect arms it (the next local
-        // presence pulse wakes the panel the disconnect left dark); every
-        // other event supersedes and disarms it. The idle adapter reads it.
-        self.local_return_armed
-            .store(event == SessionEvent::StreamEnd, Ordering::SeqCst);
+        // Each idle rule applies to one lock state, and a rule that idled
+        // under the other one said nothing: its edge is spent, and the
+        // watch won't repeat it for a desk nobody touches. So the lock
+        // state changing starts the rules over, and the one that now
+        // applies counts its timeout from here.
+        if matches!(event, SessionEvent::Lock | SessionEvent::Unlock) {
+            self.idle_tx.send_modify(|_| {});
+        }
         let tap = keys::session_event(&self.site, event.tap_name());
         if let Err(e) = self
             .system
@@ -1047,6 +1176,9 @@ impl Core {
             return;
         }
         for (tv, meta) in &self.tvs {
+            if only.as_ref().is_some_and(|only| !only.contains(tv)) {
+                continue;
+            }
             if !meta.eligible {
                 debug!(%tv, ?event, "automation gated off");
                 continue;
@@ -1364,9 +1496,7 @@ impl Core {
             self.delete_key(&keys::user_profile(&self.site, id)).await;
         }
         self.recompute_idle();
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        self.rearm_streams().await;
         Ok(rpc::ReloadReport { changed: true })
     }
 
@@ -1436,9 +1566,7 @@ impl Core {
         self.publish_profile(&id, &body).await;
         self.persist();
         self.recompute_idle();
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        self.rearm_streams().await;
         Ok(rpc::Created { id })
     }
 
@@ -1461,9 +1589,7 @@ impl Core {
         self.publish_profile(&request.id, &request.body).await;
         self.persist();
         self.recompute_idle();
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        self.rearm_streams().await;
         Ok(rpc::Ack {})
     }
 
@@ -1496,9 +1622,7 @@ impl Core {
         self.delete_key(&keys::user_profile(&self.site, &id)).await;
         self.persist();
         self.recompute_idle();
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        self.rearm_streams().await;
         Ok(rpc::Ack {})
     }
 
@@ -1516,9 +1640,7 @@ impl Core {
         }
         self.persist();
         self.recompute_idle();
-        if self.recompute_stream_armed() {
-            self.publish_stream().await;
-        }
+        self.rearm_streams().await;
         Ok(rpc::Ack {})
     }
 
@@ -1660,18 +1782,51 @@ const WATCH_RETRY: Duration = Duration::from_secs(5);
 ///   `Idled`/`Resumed` edges fire `IdleTimeout`/`IdleResume` while
 ///   unlocked.
 ///
-/// Timeouts re-register on change; registration failures retry (the
-/// compositor may be restarting). A fresh watch starts out not idle, so a
-/// re-registration while the user is away would lose the unlocked rule's
-/// `Resumed`; the always-on probe sends that `IdleResume` instead.
+/// The watch re-registers when the timeouts change and when the desk locks
+/// or unlocks, so the rule a lock state brings into force counts from that
+/// edge instead of having idled, unheard, under the other state.
+/// Registration failures retry (the compositor may be restarting), with
+/// a warning for the first since a watch attached. A fresh watch starts
+/// out not idle, so a re-registration while the user is away would lose
+/// the unlocked rule's `Resumed`; the always-on probe sends that
+/// `IdleResume` instead.
 /// Runs until the client closes.
 pub async fn idle_adapter(
-    mut timeouts: watch::Receiver<(u64, u64)>,
+    timeouts: watch::Receiver<(u64, u64)>,
     client: SessionClient,
     is_locked: Arc<AtomicBool>,
     local_return_armed: Arc<AtomicBool>,
 ) {
+    idle_adapter_on(
+        start_idle_watch,
+        timeouts,
+        client,
+        is_locked,
+        local_return_armed,
+    )
+    .await;
+}
+
+/// [`idle_adapter`] over a given idle transport: `start` attaches a watch
+/// for the notifications and returns its guard, or `None` while no
+/// transport is available.
+pub async fn idle_adapter_on<W, F>(
+    mut start: impl FnMut(
+        Vec<tisvlay_runtime::wayland::IdleNotification>,
+        mpsc::UnboundedSender<(u32, tisvlay_runtime::wayland::IdleTransition)>,
+    ) -> F,
+    mut timeouts: watch::Receiver<(u64, u64)>,
+    client: SessionClient,
+    is_locked: Arc<AtomicBool>,
+    local_return_armed: Arc<AtomicBool>,
+) where
+    F: Future<Output = Option<W>>,
+{
     let mut owed = OwedResume::default();
+    // Whether the missing transport was warned about since a watch last
+    // attached. A desktop that has none is retried for as long as the
+    // service runs, and says so once.
+    let mut warned = false;
     loop {
         let (locked_secs, unlocked_secs) = *timeouts.borrow_and_update();
         let mut notifications = vec![tisvlay_runtime::wayland::IdleNotification {
@@ -1689,8 +1844,13 @@ pub async fn idle_adapter(
         push_idle(LOCKED_IDLE_TAG, locked_secs);
         push_idle(UNLOCKED_IDLE_TAG, unlocked_secs);
         let (wl_tx, mut transitions) = mpsc::unbounded_channel();
-        let Some(_guard) = start_idle_watch(notifications, wl_tx).await else {
-            warn!("no idle transport available; retrying");
+        let Some(_guard) = start(notifications, wl_tx).await else {
+            if warned {
+                debug!("no idle transport available; retrying");
+            } else {
+                warn!("no idle transport available; retrying quietly");
+                warned = true;
+            }
             tokio::select! {
                 changed = timeouts.changed() => {
                     if changed.is_err() {
@@ -1701,6 +1861,7 @@ pub async fn idle_adapter(
             }
             continue;
         };
+        warned = false;
         let mut lock_wake_sent = false;
         owed.reregistered(is_locked.load(Ordering::SeqCst));
         loop {
@@ -1883,7 +2044,7 @@ fn lock_wake_policy(
 mod tests {
     use super::{
         LOCK_WAKE_TAG, LOCKED_IDLE_TAG, OwedResume, TV_EVENT_MAX_AGE, UNLOCKED_IDLE_TAG,
-        eager_refresh_applies, fresh, idle_dispatch, lock_wake_policy,
+        eager_refresh_applies, fresh, grace_end, idle_dispatch, lock_wake_policy,
     };
     use crate::SessionEvent;
     use std::time::{Duration, SystemTime};
@@ -1901,6 +2062,15 @@ mod tests {
             now
         ));
         assert!(fresh(now + Duration::from_secs(1), now), "clock skew");
+    }
+
+    /// A grace the clock can't reach has no end, so it arms no drift,
+    /// where adding it to the clock would panic and take the core loop down.
+    #[test]
+    fn a_grace_past_the_clocks_range_has_no_end() {
+        assert!(grace_end(60).is_some());
+        assert!(grace_end(u64::MAX).is_none());
+        assert!(grace_end(u64::try_from(i64::MAX).unwrap()).is_none());
     }
 
     #[test]
@@ -2328,5 +2498,53 @@ mod tests {
             lock_wake_policy(IdleTransition::Idled, false, true),
             (false, false)
         );
+    }
+
+    /// A desktop with no idle transport is retried for as long as the
+    /// service runs, and warned about once. A watch that attached and was
+    /// lost starts that over: the next failure warns again, once.
+    #[tokio::test(start_paused = true)]
+    #[tracing_test::traced_test]
+    async fn a_missing_idle_transport_warns_once() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+        let (tx, _events) = tokio::sync::mpsc::unbounded_channel();
+        let (_timeouts_tx, timeouts) = tokio::sync::watch::channel((0, 0));
+        let attempts = Arc::new(AtomicU32::new(0));
+        let seen = attempts.clone();
+        // The fourth attempt attaches a watch that ends at once (its
+        // sender is dropped); every other one finds no transport.
+        let start = move |_notifications, _tx| {
+            let attempt = seen.fetch_add(1, Ordering::SeqCst) + 1;
+            async move { (attempt == 4).then_some(()) }
+        };
+        let adapter = super::idle_adapter_on(
+            start,
+            timeouts,
+            crate::SessionClient { tx },
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        // The adapter runs until its client closes, so the retries are
+        // cut off after eight periods of virtual time.
+        let _ = tokio::time::timeout(super::WATCH_RETRY * 8, adapter).await;
+
+        assert!(
+            attempts.load(Ordering::SeqCst) >= 8,
+            "retries on both sides of the attached watch"
+        );
+        logs_assert(|lines: &[&str]| {
+            let warnings = lines
+                .iter()
+                .filter(|line| line.contains("WARN") && line.contains("no idle transport"))
+                .count();
+            match warnings {
+                2 => Ok(()),
+                n => Err(format!(
+                    "{n} warnings, not one before and one after the watch"
+                )),
+            }
+        });
     }
 }

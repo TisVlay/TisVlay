@@ -359,6 +359,19 @@ impl MockHandle {
         }
     }
 
+    /// Make `power_off` meet a dead link: the connection closes and the
+    /// call fails with `ConnectionClosed`, with the TV as on as it was.
+    /// Pass `enabled = false` to restore the default power-off.
+    #[instrument(skip(self))]
+    pub fn set_power_off_closes(&self, address: &str, enabled: bool) {
+        let mut state = self.state.lock();
+        if enabled {
+            state.power_off_closes.insert(address.to_string());
+        } else {
+            state.power_off_closes.remove(address);
+        }
+    }
+
     /// Make `screen_off` meet a dead link: the connection closes and the
     /// call fails with `ConnectionClosed`, as a network TV's does when
     /// a send is the first thing to notice an outage. Pass
@@ -422,6 +435,20 @@ impl MockHandle {
             state.state_query_fails.insert(address.to_string());
         } else {
             state.state_query_fails.remove(address);
+        }
+    }
+
+    /// Make `subscribe_state` fail with `ConnectionClosed`, as a link that
+    /// closes between a dial's state read and its subscription does: an
+    /// error, not the `NotSupported` a poll-only backend answers. Pass
+    /// `enabled = false` to subscribe again.
+    #[instrument(skip(self))]
+    pub fn set_subscribe_state_fails(&self, address: &str, enabled: bool) {
+        let mut state = self.state.lock();
+        if enabled {
+            state.subscribe_state_fails.insert(address.to_string());
+        } else {
+            state.subscribe_state_fails.remove(address);
         }
     }
 
@@ -564,6 +591,46 @@ mod tests {
 
         handle.cut_link("mock://successor");
         assert!(states.recv().await.is_none(), "a cut ends the stream");
+    }
+
+    /// A close takes the connection's registrations as a drop does: its
+    /// streams end there, and no sender of its stays in the shared state
+    /// for an injection to push to. A successor's are left alone.
+    #[tokio::test]
+    async fn a_closed_connection_ends_its_streams_and_keeps_no_sender() {
+        use tokio::sync::mpsc::error::TryRecvError;
+
+        let (connector, _discovery, handle) = new_test_parts();
+        let cfg = vendor_config("mock://closed");
+
+        let mut old = connector.connect(&cfg).await.expect("first connect");
+        let mut old_states = old.subscribe_state().await.expect("subscribe");
+        let mut old_events = old.subscribe_events().await.expect("subscribe");
+        old_states.recv().await.expect("the initial snapshot");
+        let mut new = connector.connect(&cfg).await.expect("second connect");
+        let mut states = new.subscribe_state().await.expect("subscribe");
+        let _events = new.subscribe_events().await.expect("subscribe");
+        states.recv().await.expect("the initial snapshot");
+
+        old.close().await.expect("close");
+        assert!(
+            matches!(old_states.try_recv(), Err(TryRecvError::Disconnected)),
+            "a close ends the state stream"
+        );
+        assert!(
+            matches!(old_events.try_recv(), Err(TryRecvError::Disconnected)),
+            "a close ends the event stream"
+        );
+        drop(old);
+        {
+            let shared = handle.state.lock();
+            assert_eq!(shared.subscription_txs["mock://closed"].len(), 1);
+            assert_eq!(shared.event_txs["mock://closed"].len(), 1);
+        }
+
+        handle.inject_power_state("mock://closed", PowerState::ScreenOff);
+        let pushed = states.recv().await.expect("the successor's stream is open");
+        assert_eq!(pushed.power_state, PowerState::ScreenOff);
     }
 
     /// The override survives reconnects — drops the first connection,

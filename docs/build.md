@@ -42,7 +42,7 @@ Three checks take minutes cold or need the network, so they run as CI jobs rathe
 
 | Change | Jobs |
 |---|---|
-| Docs-only | `checks` (file checks, typos and the workflow linters) |
+| Docs-only | `checks` (file checks, typos, the workflow linters and the desktop entry's validation) |
 | Docs-only, touching the book | `checks`, `docs` |
 | Anything else | `checks`, `ci`, `msrv`, `features`, `docs` |
 | Touching a packaging input | also `packages`: the packages and their SBOMs build as the release builds them, unsigned, on both architectures (`just package-all`, `just sbom-check`) |
@@ -51,6 +51,8 @@ Three checks take minutes cold or need the network, so they run as CI jobs rathe
 A tag is otherwise the first to find that the packages no longer build, which is what `packages` is for. Its steps and tool pins are those of the `build` job in `build-packages.yml`, kept in step by hand: that workflow can't be called from `ci.yml`, since its signing jobs ask for a token `ci.yml` doesn't grant.
 
 If the diff can't be computed, everything runs. A new push to a PR cancels its in-progress run; pushes to main never cancel each other. The `CI result` job fails if any job failed or was cancelled, and counts gated-off jobs as passing, so it's the one check to require if main gets branch protection.
+
+One prek hook runs locally and not in CI: `i18n-check`, which compares the translation templates with what the sources give. It needs the dev shell's extractors ([i18n.md § Workflow](i18n.md#workflow)), so the `ci` job skips it by name.
 
 ## Lint policy
 
@@ -74,7 +76,7 @@ Every gate recipe denies warnings: `just clippy`, `just doc` and `just test-ci` 
 6. **Generated code** (Slint's `include_modules!` in `tisvlay-gui`) sits in a module that allows `warnings` plus the clippy groups, so no lint added later has to revisit it. Deny-level lints such as `unsafe_code` still apply.
 7. **`unsafe` is confined.** `unsafe_code` is `deny`, not `forbid`, so the few files that need FFI can opt out with a reasoned file-level `#![expect(unsafe_code)]`. Every block gets a `// SAFETY:` comment (`undocumented_unsafe_blocks`) and does one unsafe operation (`multiple_unsafe_ops_per_block`).
 8. **Test code may unwrap, panic, index and print.** `.config/clippy.toml` sets the matching `allow-*-in-tests` keys. They cover `#[test]` fns and `#[cfg(test)]` modules, but not helper fns under `tests/`.
-9. **A tool that joins `just check`** comes from the flake devShell (built there from source when nixpkgs lags, as tombi is) and gets a prek hook whose id matches its recipe name, with a file filter where one is cheap.
+9. **A tool that joins `just check`** comes from the flake devShell and gets a prek hook whose id matches its recipe name, with a file filter where one is cheap.
 
 ### Workflows
 
@@ -84,6 +86,10 @@ Every gate recipe denies warnings: `just clippy`, `just doc` and `just test-ci` 
 - **zizmor** audits the workflows and the Dependabot config for security problems at its default (`regular`) persona: unpinned actions, persisted checkout credentials, broad permissions, template injection, and Dependabot updates without a cooldown. CI gives it a token, which adds the online audits, such as a pinned SHA that no longer matches its version comment. Locally it runs offline unless `GH_TOKEN` is set (`GH_TOKEN=$(gh auth token) just zizmor`).
 - **Actions are pinned to a commit SHA**, with the release in a comment (`uses: actions/checkout@<sha> # v7.0.1`). Dependabot updates both, after its one-week cooldown. To pin a newly added action, run `GITHUB_TOKEN=$(gh auth token) pinact run`.
 - **A zizmor ignore states its reason** in a comment on the line above `# zizmor: ignore[<audit>]`, as `test-report.yml`'s `workflow_run` trigger does.
+
+### Desktop entry
+
+`just desktop-entry` runs `desktop-file-validate` over `packaging/freedesktop/org.tisvlay.Gui.desktop`, the entry the `.deb`, `.rpm` and Arch packages install as it is. It runs as a prek hook when the entry changes, and in CI's `checks` job on every change. That job installs the tool from the runner's distribution, so its release isn't pinned to the dev shell's, and an older one checks less: the dev shell's is the stricter of the two. The Nix package writes its own entry with `makeDesktopItem`, which validates what it writes during the build.
 
 ### Parsers of outside input
 
@@ -131,7 +137,7 @@ In the workspace `Cargo.toml`:
 
 The GUI is split across two crates so the Slint-generated code — about 120k lines of Rust, compiled on one thread by rustc's front end — builds alongside the zenoh/SDK chain instead of after it. Each has a build script:
 
-- [`tisvlay-gui/build.rs`](../crates/tisvlay-gui/build.rs) **compiles the Slint UI** from the crate's `slint-project.json` (the main file and the language edition) via `slint_build::compile_with_config`, generating the Rust code that `slint::include_modules!()` in that crate reads at compile time (plus the `lang/` catalogs' `.mo` files). The crate depends only on `slint`. Slint names the gettext domain after this package, which is why the UI crate holds the `tisvlay-gui` name.
+- [`tisvlay-gui/build.rs`](../crates/tisvlay-gui/build.rs) **compiles the Slint UI** from the crate's `slint-project.json` (the main file and the language edition) via `slint_build::compile_with_config`, generating the Rust code that `slint::include_modules!()` in that crate reads at compile time The crate depends only on `slint`. Slint names the gettext domain after this package, which is why the UI crate holds the `tisvlay-gui` name.
 - [`tisvlay-gui-app/build.rs`](../crates/tisvlay-gui-app/build.rs) belongs to the crate with the handwritten code and the `tisvlay-gui` binary (its library is still named `tisvlay_gui`), and does two things:
 
 1. **Emit `TISVLAY_BUILD_*` env vars** for the diagnostic blob's `gui.{target,rustc,git_sha}` fields. Hand-rolled rather than via `vergen-gix`, which would pull tens of gitoxide crates for three env vars: target triple from cargo's `TARGET`, rustc semver parsed from `rustc -V`, git SHA from `git rev-parse --short=7 HEAD`. Failures emit the `TISVLAY_BUILD_UNKNOWN` sentinel (vendored tarball, Nix sandbox without `.git/`, missing git binary); `diagnostic::maybe_git_sha` collapses that to JSON `null`.
@@ -229,8 +235,9 @@ Patterns to revisit when their gating condition fires:
 - **clippy's generic `allow-in-tests`** (rust-clippy#17520): once it ships, replace the per-lint `allow-*-in-tests` keys in `.config/clippy.toml`, and delete the integration-test roots' `#![expect(clippy::unwrap_used, clippy::panic)]`.
 - **The yearly pedantic probe**: once a year, run clippy once with `-W clippy::pedantic` (and the nursery lints worth a look) and consider new hand-picked lints for `[workspace.lints]`. No group is ever enabled (§ Lint policy).
 - **A Slint release with slint-ui/slint#14927**: drop `Focusable`'s `init` that runs `focus-in` for a control created with focus, and the notes on it in [concerns/slint-gotchas.md](concerns/slint-gotchas.md) and [gui/remote-navigation.md](gui/remote-navigation.md); the navigation tests cover the created-and-focused case.
-- **nixpkgs' `slint-lsp` reaching the Slint pin**: delete `packaging/nix/slint-lsp.nix` and use nixpkgs' package in the dev shell.
-- **tombi**: when nixpkgs reaches the pinned version, drop the flake override. Bump the pin and CI's `tombi@<version>` together.
+- **A Slint bump past nixpkgs' `slint-lsp`**: the dev shell takes nixpkgs' `slint-lsp`, which must be at least the Slint pin. If a bump gets ahead of it, build it at the pin as `packaging/nix/slint-viewer.nix` does the viewer.
+- **CI's linter pins**: the dev shell takes nixpkgs' tombi, typos, zizmor, shellcheck, actionlint, cargo-deny and cargo-shear, and `ci.yml` installs each at a pinned version. Move CI's pins to nixpkgs' versions with each flake update that moves one, and install-action's own pin with them when its manifest doesn't have a version yet. Then commit whatever `just fmt` and the linters change.
+- **CI's packaging pins**: the dev shell takes nixpkgs' zig, cargo-zigbuild, cargo-auditable, cargo-cyclonedx and rust-audit-info, and `build-packages.yml`'s `build` job and `ci.yml`'s `packages` job install each at a pinned version, Zig through `setup-zig`. Move both jobs' pins to nixpkgs' versions with each flake update that moves one, and run `just package-test` when Zig moves: the glibc baseline's stubs come from it.
 - **actionlint and `$/`**: once actionlint accepts GitHub's self-repository `uses: $/…` syntax, switch `release.yml`'s call to `build-packages.yml` over to it and drop that line's zizmor ignore. Then check that the next tag's attestations still name `build-packages.yml` as the signer.
 - **The linux-cec fork**: the workspace's `[patch.crates-io]` takes linux-cec (and its linux-cec-sys and linux-cec-macros siblings) from our fork's `rc-passthru` branch, for the log-address flags setter `remote_keys` needs and a fix for reading a claim in progress. Once a linux-cec release carries both (the drafts are [bugs/upstream-linux-cec-log-addr-flags.md](bugs/upstream-linux-cec-log-addr-flags.md) and [bugs/upstream-linux-cec-unclaimed-slots.md](bugs/upstream-linux-cec-unclaimed-slots.md)), drop the `[patch]`, `deny.toml`'s `allow-git` entry and `packaging/nix/package.nix`'s `outputHashes` entry. Until then, moving the `rev` (by hand or a Dependabot bump) moves the `outputHashes` hash with it, and `just sbom-check` can't tell the fork from crates.io's 0.2.1, since it compares `name@version`.
 - **zenoh 2.x, and every zenoh-ext bump**: zenoh is a public dependency of `tisvlay-protocol`, so a zenoh major is a breaking release of the protocol and the SDK. zenoh-ext is pinned `~1.10` because the SDK uses its `unstable` API: move the pin deliberately, checking the advanced-subscriber API the SDK's mirrors use.

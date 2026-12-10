@@ -19,7 +19,7 @@ path = "src/lib.rs"
 slint = { workspace = true }
 
 [build-dependencies]
-slint-build = "=1.19.0"
+slint-build = "=1.19.1"
 
 [lints]
 workspace = true

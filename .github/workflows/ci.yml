@@ -65,8 +65,8 @@ jobs:
           built=false; grep -qE "$packaging" <<< "$files" && built=true
           printf 'packaging=%s\n' "$built" >> "$GITHUB_OUTPUT"
 
-  # File checks, typos and the workflow linters on every run, drafts and
-  # docs-only PRs included. On code changes the ci job's lint step repeats
+  # File checks, typos, the workflow linters and the desktop entry's
+  # validation on every run, drafts and docs-only PRs included. On code changes the ci job's lint step repeats
   # the file checks and typos with the Rust hooks.
   checks:
     runs-on: ubuntu-latest
@@ -79,13 +79,13 @@ jobs:
 
       # Pinned to the flake's versions, like the ci job's tools.
       - name: Setup
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: |
             just
             shellcheck@0.11.0
-            typos@1.51.1
-            zizmor@1.31.0
+            typos@1.52.2
+            zizmor@1.33.1
 
       # actionlint isn't in install-action's manifest, and it's a Go program,
       # not a crate, so the cargo-binstall fallback can't install it. Fetch
@@ -104,8 +104,18 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/bin" actionlint
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      # desktop-file-validate, for the desktop-entry hook, from the
+      # runner's distribution: not pinned to the flake's release, and an
+      # older one checks less (0.27 passes a list's stray trailing
+      # semicolon in `Implements=`, which 0.28 refuses).
+      - name: desktop-file-utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            desktop-file-utils
+
       - name: File checks
-        uses: j178/prek-action@44924fe9ef4a6f88253c4b6b1bf11c689d3ce53d # v3.1.0
+        uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
         env:
           # zizmor's online audits (such as a pinned SHA that doesn't match
           # its version comment) read the GitHub API.
@@ -115,7 +125,7 @@ jobs:
             --all-files
             check-added-large-files check-merge-conflict check-toml
             check-yaml end-of-file-fixer trailing-whitespace typos
-            actionlint zizmor
+            actionlint zizmor desktop-entry
 
   ci:
     needs: changes
@@ -132,11 +142,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # gettext's msgfmt and a locale that isn't C: the tray's test of a
+      # real catalog lookup compiles one and reads it under en_US.UTF-8.
       - name: Libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libfontconfig1-dev
+            libfontconfig1-dev gettext locales
+          sudo locale-gen en_US.UTF-8
 
       - name: Toolchain
         run: |
@@ -147,17 +160,17 @@ jobs:
       # dictionaries) are pinned to the flake's versions so local and CI
       # agree; bump them together after a `nix flake update`.
       - name: Setup
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: |
             cargo-about@0.9.1
-            cargo-deny@0.20.2
+            cargo-deny@0.22.2
             cargo-llvm-cov
             cargo-nextest
-            cargo-shear@1.14.0
+            cargo-shear@1.14.1
             just
-            tombi@1.7.1
-            typos@1.51.1
+            tombi@1.11.3
+            typos@1.52.2
 
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -167,10 +180,13 @@ jobs:
           # target/ tarball and the next run pays the full cold cost.
           cache-on-failure: true
 
-      # The workflow linters are skipped here: the checks job runs them on
-      # every change, and this job doesn't install them.
+      # The workflow linters and the desktop entry's validation are skipped
+      # here: the checks job runs them on every change, and this job doesn't
+      # install them.
+      # i18n-check is skipped everywhere in CI: the templates come from the
+      # dev shell's xgettext, and the runner's can't read Rust.
       - name: Lint
-        uses: j178/prek-action@44924fe9ef4a6f88253c4b6b1bf11c689d3ce53d # v3.1.0
+        uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
         with:
           extra-args: >-
             --all-files
@@ -179,6 +195,8 @@ jobs:
             --skip test
             --skip actionlint
             --skip zizmor
+            --skip i18n-check
+            --skip desktop-entry
 
       # Single instrumented build for clippy + tests + doc tests +
       # coverage report — see `just test-ci` and `docs/build.md`
@@ -287,7 +305,7 @@ jobs:
             libfontconfig1-dev
 
       - name: Setup
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: |
             cargo-hack
@@ -323,7 +341,7 @@ jobs:
         run: rustup show
 
       - name: Setup
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: |
             lychee@0.24.2
@@ -368,17 +386,19 @@ jobs:
         with:
           persist-credentials: false
 
+      # gettext's msgfmt compiles the tray's translations
+      # (`just i18n-compile`).
       - name: Libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libfontconfig1-dev uuid-runtime
+            libfontconfig1-dev uuid-runtime gettext
 
       - name: Toolchain
         run: rustup show
 
       - name: Setup
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: |
             cargo-about@0.9.1
@@ -392,7 +412,7 @@ jobs:
       - name: Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          version: 0.16.0
+          version: 0.17.1
           use-cache: false
 
       - name: Package

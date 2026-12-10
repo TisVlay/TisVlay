@@ -131,9 +131,15 @@ test-ci:
     cargo llvm-cov report {{ cov_exclude }} \
         --fail-under-lines {{ cov_baseline_lines }} --summary-only
 
+# Validate the settings window's desktop entry, as the packages ship it,
+# against the Desktop Entry specification.
+[group('check')]
+desktop-entry:
+    desktop-file-validate packaging/freedesktop/org.tisvlay.Gui.desktop
+
 # Run all fast checks in order (what prek runs)
 [group('check')]
-check: deny shear typos actionlint zizmor licenses-html fmt build clippy doc test
+check: deny shear typos actionlint zizmor desktop-entry licenses-html fmt build clippy doc test
 
 # --- Slow / networked checks (CI jobs) ---------------------------------
 #
@@ -198,51 +204,104 @@ licenses-html:
 
 # --- i18n / translation catalogs ---------------------------------------
 #
-# One translatable crate today: `tisvlay-gui` (Slint UI + Rust). It owns
-# its gettext domain and `.pot` template; per-locale `.po` files live
-# under `crates/tisvlay-gui/lang/<locale>/LC_MESSAGES/tisvlay-gui.po`.
-# The tray's user-facing strings (menu items, notification copy) are
-# not gettext-wired yet — tracked in docs/ideas/switchover-followups.md.
-#
-# `i18n-extract` rebuilds the `.pot` template from source. The pass
-# combines Rust (`gettext("…")` via xgettext) and Slint (`@tr("…")`
-# via slint-tr-extractor) into one `.pot`. Run this whenever
-# user-facing strings change.
-#
-# `i18n-update` merges the refreshed `.pot` into every existing
-# per-locale `.po`, marking new entries fuzzy and obsoleting
-# removed ones.
-#
-# Nothing compiles the `.po` files to `.mo` yet: only English ships.
-# docs/i18n.md says what the first translation needs.
+# Two gettext domains, each with its `.pot` template and per-locale `.po`
+# files under its crate's `lang/`: `tisvlay-gui` (the window: Slint UI +
+# Rust) and `tisvlay-tray`. docs/i18n.md has the layout and the workflow,
+# and what the window's first translation still needs.
 gui_lang_dir := "crates/tisvlay-gui/lang"
 gui_pot := gui_lang_dir + "/tisvlay-gui.pot"
+tray_lang_dir := "crates/tisvlay-tray/lang"
+tray_pot := tray_lang_dir + "/tisvlay-tray.pot"
 
-# Extract translatable strings into the .pot template.
-[group('check')]
-i18n-extract:
-    @mkdir -p {{ gui_lang_dir }}
-    # Rust pass: xgettext on every gettext()/ngettext() call site.
+# A template in the form that is committed: references by file with no
+# line numbers, entries by file, unwrapped, and no creation date, so that
+# it changes only when a string does. Only for a template fresh from the
+# extractors: a second pass would order it differently.
+[private]
+_i18n-finish pot:
+    msgcat --add-location=file --sort-by-file --no-wrap -o {{ pot }} {{ pot }}
+    sed -i '/^"POT-Creation-Date: /d' {{ pot }}
+
+# The window's template, written to `pot`: Rust (`gettext("…")`, by
+# xgettext) and Slint (`@tr("…")`, by slint-tr-extractor, joined to it).
+[private]
+_i18n-gui-pot pot: && (_i18n-finish pot)
+    @mkdir -p "$(dirname {{ pot }})"
     xgettext --language=Rust --keyword=gettext --keyword=ngettext:1,2 \
         --from-code=UTF-8 --package-name=tisvlay-gui \
         --copyright-holder='TisVlay contributors' \
-        --output={{ gui_pot }} \
+        --output={{ pot }} \
         $(find crates/tisvlay-gui-app/src -name '*.rs')
-    # Slint pass: append @tr() strings to the same .pot via --join-existing.
     slint-tr-extractor --join-existing --default-domain=tisvlay-gui \
         --package-name=tisvlay-gui \
-        -o {{ gui_pot }} \
+        -o {{ pot }} \
         $(find crates/tisvlay-gui/ui -name '*.slint')
-    @echo "Wrote {{ gui_pot }} — review and commit."
 
-# Merge the refreshed .pot into every existing per-locale .po file.
+# The tray's template, written to `pot`. `gettext` is the only keyword:
+# the crate's own lookup, which every message goes through. A comment
+# that starts with "Translators:" above a call goes to the translator.
+[private]
+_i18n-tray-pot pot: && (_i18n-finish pot)
+    @mkdir -p "$(dirname {{ pot }})"
+    xgettext --language=Rust --keyword --keyword=gettext \
+        --add-comments=Translators: \
+        --from-code=UTF-8 --package-name=tisvlay-tray \
+        --copyright-holder='TisVlay contributors' \
+        --output={{ pot }} \
+        $(find crates/tisvlay-tray/src -name '*.rs')
+
+# Extract translatable strings into the .pot templates; commit what changes.
+[group('check')]
+i18n-extract: (_i18n-gui-pot gui_pot) (_i18n-tray-pot tray_pot)
+
+_i18n_check_dir := "target/i18n-check"
+
+# Extracts beside the build and compares, changing nothing in the tree.
+# The templates' bytes are the dev shell's extractors': another release of
+# gettext or slint-tr-extractor may write them differently.
+#
+# Fail if a committed .pot template isn't what the sources give
+[group('check')]
+i18n-check: (_i18n-gui-pot _i18n_check_dir / "tisvlay-gui.pot") (_i18n-tray-pot _i18n_check_dir / "tisvlay-tray.pot")
+    @for pot in {{ gui_pot }} {{ tray_pot }}; do \
+        diff -u "$pot" "{{ _i18n_check_dir }}/$(basename "$pot")" \
+            || { echo "$pot is stale: run \`just i18n-extract\` and commit it" >&2; exit 1; }; \
+    done
+
+# Merge the refreshed .pot templates into every existing per-locale .po
+# file, marking new entries fuzzy and obsoleting removed ones.
 [group('check')]
 i18n-update: i18n-extract
-    @for po in {{ gui_lang_dir }}/*/LC_MESSAGES/tisvlay-gui.po; do \
-        if [ -f "$po" ]; then \
-            echo "Merging {{ gui_pot }} into $po"; \
-            msgmerge --update --backup=none "$po" "{{ gui_pot }}"; \
-        fi; \
+    @for pot in {{ gui_pot }} {{ tray_pot }}; do \
+        for po in "$(dirname "$pot")"/*/LC_MESSAGES/"$(basename "$pot" .pot)".po; do \
+            if [ -f "$po" ]; then \
+                echo "Merging $pot into $po"; \
+                msgmerge --update --backup=none "$po" "$pot"; \
+            fi; \
+        done; \
+    done
+
+# Where the compiled catalogs go: `share/locale` beside the build's
+# profile directories, which is where a binary under `target/` looks for
+# them (its prefix's `share/locale`), and what nfpm ships as
+# /usr/share/locale.
+_locale_dir := "target/share/locale"
+
+# Starts from nothing each time, so a language that left the tree leaves
+# the directory too; a catalog that doesn't pass `msgfmt --check` fails it.
+#
+# Compile the tray's .po files into the catalogs a dev tray and the packages read
+[group('check')]
+i18n-compile:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rm -rf "{{ _locale_dir }}"
+    mkdir -p "{{ _locale_dir }}"
+    for po in {{ tray_lang_dir }}/*/LC_MESSAGES/tisvlay-tray.po; do
+        [ -f "$po" ] || continue
+        messages="{{ _locale_dir }}/$(basename "$(dirname "$(dirname "$po")")")/LC_MESSAGES"
+        mkdir -p "$messages"
+        msgfmt --check -o "$messages/tisvlay-tray.mo" "$po"
     done
 
 # --- Documentation site (mdBook → Read the Docs) ------------------------
@@ -385,7 +444,7 @@ cov-ratchet lines=cov_baseline_lines: _cov-collect
 #
 #   SITE=home just daemon-start                # env-var override
 #   just --set site home daemon-start          # --set override
-#   DPMS_CONNECTOR=card1-HDMI-A-1 just daemon-start
+#   DPMS_CONNECTOR=pci-0000:01:00.0/HDMI-A-1 just daemon-start
 #   EPHEMERAL=true just daemon-start           # no state file
 #   GUI_MCP=true just gui-start                # Slint MCP on :9315
 #
@@ -406,7 +465,7 @@ site := env("SITE", "main")
 ephemeral := env("EPHEMERAL", "false")
 
 # Extra DRM connector to watch for DPMS transitions, dispatched to
-# every automated TV (e.g. card1-HDMI-A-1) — the override for mocks
+# every automated TV (e.g. pci-0000:01:00.0/HDMI-A-1) — the override for mocks
 # and failed EDID matches. EDID-matched connectors are watched
 # automatically, scoped per TV. Empty = automatic watchers only.
 dpms_connector := env("DPMS_CONNECTOR", "")
@@ -472,7 +531,7 @@ greeter-start:
 
 # Start the tray (user profiles appear when session-start is up).
 [group('dev')]
-tray-start:
+tray-start: i18n-compile
     RUST_LOG="{{ _tray_log }}" \
         cargo run --profile {{ _dev_profile }} --bin tisvlay -- service tray \
             --socket "{{ socket }}" --user-socket "{{ user_socket }}" \
@@ -487,7 +546,7 @@ tray-start:
 #
 # Stage a mock TV with its automation in a given state, for a look at the tray's icon
 [group('dev')]
-tray-stage automation="automated":
+tray-stage automation="automated": i18n-compile
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{ automation }}" in
@@ -656,17 +715,17 @@ completions:
 
 # Build .deb package
 [group('package')]
-package-deb: licenses-html completions package-build
+package-deb: licenses-html completions i18n-compile package-build
     cargo nfpm package -p tisvlay-cli --no-build --profile dist --target {{ _package_triple }} -f deb
 
 # Build .rpm package
 [group('package')]
-package-rpm: licenses-html completions package-build
+package-rpm: licenses-html completions i18n-compile package-build
     cargo nfpm package -p tisvlay-cli --no-build --profile dist --target {{ _package_triple }} -f rpm
 
 # Build Arch Linux package
 [group('package')]
-package-archlinux: licenses-html completions package-build
+package-archlinux: licenses-html completions i18n-compile package-build
     cargo nfpm package -p tisvlay-cli --no-build --profile dist --target {{ _package_triple }} -f archlinux
 
 # Build all package formats
@@ -732,8 +791,10 @@ package-test: package-all
     try fedora:latest "dnf install -y -q /dist/$rpm >/dev/null"
     # Arch's image does the same through pacman's NoExtract, and comes
     # with no package database, which the window's libraries are
-    # resolved from.
-    try archlinux:latest "sed -i '/^NoExtract/d' /etc/pacman.conf && pacman -Sy --noconfirm >/dev/null && pacman -U --noconfirm /dist/$arch >/dev/null"
+    # resolved from. Installing the package over itself is an upgrade to
+    # pacman, which runs a scriptlet of its own for one: the postinstall
+    # script has to run then too, and its closing words show that it did.
+    try archlinux:latest "sed -i '/^NoExtract/d' /etc/pacman.conf && pacman -Sy --noconfirm >/dev/null && pacman -U --noconfirm /dist/$arch >/dev/null && pacman -U --noconfirm /dist/$arch | grep 'tisvlay installed' >/dev/null"
 
 sbom_dir := "target/sbom"
 

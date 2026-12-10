@@ -15,7 +15,7 @@ Slint marks the `winit_030` module as "may be removed or changed in future minor
 
 ### Pin
 
-`slint = "=1.19.0"` — exact-version pin in the root `Cargo.toml`'s `[workspace.dependencies]`, shared by `tisvlay-gui` and `tisvlay-gui-app`. The matching test dependency `i-slint-backend-testing` and `slint-build` are similarly exact-pinned to `=1.19.0` (the latter so the `.slint` compiler can't desync from the runtime under `cargo update`).
+`slint = "=1.19.1"` — exact-version pin in the root `Cargo.toml`'s `[workspace.dependencies]`, shared by `tisvlay-gui` and `tisvlay-gui-app`. The matching test dependency `i-slint-backend-testing` and `slint-build` are similarly exact-pinned to `=1.19.1` (the latter so the `.slint` compiler can't desync from the runtime under `cargo update`).
 
 ### Risk
 

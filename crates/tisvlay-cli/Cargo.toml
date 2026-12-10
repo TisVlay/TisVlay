@@ -67,11 +67,21 @@ contents = [
     { src = "packaging/completions/tisvlay.bash", dst = "/usr/share/bash-completion/completions/tisvlay" },
     { src = "packaging/completions/tisvlay.zsh", dst = "/usr/share/zsh/site-functions/_tisvlay" },
     { src = "packaging/completions/tisvlay.fish", dst = "/usr/share/fish/vendor_completions.d/tisvlay.fish" },
+    # The tray's translations, compiled by `just i18n-compile` (a package-*
+    # prerequisite): one catalog per language in the tree, and an empty
+    # directory while there is none.
+    { src = "target/share/locale", dst = "/usr/share/locale", type = "tree" },
 ]
 
 [package.metadata.nfpm.scripts]
 postinstall = "packaging/scripts/postinstall.sh"
 preremove = "packaging/scripts/preremove.sh"
+
+# pacman runs `post_upgrade`, not `post_install`, when a package replaces
+# an installed one, and nfpm fills that only from this Arch-specific key.
+# The one script serves both: it tells the calls apart by `$2`.
+[package.metadata.nfpm.archlinux.scripts]
+postupgrade = "packaging/scripts/postinstall.sh"
 
 # Runtime deps. Daemons / CLI / session / tray only need glibc; the GUI
 # additionally links fontconfig at load time and dlopens libGL/libEGL

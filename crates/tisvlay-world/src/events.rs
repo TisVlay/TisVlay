@@ -155,7 +155,7 @@ pub enum InEvent {
     /// A desktop/power event from an adapter (logind, DPMS, the greeter's
     /// idle), dispatched through the system profile to per-TV actions. A
     /// `connector` scopes the event to the TV mirroring that DRM
-    /// connector; TVs without a mapping treat every event as global.
+    /// connector; a TV matched to none ignores it.
     System {
         event: SystemEvent,
         connector: Option<String>,
@@ -191,9 +191,16 @@ pub enum InEvent {
     /// by the daemon's device watcher at monitor-request time and
     /// whenever udev reports a device coming or going.
     DeviceAvailability { tv: Uuid, available: bool },
-    /// The desktop probe matched a TV's hardware identity to a DRM
-    /// connector.
-    ConnectorMatched { tv: Uuid, connector: String },
+    /// The desktop probe's match for a TV: the DRM connector it mirrors,
+    /// or `None` when its match ended. `remembered` says the probe made
+    /// the match itself, so it is kept on the TV's record and stands
+    /// across restarts; a match the TV's display connector setting made
+    /// is not, since the setting is already there.
+    ConnectorMatched {
+        tv: Uuid,
+        connector: Option<String>,
+        remembered: bool,
+    },
     /// Config-derived connector statics for a TV, evaluated by the
     /// reactor (which owns the connectors) at enrollment and on every
     /// dial spawn — present before any dial outcome exists.
@@ -238,6 +245,17 @@ pub enum RouteRequest {
 pub enum DeviceRequest {
     Monitor { tv: Uuid, path: std::path::PathBuf },
     Forget { tv: Uuid },
+}
+
+/// A connector match the world took from the store, for the daemon's
+/// desktop probe: the match a TV's record held when the TV was created
+/// from it, or what a reload's hand edit made of it (`None`: removed).
+/// The probe adopts it as its own standing match. Only what came from the
+/// store flows here, never a match the probe reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredMatch {
+    pub tv: Uuid,
+    pub connector: Option<String>,
 }
 
 /// Desktop/power events the profile dispatcher maps to TV actions.
@@ -337,6 +355,11 @@ pub enum Command {
         id: Uuid,
         input: Option<String>,
         reply: Option<Reply<tv::SetPrimaryInput>>,
+    },
+    SetDisplayConnector {
+        id: Uuid,
+        connector: Option<String>,
+        reply: Option<Reply<tv::SetDisplayConnector>>,
     },
     SetVolume {
         id: Uuid,
@@ -585,7 +608,8 @@ pub enum BackendEvent {
     State(Box<TvState>),
     /// The connection ended: the device or the network closed it, or it
     /// closed behind the daemon's own `power_off` on a network-style
-    /// transport, which `after_power_off` tells apart.
+    /// transport, which `after_power_off` tells apart. A `power_off` that
+    /// failed isn't one: the link that closed under it is the network's.
     Disconnected { after_power_off: bool },
     /// An in-place power-on met a closing link after its rpc had acked,
     /// whether or not the backend noticed. Sent ahead of the task's
@@ -720,6 +744,20 @@ impl Drained {
     }
 }
 
+/// Whether `name` can spell a display connector: the device its card
+/// hangs off, a slash, and the connector's own name
+/// (`pci-0000:01:00.0/HDMI-A-1`), each part non-empty and of visible
+/// ASCII. The daemon finds a connector by comparing spellings, never by
+/// joining one onto a path, so this only keeps out what can't be one: a
+/// typo, or the kernel's directory name, whose card number changes
+/// between boots.
+pub fn is_display_connector(name: &str) -> bool {
+    let part = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_graphic());
+    name.split_once('/').is_some_and(|(device, connector)| {
+        part(device) && part(connector) && !connector.contains('/')
+    })
+}
+
 /// One TV's persistable state — the store row, snapshotted from the world
 /// whenever config-shaped components change.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -732,6 +770,15 @@ pub struct TvRecord {
     pub system_profile: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_input: Option<String>,
+    /// The display connector the TV is cabled to, where the user set it;
+    /// unset leaves the match to the desktop probe's EDID comparison.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_connector: Option<String>,
+    /// The display connector the desktop probe matched the TV to, which
+    /// the daemon writes so the match stands across restarts. A record
+    /// holds this or `display_connector`, and the setting wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_connector: Option<String>,
     /// Vendor config verbatim, credentials included — disk only, never
     /// the wire.
     pub config: VendorConfig,
