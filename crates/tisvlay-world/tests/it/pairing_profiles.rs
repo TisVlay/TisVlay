@@ -202,6 +202,127 @@ async fn pair_reject_publishes_typed_failure_and_no_tv() {
     );
 }
 
+/// A pairing the vendor session ends as timed out fails with the timeout's
+/// own code and leaves no session and no TV behind, so the same TV pairs
+/// on the next try.
+#[tokio::test]
+async fn pair_timeout_publishes_typed_failure_and_leaves_nothing_behind() {
+    let (mut effects, client, _handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    let progress_key = format!("tisvlay/test/pairing/{id}/progress");
+
+    client.command(Command::Pair {
+        id,
+        attempt: Uuid::new_v4(),
+        name: "Unanswered".into(),
+        vendor: "mock".into(),
+        config: pairing_config("mock://pair-timeout", "timeout"),
+        managed: true,
+        reply: Some(Reply::new(40)),
+    });
+    let seen = collect_until(&mut effects, |e| {
+        progress_on(e, &progress_key, "failed").is_some()
+    })
+    .await;
+    let failed = seen
+        .iter()
+        .find_map(|e| progress_on(e, &progress_key, "failed"))
+        .unwrap();
+    assert_eq!(failed["code"], "pairing.timeout");
+
+    // No session is left to cancel, and no TV was created.
+    client.command(Command::CancelPair {
+        id,
+        reply: Some(Reply::new(41)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 41)).await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 41)),
+        Some(tisvlay_protocol::error::ErrorCode::PairingNotFound)
+    );
+    client.command(Command::SetVolume {
+        id,
+        level: 1,
+        reply: Some(Reply::new(42)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 42)).await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 42)),
+        Some(tisvlay_protocol::error::ErrorCode::TvNotFound)
+    );
+
+    // The same TV, under the same id, pairs once its prompt is accepted.
+    let attempt = Uuid::new_v4();
+    client.command(Command::Pair {
+        id,
+        attempt,
+        name: "Answered".into(),
+        vendor: "mock".into(),
+        config: pairing_config("mock://pair-timeout", "accept"),
+        managed: true,
+        reply: Some(Reply::new(43)),
+    });
+    let seen = collect_until(&mut effects, |e| {
+        progress_on(e, &progress_key, "complete").is_some()
+    })
+    .await;
+    let complete = seen
+        .iter()
+        .find_map(|e| progress_on(e, &progress_key, "complete"))
+        .unwrap();
+    assert_eq!(complete["attempt"], attempt.to_string());
+}
+
+/// A re-pair that times out fails the same way and keeps the TV, which
+/// takes another re-pair and goes on taking commands.
+#[tokio::test]
+async fn re_pair_timeout_fails_and_keeps_the_tv() {
+    let (mut effects, client, _handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    let progress_key = format!("tisvlay/test/pairing/{id}/progress");
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(
+            id,
+            "Den",
+            pairing_config("mock://repair-timeout", "timeout"),
+        )),
+        reply: Some(Reply::new(1)),
+    });
+    collect_until(&mut effects, |e| link_connected(e, true)).await;
+
+    for reply in [50, 51] {
+        let attempt = Uuid::new_v4();
+        client.command(Command::RePair {
+            id,
+            attempt,
+            reply: Some(Reply::new(reply)),
+        });
+        let seen = collect_until(&mut effects, |e| {
+            progress_on(e, &progress_key, "failed")
+                .is_some_and(|p| p["attempt"] == attempt.to_string())
+        })
+        .await;
+        assert_eq!(
+            seen.iter().find_map(|e| reply_err_code(e, reply)),
+            None,
+            "the re-pair starts"
+        );
+        let failed = seen
+            .iter()
+            .find_map(|e| progress_on(e, &progress_key, "failed"))
+            .unwrap();
+        assert_eq!(failed["code"], "pairing.timeout");
+    }
+
+    client.command(Command::SetVolume {
+        id,
+        level: 7,
+        reply: Some(Reply::new(52)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 52)).await;
+    assert_eq!(seen.iter().find_map(|e| reply_err_code(e, 52)), None);
+}
+
 #[tokio::test]
 async fn cancel_pair_terminates_manual_session() {
     let (mut effects, client, _handle) = spawn_reactor();
