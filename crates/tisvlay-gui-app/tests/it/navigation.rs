@@ -2364,8 +2364,11 @@ fn boot_two_tvs_editing_the_first(dirty: bool) -> (AppWindow, Rc<RefCell<usize>>
     (app, cancels)
 }
 
-/// Each way the selection leaves the edited TV, by name.
-fn selection_moves() -> Vec<(&'static str, fn(&AppWindow))> {
+/// A way the selection moves, by name.
+type SelectionMove = (&'static str, fn(&AppWindow));
+
+/// Each way the selection leaves the edited TV.
+fn selection_moves() -> Vec<SelectionMove> {
     vec![
         ("Down on the list", |app| {
             assert!(tab_to(app, "tvs-row-tv-1"), "Tab reaches the edited row");
