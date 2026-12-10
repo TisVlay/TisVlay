@@ -11,7 +11,7 @@ Deferred-work index. Each entry is a self-contained spec with rationale, path fo
 - [Richer `DispatchOutcome` return type for screen_on / screen_off](dispatch-outcome-return-type.md)
 - [Idempotent write rpcs via client-minted ids (extend caller re-issue to writes)](idempotent-write-rpcs.md)
 - [Virtual DRM connector for detached TVs](virtual-drm-connector.md)
-- [Display connector follow-ups (the two-TV hardware check still owed, a first guess that is wrong and kept, a moved cable, no action to forget a match, a display list that isn't live, a match shown for an absent connector, removal races, `--dpms-connector` beside the setting, a USB adapter's spelling)](connector-followups.md)
+- [Display connector follow-ups (the two-TV hardware check still owed, a first guess that is wrong and kept, a moved cable, a display list that isn't live, a match shown for an absent connector, removal races, `--dpms-connector` beside the setting, a USB adapter's spelling)](connector-followups.md)
 - [CEC backend follow-ups (relative volume, multi-transport identity, matching a USB-CEC TV to its connector without the setting, emulated-screen toggle, manual-entry label, vendor-OUI branding, inputattach start limit, the Pulse-Eight label)](cec-followups.md)
 - [Stable device alias for USB CEC adapters (a udev symlink so configs survive node renumbering)](cec-stable-device-alias.md)
 - [TV-driven PC power and input (what the TV-controls-the-PC plan left unplanned: input-change events, more than one TV, a leave-alone wake value, the EEPROM lever and a driver patch, LG remote keys and pointer)](tv-controls-pc.md)
