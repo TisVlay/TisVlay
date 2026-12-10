@@ -21,7 +21,7 @@ SyslogIdentifier=tisvlay-greeter
 # on-failure (not always): a clean exit — compositor disconnect at login, or an
 # unreadable socket — must not restart-loop. An idle watch that ends while the
 # login screen is idle is a failure: the restarted client lights the TV it had
-# blanked.
+# blanked. So is a closed session to the daemon, whatever was last sent.
 Restart=on-failure
 RestartSec=5
 

@@ -160,8 +160,12 @@ where
         tokio::select! {
             sample = timeouts.recv_async() => {
                 let Ok(sample) = sample else {
-                    // The session closed under us; nothing more will come.
-                    return Ok(());
+                    // The session closed under us: no timeout will arrive
+                    // and no put will leave. A lost daemon doesn't end here
+                    // (the client link redials by itself), so this session
+                    // is gone for good. Whatever was last sent, the way to
+                    // assert presence again is a fresh greeter.
+                    anyhow::bail!("greeter session closed");
                 };
                 wanted = timeout_seconds(&sample.payload().to_bytes());
             }
