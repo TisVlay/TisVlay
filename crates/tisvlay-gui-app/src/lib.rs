@@ -5028,10 +5028,9 @@ mod tests {
         let (app, _watch) = watch_alone(&daemon);
         assert!(app.get_daemon_loading() && !says_the_daemon_is_offline(&app));
         assert_eq!(app.get_daemon_health(), ServiceHealth::Unknown);
-        let client = daemon.clone();
         wait_for_ui(&app, move |app| {
             // Read before the view: known stays known.
-            let known = client.is_presence_known();
+            let known = daemon.is_presence_known();
             let offline = says_the_daemon_is_offline(app);
             assert!(known || !offline, "offline before the lookup answered");
             offline
