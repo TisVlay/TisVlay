@@ -500,9 +500,11 @@ export component AppWindow inherits Window {
     // selection back, and the TVs pane asks before discarding it for the
     // TV asked for. A move to another pane is held back before it
     // happens, where `navigate` and the history's steps are carried out
-    // (`EditPane.holds-nav`). A pane set past them is undone here and
-    // asked for again through `navigate`, and an edit whose form loads
-    // after the pane has changed is dropped.
+    // (`EditPane.holds-nav`), and so is a history step to another TV's
+    // entry, which would move the history with the selection. A pane
+    // set past them is undone here and asked for again through
+    // `navigate`, and an edit whose form loads after the pane has
+    // changed is dropped.
     property <string> selected-tv-uuid: root.selected-tv-index >= 0 && root.selected-tv-index < root.tvs.length
         ? root.tvs[root.selected-tv-index].uuid : "";
     property <bool> edit-out-of-sight: EditPane.tv-uuid != ""
@@ -568,11 +570,12 @@ export component AppWindow inherits Window {
     // `navigate` is the single choke point for pane changes (sidebar +
     // Rust click-throughs); `nav-back` / `nav-forward` replay the
     // Rust-owned history. `nav-enabled` keeps the shortcuts inert while
-    // the pairing wizard or a TV config edit owns the view.
+    // the pairing wizard owns the view. A TV config edit doesn't: a step
+    // asks it first, like any other move.
     callback navigate(Pane);
     callback nav-back();
     callback nav-forward();
-    out property <bool> nav-enabled: !PairingWizard.active && EditPane.tv-uuid == "";
+    out property <bool> nav-enabled: !PairingWizard.active;
     forward-focus: nav-scope;
 
     // About-pane button callbacks (Rust handles URL launch + clipboard write).
@@ -664,7 +667,7 @@ export component AppWindow inherits Window {
         // Keys no child took. Alt+Left/Right is the browser-style history
         // nav; a text input that consumes Alt+arrow (word-jump) wins
         // first, so we don't steal keys mid-edit, and `nav-enabled`
-        // covers the modal/edit flows that don't hold key focus. A bare
+        // covers the wizard, which doesn't hold key focus. A bare
         // Left or Right, which a slider, a spin box or an editing field
         // would have used, walks the detail's row, then jumps columns:
         // sidebar, list, detail. In couch mode Tab and Shift+Tab cycle

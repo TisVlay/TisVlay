@@ -430,8 +430,10 @@ export component ListRow inherits Focusable {
     activated => {
         root.clicked();
     }
+    // A bare Right enters the row's detail; with Alt it is the
+    // history's step forward, the shell's to take.
     key(event) => {
-        if (event.text == Key.RightArrow) {
+        if (event.text == Key.RightArrow && !event.modifiers.alt && !event.modifiers.control) {
             root.clicked();
             return accept;
         }

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: tisvlay-gui\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09 20:27-0600\n"
+"POT-Creation-Date: 2026-12-09 20:33-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -299,157 +299,157 @@ msgstr ""
 msgid "diagnostic info"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1332
+#: crates/tisvlay-gui-app/src/lib.rs:1330
 msgid "Requesting access…"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1334
+#: crates/tisvlay-gui-app/src/lib.rs:1332
 msgid "Authenticate as an administrator in the dialog."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1349
+#: crates/tisvlay-gui-app/src/lib.rs:1347
 msgid "Access granted"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1351
+#: crates/tisvlay-gui-app/src/lib.rs:1349
 msgid ""
 "Log out and back in to finish — a reboot is the most reliable, since the "
 "session manager can keep the old groups across a logout."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1358
+#: crates/tisvlay-gui-app/src/lib.rs:1356
 msgid "Couldn't enable access"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1360
+#: crates/tisvlay-gui-app/src/lib.rs:1358
 #, rust-format
 msgid "Access wasn't granted: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1363
+#: crates/tisvlay-gui-app/src/lib.rs:1361
 msgid "Try again"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1442
+#: crates/tisvlay-gui-app/src/lib.rs:1440
 #, rust-format
 msgid "Create profile failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1498
+#: crates/tisvlay-gui-app/src/lib.rs:1496
 #, rust-format
 msgid "Duplicate profile failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1559
+#: crates/tisvlay-gui-app/src/lib.rs:1557
 #, rust-format
 msgid "Delete profile failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1631
-#: crates/tisvlay-gui-app/src/lib.rs:1631
-#: crates/tisvlay-gui-app/src/lib.rs:1631
-#: crates/tisvlay-gui-app/src/lib.rs:1631
-#: crates/tisvlay-gui-app/src/lib.rs:1631
+#: crates/tisvlay-gui-app/src/lib.rs:1629
+#: crates/tisvlay-gui-app/src/lib.rs:1629
+#: crates/tisvlay-gui-app/src/lib.rs:1629
+#: crates/tisvlay-gui-app/src/lib.rs:1629
+#: crates/tisvlay-gui-app/src/lib.rs:1629
 #, rust-format
 msgid "Save change failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1722
+#: crates/tisvlay-gui-app/src/lib.rs:1720
 #, rust-format
 msgid "Reset field failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1735
+#: crates/tisvlay-gui-app/src/lib.rs:1733
 #, rust-format
 msgid "Reset all failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1749
+#: crates/tisvlay-gui-app/src/lib.rs:1747
 #, rust-format
 msgid "Rename failed: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1778
+#: crates/tisvlay-gui-app/src/lib.rs:1776
 msgid "Couldn't change volume"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1797
+#: crates/tisvlay-gui-app/src/lib.rs:1795
 msgid "Couldn't change backlight"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1816
+#: crates/tisvlay-gui-app/src/lib.rs:1814
 msgid "Couldn't change mute"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1843
+#: crates/tisvlay-gui-app/src/lib.rs:1841
 msgid "Couldn't turn screen on"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1845
+#: crates/tisvlay-gui-app/src/lib.rs:1843
 msgid "Couldn't turn screen off"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1862
+#: crates/tisvlay-gui-app/src/lib.rs:1860
 msgid "Couldn't switch input"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1881
+#: crates/tisvlay-gui-app/src/lib.rs:1879
 msgid "Power on failed"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1895
+#: crates/tisvlay-gui-app/src/lib.rs:1893
 msgid "Power off failed"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1910
+#: crates/tisvlay-gui-app/src/lib.rs:1908
 msgid "Couldn't update managed"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1932
+#: crates/tisvlay-gui-app/src/lib.rs:1930
 msgid "Couldn't change system profile"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1955
+#: crates/tisvlay-gui-app/src/lib.rs:1953
 msgid "Session service unavailable"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1957
+#: crates/tisvlay-gui-app/src/lib.rs:1955
 msgid "User-profile assignments require the per-user tisvlay-session service."
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1965
+#: crates/tisvlay-gui-app/src/lib.rs:1963
 msgid "Couldn't change user profile"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1982
+#: crates/tisvlay-gui-app/src/lib.rs:1980
 msgid "Couldn't change primary input"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:1996
+#: crates/tisvlay-gui-app/src/lib.rs:1994
 msgid "Couldn't remove TV"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:2017
-#: crates/tisvlay-gui-app/src/lib.rs:2017
+#: crates/tisvlay-gui-app/src/lib.rs:2015
+#: crates/tisvlay-gui-app/src/lib.rs:2015
 msgid "daemon"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:2023
+#: crates/tisvlay-gui-app/src/lib.rs:2021
 msgid "session"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:2034
-#: crates/tisvlay-gui-app/src/lib.rs:2034
+#: crates/tisvlay-gui-app/src/lib.rs:2032
+#: crates/tisvlay-gui-app/src/lib.rs:2032
 msgid "tray"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:2407
+#: crates/tisvlay-gui-app/src/lib.rs:2405
 #, rust-format
 msgid "Couldn't update the MAC: {0}"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/lib.rs:2554
-#: crates/tisvlay-gui-app/src/lib.rs:2554
+#: crates/tisvlay-gui-app/src/lib.rs:2552
+#: crates/tisvlay-gui-app/src/lib.rs:2552
 msgid "Couldn't open the TV's config"
 msgstr ""
 
@@ -468,7 +468,7 @@ msgstr ""
 msgid "session service"
 msgstr ""
 
-#: crates/tisvlay-gui-app/src/state_watch.rs:546
+#: crates/tisvlay-gui-app/src/state_watch.rs:545
 msgid "Address"
 msgstr ""
 
@@ -521,137 +521,137 @@ msgstr ""
 msgid "default"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:726
+#: crates/tisvlay-gui/ui/main.slint:729
 msgctxt "AppWindow"
 msgid "TVs"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:733
+#: crates/tisvlay-gui/ui/main.slint:736
 msgctxt "AppWindow"
 msgid "Profiles"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:740
+#: crates/tisvlay-gui/ui/main.slint:743
 msgctxt "AppWindow"
 msgid "Settings"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:747
+#: crates/tisvlay-gui/ui/main.slint:750
 msgctxt "AppWindow"
 msgid "About"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:814
+#: crates/tisvlay-gui/ui/main.slint:817
 msgctxt "AppWindow"
 msgid "Reload config files"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:842
+#: crates/tisvlay-gui/ui/main.slint:845
 msgctxt "AppWindow"
 msgid "Reload"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:856
+#: crates/tisvlay-gui/ui/main.slint:859
 msgctxt "AppWindow"
 msgid ""
 "Reload the daemon, session and tray config files from disk — applies edits "
 "made outside the app."
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:877
+#: crates/tisvlay-gui/ui/main.slint:880
 msgctxt "AppWindow"
 msgid "Daemon"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:883
+#: crates/tisvlay-gui/ui/main.slint:886
 msgctxt "AppWindow"
 msgid "Session"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/main.slint:889
+#: crates/tisvlay-gui/ui/main.slint:892
 msgctxt "AppWindow"
 msgid "Tray"
 msgstr ""
 
 #. can't hover still hears it.
-#: crates/tisvlay-gui/ui/widgets.slint:471
+#: crates/tisvlay-gui/ui/widgets.slint:473
 msgctxt "ContextualHelpButton"
 msgid "Show help"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1166
+#: crates/tisvlay-gui/ui/widgets.slint:1168
 msgctxt "LineEditField"
 msgid "Undo"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1170
+#: crates/tisvlay-gui/ui/widgets.slint:1172
 msgctxt "LineEditField"
 msgid "Redo"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1175
+#: crates/tisvlay-gui/ui/widgets.slint:1177
 msgctxt "LineEditField"
 msgid "Cut"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1179
+#: crates/tisvlay-gui/ui/widgets.slint:1181
 msgctxt "LineEditField"
 msgid "Copy"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1184
+#: crates/tisvlay-gui/ui/widgets.slint:1186
 msgctxt "LineEditField"
 msgid "Paste"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1188
+#: crates/tisvlay-gui/ui/widgets.slint:1190
 msgctxt "LineEditField"
 msgid "Select All"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1451
+#: crates/tisvlay-gui/ui/widgets.slint:1453
 msgctxt "InlineError"
 msgid "Dismiss"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1929
+#: crates/tisvlay-gui/ui/widgets.slint:1931
 msgctxt "ThemedSpinBox"
 msgid "Increase"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:1935
+#: crates/tisvlay-gui/ui/widgets.slint:1937
 msgctxt "ThemedSpinBox"
 msgid "Decrease"
 msgstr ""
 
 #. the universal verb makes for a useful screen-reader phrase.
-#: crates/tisvlay-gui/ui/widgets.slint:2186
+#: crates/tisvlay-gui/ui/widgets.slint:2188
 msgctxt "CopyBtn"
 msgid "Copy {}"
 msgstr ""
 
 #. the universal verb makes for a useful screen-reader phrase.
-#: crates/tisvlay-gui/ui/widgets.slint:2186
+#: crates/tisvlay-gui/ui/widgets.slint:2188
 msgctxt "CopyBtn"
 msgid "Copy"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:2385
+#: crates/tisvlay-gui/ui/widgets.slint:2387
 msgctxt "ConfirmDialog"
 msgid "OK"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:2522
+#: crates/tisvlay-gui/ui/widgets.slint:2524
 msgctxt "ConfirmDialog"
 msgid "Cancel"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:2554
+#: crates/tisvlay-gui/ui/widgets.slint:2556
 msgctxt "NameInputDialog"
 msgid "Create"
 msgstr ""
 
-#: crates/tisvlay-gui/ui/widgets.slint:2695
+#: crates/tisvlay-gui/ui/widgets.slint:2697
 msgctxt "NameInputDialog"
 msgid "Cancel"
 msgstr ""

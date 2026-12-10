@@ -411,8 +411,7 @@ impl View {
 /// End a config edit whose TV has left the list, removed from this
 /// window or by another client. The edit's Cancel and Save sit in that
 /// TV's detail, which went with its row: left open, the edit would keep
-/// Escape and the history's steps to itself with nothing on screen to
-/// end it.
+/// Escape to itself with nothing on screen to end it.
 fn end_edit_of_a_removed_tv(app: &AppWindow) {
     let edit = app.global::<EditPane>();
     let editing = edit.get_tv_uuid();

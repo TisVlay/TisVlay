@@ -16,7 +16,7 @@ Two banners can appear above any page:
 - **Enable TV control**: your account can't reach the service yet. Click the button, then log out and back in; see [Access](../getting-started/installation.md#access).
 - **Version mismatch**: a service is on a different release than the window, usually right after an upgrade. See [Troubleshooting](../operations/troubleshooting.md#version-mismatch).
 
-**Tips.** An **ⓘ** button reveals a longer explanation of the option beside it (click it, or press OK on it), and icon-only buttons show a short tip when you hover, or when the focus ring rests on them. **Alt+←** and **Alt+→** (or your mouse's back and forward buttons) step through the pages you've visited, like a browser. They're inactive while the pairing wizard or a TV edit form is open. The whole window also works without a mouse: see [From a remote or gamepad](#from-a-remote-or-gamepad).
+**Tips.** An **ⓘ** button reveals a longer explanation of the option beside it (click it, or press OK on it), and icon-only buttons show a short tip when you hover, or when the focus ring rests on them. **Alt+←** and **Alt+→** (or your mouse's back and forward buttons) step through the pages you've visited, like a browser. They're inactive while the pairing wizard is open. With a TV's edit form open they work, asking first when the form has unsaved changes. The whole window also works without a mouse: see [From a remote or gamepad](#from-a-remote-or-gamepad).
 
 ### TVs
 

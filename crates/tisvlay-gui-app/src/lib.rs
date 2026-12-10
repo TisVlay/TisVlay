@@ -978,10 +978,10 @@ pub fn run() -> Result<()> {
 
     // Mouse back/forward buttons → history navigation, handled at the
     // winit layer so the side buttons work anywhere in the window
-    // without a full-window TouchArea swallowing clicks. Gated on
-    // `nav-enabled` so it stays inert behind the pairing wizard / TV
-    // edit-mode, matching the Alt+Left/Right FocusScope. The same hook
-    // sees the compositor's scale events for couch mode's relative
+    // without a full-window TouchArea swallowing clicks. The handles
+    // gate on `nav-enabled`, so the buttons stay inert behind the
+    // pairing wizard, matching the Alt+Left/Right FocusScope. The same
+    // hook sees the compositor's scale events for couch mode's relative
     // scale.
     {
         use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
@@ -997,9 +997,7 @@ pub fn run() -> Result<()> {
                     button,
                     ..
                 } => {
-                    if let Some(app) = app_weak.upgrade()
-                        && app.get_nav_enabled()
-                    {
+                    if let Some(app) = app_weak.upgrade() {
                         match button {
                             MouseButton::Back => back(&app),
                             MouseButton::Forward => forward(&app),
@@ -4853,7 +4851,7 @@ mod tests {
 
     /// Removing the TV whose config is being edited ends the edit with
     /// it. The edit's Cancel and Save went with the TV's detail, and an
-    /// edit left open keeps the history's steps and Escape to itself.
+    /// edit left open keeps Escape to itself.
     #[tokio::test(flavor = "multi_thread")]
     async fn removing_the_tv_being_edited_ends_its_edit() {
         let bench = tv_bench("mock://edited").await;
@@ -4864,14 +4862,12 @@ mod tests {
             !app.global::<EditPane>().get_tv_uuid().is_empty()
         });
         edit.invoke_name_edited("Half typed".into());
-        assert!(!app.get_nav_enabled());
 
         app.global::<Daemon>()
             .invoke_remove_tv(bench.tv.to_string().into());
         wait_for_ui(app, |app| {
             app.get_tvs().row_count() == 0 && app.global::<EditPane>().get_tv_uuid().is_empty()
         });
-        assert!(app.get_nav_enabled());
         assert!(!edit.get_dirty());
     }
 

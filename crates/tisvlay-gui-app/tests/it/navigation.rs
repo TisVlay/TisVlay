@@ -10,14 +10,14 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use slint::platform::{Key, PointerEventButton};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tisvlay_gui::keys::{bind_key_router, key_seen, recover_if_unhandled};
-use tisvlay_gui::nav::wire_history;
+use tisvlay_gui::nav::{NavHandles, NavPosition, wire_history};
 use tisvlay_gui::{
     AppWindow, Couch, Daemon, EditPane, Help, Nav, PairingWizard, Pane, ProfileFieldEntry,
     ProfileKind, ProfileRow, ProfileTvRef, Profiles, Tray, TvViewModel, WizardDiscoveredTv,
 };
 
 use crate::support::{
-    elapse, find_by_accessible_id, press, press_shift_tab, press_text, scroll_at, settle,
+    elapse, find_by_accessible_id, press, press_alt, press_shift_tab, press_text, scroll_at, settle,
 };
 
 /// The shell's first Tab stop: the active pane's sidebar item (the
@@ -2644,6 +2644,252 @@ fn discarding_an_edits_changes_goes_to_the_pane_asked_for() {
             assert!(ring_on(&app, item), "{how}: focus is on {item}");
         }
     }
+}
+
+/// Which entries sit one step either side of the edited TV's.
+#[derive(Clone, Copy, PartialEq)]
+enum Neighbors {
+    /// Settings behind and Profiles ahead.
+    Panes,
+    /// The other TV's entry on the TVs pane, both ways.
+    OtherTv,
+}
+
+/// Two TVs with an edit open on the first, in the middle of the shell's
+/// own history: a step back and a step forward each have an entry to
+/// show. Returns the history's handles and the count of cancels.
+fn boot_editing_mid_history(
+    neighbors: Neighbors,
+    dirty: bool,
+) -> (AppWindow, NavHandles, Rc<RefCell<usize>>) {
+    let app = boot_tvs(&["tv-1", "tv-2"]);
+    bind_key_router(&app);
+    let nav = wire_history(&app, |_, _, _| {});
+    match neighbors {
+        Neighbors::Panes => {
+            app.set_selected_tv_index(0);
+            app.invoke_navigate(Pane::Settings);
+            app.invoke_navigate(Pane::Tvs);
+            app.invoke_navigate(Pane::Profiles);
+        }
+        Neighbors::OtherTv => {
+            app.set_selected_tv_index(1);
+            (nav.go_tv)(&app, "tv-1".into());
+            (nav.go_tv)(&app, "tv-2".into());
+        }
+    }
+    settle();
+    app.invoke_nav_back();
+    settle();
+    assert!(app.get_active_pane() == Pane::Tvs);
+    assert_eq!(app.get_selected_tv_index(), 0);
+    let cancels = edit_the_first_tv(&app, dirty);
+    (app, nav, cancels)
+}
+
+/// A way a history step is asked for, by name: the window, the
+/// history's handles and whether the step goes forward.
+type HistoryStep = (&'static str, fn(&AppWindow, &NavHandles, bool));
+
+/// Each way a user steps the history.
+fn history_steps() -> Vec<HistoryStep> {
+    vec![
+        ("Alt and an arrow", |app, _, forward| {
+            assert!(tab_to(app, "tvs-row-tv-1"), "Tab reaches the edited row");
+            press_alt(
+                app,
+                if forward {
+                    Key::RightArrow
+                } else {
+                    Key::LeftArrow
+                },
+            );
+        }),
+        ("a mouse button", |app, nav, forward| {
+            // What the window's mouse hook calls for Back and Forward.
+            if forward {
+                (nav.forward)(app);
+            } else {
+                (nav.back)(app);
+            }
+            settle();
+        }),
+    ]
+}
+
+/// Every history step under an edit: each way of asking, each
+/// direction, each kind of entry it would show.
+fn each_history_step(mut check: impl FnMut(&str, Neighbors, bool, &HistoryStep)) {
+    for step in history_steps() {
+        for neighbors in [Neighbors::Panes, Neighbors::OtherTv] {
+            for forward in [false, true] {
+                let how = format!(
+                    "{} {} to {}",
+                    step.0,
+                    if forward { "forward" } else { "back" },
+                    match neighbors {
+                        Neighbors::Panes => "another pane",
+                        Neighbors::OtherTv => "another TV's entry",
+                    }
+                );
+                check(&how, neighbors, forward, &step);
+            }
+        }
+    }
+}
+
+/// The position one step from `from`.
+fn stepped(from: NavPosition, forward: bool) -> NavPosition {
+    NavPosition {
+        cursor: if forward {
+            from.cursor + 1
+        } else {
+            from.cursor - 1
+        },
+        entries: from.entries,
+    }
+}
+
+/// Whether the window shows what a step from the edited TV's entry
+/// leads to.
+fn shows_the_step(app: &AppWindow, neighbors: Neighbors, forward: bool) -> bool {
+    match (neighbors, forward) {
+        (Neighbors::Panes, false) => app.get_active_pane() == Pane::Settings,
+        (Neighbors::Panes, true) => app.get_active_pane() == Pane::Profiles,
+        (Neighbors::OtherTv, _) => {
+            app.get_active_pane() == Pane::Tvs && app.get_selected_tv_index() == 1
+        }
+    }
+}
+
+#[test]
+fn a_history_step_cancels_a_clean_edit_and_goes() {
+    i_slint_backend_testing::init_no_event_loop();
+    each_history_step(|how, neighbors, forward, step| {
+        let (app, nav, cancels) = boot_editing_mid_history(neighbors, false);
+        let before = (nav.position)();
+        (step.1)(&app, &nav, forward);
+        assert_eq!(*cancels.borrow(), 1, "{how} cancels the clean edit");
+        assert!(
+            app.global::<EditPane>().get_tv_uuid().is_empty(),
+            "{how}: no edit is left open behind the step"
+        );
+        assert!(
+            !app.global::<EditPane>().get_leaving(),
+            "{how}: nothing to ask about"
+        );
+        assert!(
+            shows_the_step(&app, neighbors, forward),
+            "{how}: the entry shows"
+        );
+        assert_eq!(
+            (nav.position)(),
+            stepped(before, forward),
+            "{how}: the history moved one step"
+        );
+    });
+}
+
+#[test]
+fn a_history_step_with_changes_asks_and_declining_keeps_the_history() {
+    i_slint_backend_testing::init_no_event_loop();
+    each_history_step(|how, neighbors, forward, step| {
+        let (app, nav, cancels) = boot_editing_mid_history(neighbors, true);
+        let edit = app.global::<EditPane>();
+        let before = (nav.position)();
+        (step.1)(&app, &nav, forward);
+        assert!(edit.get_leaving(), "{how} asks before discarding");
+        assert_eq!(*cancels.borrow(), 0, "{how}: nothing is discarded yet");
+        assert!(
+            app.get_active_pane() == Pane::Tvs,
+            "{how}: the TVs pane still shows"
+        );
+        assert_eq!(app.get_selected_tv_index(), 0, "{how}: on the edited TV");
+        assert_eq!(
+            (nav.position)(),
+            before,
+            "{how}: the history waits for the answer"
+        );
+        app.global::<Nav>().set_focus_visible(true);
+        settle();
+        assert!(ring_on(&app, "dialog-cancel"), "{how}: Cancel has focus");
+
+        press(&app, Key::Escape);
+        assert!(!edit.get_leaving(), "{how}: the question is answered");
+        assert_eq!(*cancels.borrow(), 0, "{how}: declining discards nothing");
+        assert_eq!(edit.get_tv_uuid(), "tv-1", "{how}: the edit stays open");
+        assert!(edit.get_dirty(), "{how}: with its changes");
+        assert!(app.get_active_pane() == Pane::Tvs, "{how}: on its pane");
+        assert_eq!(app.get_selected_tv_index(), 0, "{how}: on its TV");
+        assert_eq!(
+            (nav.position)(),
+            before,
+            "{how}: the history is where it was"
+        );
+        assert!(
+            ring_on(&app, "tvs-row-tv-1"),
+            "{how}: focus is on the edited TV's row"
+        );
+
+        // Asked again of a draft with nothing to lose, the step goes.
+        edit.set_dirty(false);
+        (step.1)(&app, &nav, forward);
+        assert_eq!(*cancels.borrow(), 1, "{how}: the clean edit ends there");
+        assert!(
+            shows_the_step(&app, neighbors, forward),
+            "{how}: the step leads where it did"
+        );
+        assert_eq!((nav.position)(), stepped(before, forward));
+    });
+}
+
+#[test]
+fn discarding_an_edits_changes_takes_the_history_step_asked_for() {
+    i_slint_backend_testing::init_no_event_loop();
+    each_history_step(|how, neighbors, forward, step| {
+        let (app, nav, cancels) = boot_editing_mid_history(neighbors, true);
+        let edit = app.global::<EditPane>();
+        let before = (nav.position)();
+        (step.1)(&app, &nav, forward);
+        app.global::<Nav>().set_focus_visible(true);
+        settle();
+        assert!(ring_on(&app, "dialog-cancel"), "{how} asks first");
+        press(&app, Key::RightArrow);
+        press(&app, Key::Return);
+        assert_eq!(*cancels.borrow(), 1, "{how}: Discard cancels the edit");
+        assert!(edit.get_tv_uuid().is_empty(), "{how}: the edit is closed");
+        assert!(!edit.get_leaving(), "{how}: the question is answered");
+        assert!(
+            shows_the_step(&app, neighbors, forward),
+            "{how}: the entry asked for shows"
+        );
+        assert_eq!(
+            (nav.position)(),
+            stepped(before, forward),
+            "{how}: the history moved the one step"
+        );
+    });
+}
+
+/// The pairing wizard keeps the history's steps to itself, by key and
+/// by mouse button.
+#[test]
+fn the_history_stays_put_behind_the_wizard() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-1"]);
+    bind_key_router(&app);
+    let nav = wire_history(&app, |_, _, _| {});
+    app.invoke_navigate(Pane::Settings);
+    app.invoke_navigate(Pane::Tvs);
+    settle();
+    app.global::<PairingWizard>().set_active(true);
+    settle();
+    let before = (nav.position)();
+    press_alt(&app, Key::LeftArrow);
+    (nav.back)(&app);
+    settle();
+    assert!(app.get_active_pane() == Pane::Tvs);
+    assert_eq!((nav.position)(), before);
 }
 
 /// An edit's form loads in the background: one that arrives after the

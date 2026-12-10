@@ -14,11 +14,13 @@
 //! winit mouse-button hook replays it through `back` / `forward`. The
 //! `apply` closure here is the only writer of `AppWindow.active-pane`.
 //!
-//! A TV config edit shows on the TVs pane only, so a move to another
-//! pane ends it first: every move asks `EditPane.holds-nav` before it
+//! A TV config edit shows on the TVs pane only, in its TV's detail, so
+//! a move to another pane ends it first, and so does a history step to
+//! another TV's entry: every move asks `EditPane.holds-nav` before it
 //! touches the history. A clean draft is dropped and the move goes on.
 //! One with changes holds the move back, the TVs pane asks whether to
 //! discard them, and `EditPane.resume-nav` carries the held move out.
+//! A move declined leaves the history as it was, cursor included.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -103,9 +105,10 @@ impl NavHistory {
         }
     }
 
-    /// The pane a step would show.
-    fn peek(&self, forward: bool) -> Option<Pane> {
-        self.neighbor(forward).map(|next| self.entries[next].pane)
+    /// The pane and selection a step would show.
+    fn peek(&self, forward: bool) -> Option<(Pane, &NavSel)> {
+        self.neighbor(forward)
+            .map(|next| (self.entries[next].pane, &self.entries[next].sel))
     }
 
     /// Move one step through the history: the destination's pane,
@@ -189,6 +192,17 @@ pub type GoTvFn = Rc<dyn Fn(&AppWindow, SharedString)>;
 pub type GoProfileFn = Rc<dyn Fn(&AppWindow, ProfileKind, SharedString)>;
 /// Steps the history.
 pub type NavActionFn = Rc<dyn Fn(&AppWindow)>;
+/// Reads where the history stands.
+pub type NavPositionFn = Rc<dyn Fn() -> NavPosition>;
+
+/// Where the history stands: the entry shown, and how many it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NavPosition {
+    /// The index of the entry shown.
+    pub cursor: usize,
+    /// How many entries the history holds, the ones ahead included.
+    pub entries: usize,
+}
 
 /// A move the open config edit's changes hold back until the discard
 /// question is answered.
@@ -211,6 +225,21 @@ fn edit_holds(app: &AppWindow, pane: Pane) -> bool {
     pane != Pane::Tvs && app.global::<EditPane>().invoke_holds_nav()
 }
 
+/// Whether a history step to `pane` showing `sel` must wait for the open
+/// config edit: a step to another pane, as [`edit_holds`] has it, and one
+/// to a TVs-pane entry that selects another TV than the edited one, or
+/// none. The step moves the cursor with the selection, so it is asked
+/// here, before either moves, where a selection moved on the pane itself
+/// is taken back by the shell's watch.
+fn edit_holds_step(app: &AppWindow, pane: Pane, sel: &NavSel) -> bool {
+    let edit = app.global::<EditPane>();
+    let leaves = match sel {
+        NavSel::Tv(uuid) if pane == Pane::Tvs => *uuid != edit.get_tv_uuid(),
+        _ => pane != Pane::Tvs,
+    };
+    leaves && edit.invoke_holds_nav()
+}
+
 /// Navigation entry points used by `lib.rs`: the cross-pane
 /// click-throughs record history through `go_*`, and the winit
 /// mouse-button hook replays it through `back` / `forward`.
@@ -219,10 +248,14 @@ pub struct NavHandles {
     pub go_tv: GoTvFn,
     /// Show a profile on the Profiles pane, as a click-through.
     pub go_profile: GoProfileFn,
-    /// One step back through the history.
+    /// One step back through the history, as the mouse's back button
+    /// takes it: nothing while `nav-enabled` is off.
     pub back: NavActionFn,
-    /// One step forward through the history.
+    /// One step forward through the history, as the mouse's forward
+    /// button takes it: nothing while `nav-enabled` is off.
     pub forward: NavActionFn,
+    /// Where the history stands.
+    pub position: NavPositionFn,
 }
 
 impl std::fmt::Debug for NavHandles {
@@ -318,11 +351,15 @@ pub fn wire_history(
     // history, capturing the page being left so its selection is current.
     // An edit holds the step like any other move.
     let step: StepFn = {
+        let history = history.clone();
         let apply = apply.clone();
         let held = held.clone();
         Rc::new(move |app: &AppWindow, forward: bool| {
-            let destination = history.borrow().peek(forward);
-            if destination.is_some_and(|pane| edit_holds(app, pane)) {
+            let holds = history
+                .borrow()
+                .peek(forward)
+                .is_some_and(|(pane, sel)| edit_holds_step(app, pane, sel));
+            if holds {
                 *held.borrow_mut() = Some(Held::Step { forward });
                 return;
             }
@@ -398,18 +435,34 @@ pub fn wire_history(
     };
     let back: NavActionFn = {
         let step = step.clone();
-        Rc::new(move |app| step(app, false))
+        Rc::new(move |app| {
+            if app.get_nav_enabled() {
+                step(app, false);
+            }
+        })
     };
     let forward: NavActionFn = {
         let step = step.clone();
-        Rc::new(move |app| step(app, true))
+        Rc::new(move |app| {
+            if app.get_nav_enabled() {
+                step(app, true);
+            }
+        })
     };
+    let position: NavPositionFn = Rc::new(move || {
+        let history = history.borrow();
+        NavPosition {
+            cursor: history.cursor,
+            entries: history.entries.len(),
+        }
+    });
 
     NavHandles {
         go_tv,
         go_profile,
         back,
         forward,
+        position,
     }
 }
 
