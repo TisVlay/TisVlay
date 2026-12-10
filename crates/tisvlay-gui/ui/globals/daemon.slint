@@ -12,6 +12,11 @@ export global Daemon {
     callback set-mute(string, bool);
     callback set-backlight(string, int);
     callback set-screen(string, bool);
+    /// Counts the volume and backlight writes that failed. A slider's
+    /// thumb stays where the user left it until its model value changes,
+    /// and a failed write changes none: each count sends the thumbs back
+    /// to their model values.
+    in-out property <int> level-write-failures;
 
     // -- Per-TV actions --
     callback switch-input(string, string);

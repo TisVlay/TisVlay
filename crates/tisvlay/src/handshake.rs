@@ -109,15 +109,6 @@ impl Handshake {
         self.settled().map(|settled| settled.info)
     }
 
-    /// The current lifetime, which changes each time the service goes
-    /// away.
-    pub(crate) fn lifetime(&self) -> u64 {
-        self.known
-            .lock()
-            .expect("nothing panics while the handshake lock is held")
-            .lifetime
-    }
-
     /// A mismatch already known, without asking: what the mirror reads
     /// respect. A check in flight counts as not known yet.
     pub(crate) fn known_mismatch(&self) -> Option<Error> {

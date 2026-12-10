@@ -14,13 +14,14 @@ mod profiles;
 mod reload;
 mod render;
 mod status;
+mod stdout;
 mod stream;
 mod tvs;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{CommandFactory, Parser};
 use clap_complete::CompleteEnv;
 use tisvlay_cli::{Cli, Command, ProfileScope, Service};
@@ -131,10 +132,14 @@ async fn run(cli: Cli) -> Result<()> {
     let site = &cli.site;
     let json_out = cli.json;
     // The verbs that work without the daemon run before its socket opens:
-    // `reload` reports a stopped daemon instead of failing, and the
-    // session-only verbs (the Sunshine stream hook among them) don't need
-    // it at all. Each checks the releases of the services it talks to.
+    // `status` and `reload` report a stopped daemon, and the session-only
+    // verbs (the Sunshine stream hook among them) don't need it at all.
+    // Each checks the releases of the services it talks to; `status`
+    // reports the daemon's.
     let command = match cli.command {
+        Command::Status => {
+            return status(open_client(&socket).await, site, &socket, json_out).await;
+        }
         Command::Reload => {
             let daemon = open_client(&socket)
                 .await
@@ -154,21 +159,21 @@ async fn run(cli: Cli) -> Result<()> {
     };
     let session = open_client(&socket).await?;
     let caller = Caller::new(session.clone(), site.as_str());
-    // Commands that send the daemon rpcs check its release first; `status`
-    // reports it and `watch` is a passive view. `user-profile` talks to
-    // both services, so it checks both.
-    if !matches!(command, Command::Status | Command::Watch) {
+    // Commands that send the daemon rpcs check its release first; `watch`
+    // is a passive view. `user-profile` talks to both services, so it
+    // checks both.
+    if !matches!(command, Command::Watch) {
         check_release::<manager::Info>(&caller, "daemon").await?;
     }
     match command {
         // Handled above, before the daemon's socket opens.
         Command::EnableAccess
+        | Command::Status
         | Command::Reload
         | Command::Profile(ProfileScope::User(_))
         | Command::Stream(_) => unreachable!(),
         // Dispatched by `main`, before any runtime exists.
         Command::Service(_) => unreachable!(),
-        Command::Status => status(&session, &caller, site, &socket, json_out).await,
         Command::List => list(&session, &caller, site, json_out).await,
         Command::Watch => watch(&session, site).await,
         Command::Discover {
@@ -248,29 +253,60 @@ async fn run(cli: Cli) -> Result<()> {
     }
 }
 
-async fn open_client(socket: &Path) -> Result<Session> {
-    zenoh::open(tisvlay_protocol::bootstrap::client_config(socket)?)
-        .await
-        .map_err(|e| {
-            // A connect failure for a caller who isn't in the socket group
-            // reads as "daemon unreachable", but the real cause is access:
-            // the group-owned runtime dir isn't even searchable, so socket
-            // resolution can't see the live daemon and lands on the dev
-            // path. Point at the fix instead of the misleading path.
-            if !tisvlay_runtime::access::has_access(socket) {
-                anyhow!(
-                    "You don't have TV control access yet — run `tisvlay enable-access` to grant it."
-                )
-            } else {
-                anyhow!("daemon unreachable at {}: {e}", socket.display())
+/// Why the daemon's socket didn't open.
+#[derive(Debug)]
+enum OpenError {
+    /// The socket's config was refused before any connect.
+    Config(tisvlay_protocol::bootstrap::ConfigError),
+    /// The caller may not use the socket.
+    NoAccess,
+    /// Nothing answered at the socket.
+    Unreachable { socket: PathBuf, cause: String },
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Config(e) => write!(f, "{e}"),
+            Self::NoAccess => f.write_str(
+                "You don't have TV control access yet — run `tisvlay enable-access` to grant it.",
+            ),
+            Self::Unreachable { socket, cause } => {
+                write!(f, "daemon unreachable at {}: {cause}", socket.display())
             }
-        })
+        }
+    }
+}
+
+impl std::error::Error for OpenError {}
+
+async fn open_client(socket: &Path) -> Result<Session, OpenError> {
+    let config = tisvlay_protocol::bootstrap::client_config(socket).map_err(OpenError::Config)?;
+    zenoh::open(config).await.map_err(|e| {
+        // A connect failure for a caller who isn't in the socket group
+        // reads as "daemon unreachable", but the real cause is access:
+        // the group-owned runtime dir isn't even searchable, so socket
+        // resolution can't see the live daemon and lands on the dev
+        // path. Point at the fix instead of the misleading path.
+        if tisvlay_runtime::access::has_access(socket) {
+            OpenError::Unreachable {
+                socket: socket.to_path_buf(),
+                cause: e.to_string(),
+            }
+        } else {
+            OpenError::NoAccess
+        }
+    })
 }
 
 /// Open the session service's user socket and check its release.
 async fn open_user(user_socket: Option<PathBuf>, site: &str) -> Result<(Session, Caller)> {
-    let user_socket =
-        user_socket.unwrap_or_else(tisvlay_protocol::bootstrap::default_session_socket_path);
+    let user_socket = user_socket
+        .or_else(tisvlay_protocol::bootstrap::default_session_socket_path)
+        .context(
+            "XDG_RUNTIME_DIR isn't set, so there is no default session-service socket: \
+             pass --user-socket",
+        )?;
     let user = zenoh::open(tisvlay_protocol::bootstrap::client_config(&user_socket)?)
         .await
         .map_err(|e| {

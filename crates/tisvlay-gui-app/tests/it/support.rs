@@ -85,6 +85,18 @@ pub(crate) fn press_shift_tab(app: &AppWindow) {
     settle();
 }
 
+/// Alt held around `key`, as a keyboard sends the history's shortcuts.
+pub(crate) fn press_alt(app: &AppWindow, key: Key) {
+    let window = app.window();
+    let alt: SharedString = Key::Alt.into();
+    let key: SharedString = key.into();
+    window.dispatch_event(WindowEvent::KeyPressed { text: alt.clone() });
+    window.dispatch_event(WindowEvent::KeyPressed { text: key.clone() });
+    window.dispatch_event(WindowEvent::KeyReleased { text: key });
+    window.dispatch_event(WindowEvent::KeyReleased { text: alt });
+    settle();
+}
+
 /// Run the deferred work a key may have queued: advance the backend's
 /// mock clock past a frame and fire due timers, so zero-interval timers
 /// (deferred focus, synthesized keys) have run before the test asserts.

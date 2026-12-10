@@ -62,16 +62,14 @@ impl FromStr for WebOsScheme {
 ///
 /// # Example
 ///
+/// A daemon seed entry's `config` table, before pairing has added the
+/// client key and the scheme:
+///
 /// ```toml
 /// [[tv]]
-/// id = "living_room"
-/// name = "Living Room TV"
+/// name = "Living Room"
 /// vendor = "lg"
-///
-/// [tv.lg]
-/// ip = "192.168.1.100"
-/// mac = "AA:BB:CC:DD:EE:FF"
-/// client_key = "abc123"
+/// config = { ip = "192.168.1.100", mac = "AA:BB:CC:DD:EE:FF" }
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LgVendorConfig {

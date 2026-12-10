@@ -27,7 +27,7 @@ Everything in the TisVlay app is also available from a terminal with the `tisvla
 ## Seeing what's going on
 
 - `tisvlay list` shows every TV and its current state (connection, power, input, …).
-- `tisvlay status` checks that the service is up and reports its release.
+- `tisvlay status` checks that the service is up and reports its release. With `--json` it prints an object whether or not the service answers (`alive` is `false` when it doesn't) and exits non-zero unless the service is up and compatible, so a health check can read either outcome. When `alive` is `false`, `reason` says why: `no-access` when you aren't allowed to use the service's socket (see [Access](../getting-started/installation.md#access)), `unreachable` when nothing answers there, and `no-token` when something answers but no service has announced itself under that `--site`.
 - `tisvlay watch` streams every state change (history first, then live). It's the go-to for scripting and for watching automation happen.
 
 ## Reading and changing a TV
@@ -53,6 +53,8 @@ tisvlay mute <id> --toggle    # flip mute, printing what was sent: on
 ## Scripting
 
 Read commands take `--json` for machine-readable output, and `tisvlay watch` streams every change without polling, so a script can react to state instead of polling for it. The app and the tray use the same interface, so anything they show is scriptable.
+
+A command started outside your login session (from `sudo`, a cron job, or another program's hook) may run without the `XDG_RUNTIME_DIR` variable, which is where your own session's sockets live. It then talks only to the installed service, and the commands that talk to your session service fail until you pass `--user-socket`; `tisvlay reload` reports the session service and the tray as not running.
 
 ## Tab completion
 

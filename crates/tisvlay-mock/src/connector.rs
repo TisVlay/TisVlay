@@ -311,9 +311,9 @@ impl TvConnector for MockConnector {
                 helper: "How the mock resolves a pairing prompt. \
                          'accept' is the friendly default for manual \
                          GUI testing. 'reject' and 'timeout' exercise \
-                         the wizard's error paths. 'manual' waits for \
-                         a test-handle call (used by integration \
-                         tests)."
+                         the wizard's error paths. 'manual' waits \
+                         until the pairing is cancelled (integration \
+                         tests seed its outcome beforehand)."
                     .into(),
                 field_type: PairingFieldType::Select,
                 required: false,

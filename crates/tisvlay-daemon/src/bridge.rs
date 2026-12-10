@@ -151,13 +151,19 @@ impl Bridge {
     async fn handle_effect(&mut self, effect: WireEffect) {
         match effect {
             WireEffect::Publish { key, payload } => {
-                self.update_pairing_liveliness(&key, &payload).await;
+                let pairing = self.pairing_token(&key, &payload);
+                if let Some((alive_key, false)) = &pairing {
+                    self.declare_pairing_token(alive_key).await;
+                }
                 if let Some((tv, "meta/identity")) = keys::parse_tv_path(&self.site, &key)
                     && let Some(vendor) = payload["vendor"].as_str()
                 {
                     self.vendors_by_tv.insert(tv, vendor.to_string());
                 }
                 self.publish(&key, &payload).await;
+                if let Some((alive_key, true)) = pairing {
+                    self.pairing_tokens.remove(&alive_key);
+                }
             }
             WireEffect::Delete { key } => {
                 if let Some((tv, "meta/identity")) = keys::parse_tv_path(&self.site, &key) {
@@ -228,29 +234,33 @@ impl Bridge {
 
     /// A pairing session is alive from its first progress sample to its
     /// terminal one — surfaced as a liveliness token so clients detect
-    /// daemon-side aborts (token drops on crash for free).
-    async fn update_pairing_liveliness(&mut self, key: &str, payload: &Value) {
-        let Some(tv) = keys::parse_pairing_progress(&self.site, key) else {
-            return;
-        };
-        let alive_key = keys::alive_pairing(&self.site, &tv);
+    /// daemon-side aborts (token drops on crash for free). The token is
+    /// declared before the first sample is put and withdrawn after the
+    /// terminal one. Zenoh keeps no order between a sample and a token on
+    /// another key, though, so a client can still hear the withdrawal
+    /// first: a lost token is an abort only if no terminal sample for the
+    /// attempt follows it.
+    ///
+    /// For a progress sample on `key`, its pairing's token key and
+    /// whether the sample is the terminal one; `None` for any other key.
+    fn pairing_token(&self, key: &str, payload: &Value) -> Option<(String, bool)> {
+        let tv = keys::parse_pairing_progress(&self.site, key)?;
         let terminal =
             serde_json::from_value::<tisvlay_protocol::payload::PairingProgress>(payload.clone())
                 .is_ok_and(|progress| progress.phase.is_terminal());
-        if terminal {
-            self.pairing_tokens.remove(&alive_key);
-        } else if !self.pairing_tokens.contains_key(&alive_key) {
-            match self
-                .session
-                .liveliness()
-                .declare_token(alive_key.as_str())
-                .await
-            {
-                Ok(token) => {
-                    self.pairing_tokens.insert(alive_key, token);
-                }
-                Err(e) => warn!(%alive_key, %e, "pairing liveliness token failed"),
+        Some((keys::alive_pairing(&self.site, &tv), terminal))
+    }
+
+    /// Declare the pairing token at `alive_key`, unless it's held already.
+    async fn declare_pairing_token(&mut self, alive_key: &str) {
+        if self.pairing_tokens.contains_key(alive_key) {
+            return;
+        }
+        match self.session.liveliness().declare_token(alive_key).await {
+            Ok(token) => {
+                self.pairing_tokens.insert(alive_key.to_owned(), token);
             }
+            Err(e) => warn!(%alive_key, %e, "pairing liveliness token failed"),
         }
     }
 

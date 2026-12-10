@@ -10,6 +10,7 @@
 //! rpc tells, and a service fixes for its lifetime (the vendor catalog,
 //! the profile floors), is fetched on a second task.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gettextrs::gettext;
@@ -22,28 +23,32 @@ use tokio::sync::{Notify, RwLock};
 use tracing::debug;
 
 use crate::about::{
-    GUI_VERSION, PeerInfo, SupportedVendorsCache, make_about_components, probe_cli_version,
-    service_health,
+    GUI_VERSION, PeerInfo, Presence, SupportedVendorsCache, make_about_components,
+    probe_cli_version, service_health,
 };
 use crate::profiles::{self, ProfileEditor};
 use crate::state::{ProfileRowRaw, StateSnapshot, fetch_state};
 use crate::{
-    AppWindow, ErrorState, Errors, PairingWizard, ProfileKind, ProfileRow, ProfileTvRef, Profiles,
-    Reconcilers, ServiceHealth, Tray, TrayNotificationSettings, TvViewModel, VendorInfoRow,
-    VendorOption, on_ui,
+    AppWindow, EditPane, ErrorState, Errors, PairingWizard, ProfileKind, ProfileRow, ProfileTvRef,
+    Profiles, Reconcilers, ServiceHealth, Tray, TrayNotificationSettings, TvViewModel,
+    VendorInfoRow, VendorOption, on_ui,
 };
 
-/// A service as the render sees it: whether its liveliness token is up,
-/// and what its release check learned.
+/// A service as the render sees it: whether it runs, as far as its
+/// client can tell, and what its release check learned.
 #[derive(Default)]
 struct Peer {
-    up: bool,
+    presence: Presence,
     info: Option<PeerInfo>,
 }
 
 impl Peer {
+    fn up(&self) -> bool {
+        self.presence.is_up()
+    }
+
     fn health(&self) -> ServiceHealth {
-        service_health(self.up, self.info.as_ref())
+        service_health(self.presence, self.info.as_ref())
     }
 }
 
@@ -105,7 +110,9 @@ struct Appeared {
 }
 
 /// Run the reconciler for the window's lifetime: render once, then once
-/// per drained burst of events, beside the lifetime fetches.
+/// per drained burst of events, once per level a slider let go and once
+/// when each service's presence becomes known, beside the lifetime
+/// fetches.
 pub(crate) async fn watch(
     daemon: Arc<DaemonClient>,
     session: Arc<RwLock<Option<SessionClient>>>,
@@ -128,6 +135,8 @@ pub(crate) async fn watch(
     );
     profiles::seed_layers(&daemon, session.read().await.as_ref(), &editor).await;
     let appeared = Appeared::default();
+    let released = reconcilers.released.clone();
+    let (session_client, tray_client) = (session.read().await.clone(), tray.read().await.clone());
     let mut view = View {
         daemon: daemon.clone(),
         session: session.clone(),
@@ -140,12 +149,47 @@ pub(crate) async fn watch(
         tray_settings: None,
     };
     view.render().await;
+    // The answer that a service isn't there comes with no event, and
+    // the view shows that service as loading until it does.
+    let answered = Notify::new();
+    let answers = async {
+        tokio::join!(
+            async {
+                daemon.presence_known().await;
+                answered.notify_one();
+            },
+            async {
+                if let Some(session) = session_client {
+                    session.presence_known().await;
+                    answered.notify_one();
+                }
+            },
+            async {
+                if let Some(tray) = tray_client {
+                    tray.presence_known().await;
+                    answered.notify_one();
+                }
+            },
+        );
+        std::future::pending::<()>().await;
+    };
     let events = async {
-        while let Some(event) = watcher.next().await {
-            let mut next = Some(event);
-            while let Some(event) = next {
-                apply(event, &daemon, &session, &editor, &app_weak, &appeared).await;
-                next = watcher.try_next();
+        loop {
+            tokio::select! {
+                event = watcher.next() => {
+                    let mut next = event;
+                    if next.is_none() {
+                        break;
+                    }
+                    while let Some(event) = next {
+                        apply(event, &daemon, &session, &editor, &app_weak, &appeared).await;
+                        next = watcher.try_next();
+                    }
+                }
+                // A slider's write failed and its level was let go. No
+                // event says so, and the row may hold that level still.
+                () = released.notified() => {}
+                () = answered.notified() => {}
             }
             view.render().await;
         }
@@ -158,10 +202,12 @@ pub(crate) async fn watch(
         &editor,
         &appeared,
     );
-    // The fetches never end; the events end with the runtime.
+    // The fetches and the answers never end; the events end with the
+    // runtime.
     tokio::select! {
         () = events => {}
         () = fetches => {}
+        () = answers => {}
     }
 }
 
@@ -255,39 +301,59 @@ impl View {
     /// props, the Tray/Profiles globals, the About rows), the version
     /// banner and the tray's switches. Writing them all from one read
     /// keeps the footer, the panes, the About rows and the banner from
-    /// ever disagreeing. Mirror reads only; see the module docs.
+    /// ever disagreeing. A config edit whose TV left the list ends here
+    /// too, and the startup access warning comes down once the daemon
+    /// answers. A service whose presence its client doesn't know yet is
+    /// loading, never offline. Mirror reads only; see the module docs.
     async fn render(&mut self) {
         let session = self.session.read().await;
         let tray = self.tray.read().await;
         let mut snapshot = fetch_state(&self.daemon, session.as_ref()).await;
         self.reconcilers.reconcile(&mut snapshot);
+        // Known first, so that the two reads agree.
+        let known = self.daemon.is_presence_known();
         let daemon = Peer {
-            up: self.daemon.is_available(),
+            presence: Presence::read(known, self.daemon.is_available()),
             info: self.daemon.service_info().map(PeerInfo::from),
         };
-        // Up but still hydrating: an empty list means not yet known.
-        let daemon_loading = daemon.up && !self.daemon.is_hydrated();
-        let session_loading = match session.as_ref() {
-            Some(client) => client.is_available() && !client.is_hydrated(),
-            None => false,
+        // Not found yet, or up but still hydrating: an empty list means
+        // not yet known.
+        let daemon_loading = match daemon.presence {
+            Presence::Unknown => true,
+            Presence::Up => !self.daemon.is_hydrated(),
+            Presence::Away => false,
         };
-        let session_peer = match session.as_ref() {
-            Some(client) => Peer {
-                up: client.is_available(),
-                info: client.service_info().map(PeerInfo::from),
-            },
-            None => Peer::default(),
+        // A window with no client for a service shows it as away.
+        let (session_peer, session_loading) = match session.as_ref() {
+            Some(client) => {
+                let known = client.is_presence_known();
+                let peer = Peer {
+                    presence: Presence::read(known, client.is_available()),
+                    info: client.service_info().map(PeerInfo::from),
+                };
+                let loading = match peer.presence {
+                    Presence::Unknown => true,
+                    Presence::Up => !client.is_hydrated(),
+                    Presence::Away => false,
+                };
+                (peer, loading)
+            }
+            None => (Peer::default(), false),
         };
         let (tray_peer, tray_settings) = match tray.as_ref() {
-            Some(client) => (
-                Peer {
-                    up: client.is_available(),
-                    info: client.service_info().map(PeerInfo::from),
-                },
-                client.notification_settings(),
-            ),
+            Some(client) => {
+                let known = client.is_presence_known();
+                (
+                    Peer {
+                        presence: Presence::read(known, client.is_available()),
+                        info: client.service_info().map(PeerInfo::from),
+                    },
+                    client.notification_settings(),
+                )
+            }
             None => (Peer::default(), None),
         };
+        let tray_loading = tray_peer.presence == Presence::Unknown;
         drop((session, tray));
         // The documented defaults until the tray publishes, and while it's
         // down: the mirror clears then, and the pane dims the switches.
@@ -302,21 +368,31 @@ impl View {
         ]));
         let rows = make_about_components(
             &crate::endpoints().site,
-            (daemon.up, daemon.info.as_ref()),
-            (session_peer.up, session_peer.info.as_ref()),
-            (tray_peer.up, tray_peer.info.as_ref()),
+            (daemon.presence, daemon.info.as_ref()),
+            (session_peer.presence, session_peer.info.as_ref()),
+            (tray_peer.presence, tray_peer.info.as_ref()),
             self.cli_version.as_deref(),
         );
-        let (daemon_up, session_up, tray_up) = (daemon.up, session_peer.up, tray_peer.up);
+        let (daemon_up, session_up, tray_up) = (daemon.up(), session_peer.up(), tray_peer.up());
         let (daemon_health, session_health, tray_health) =
             (daemon.health(), session_peer.health(), tray_peer.health());
         on_ui(&self.app_weak, move |app| {
             push_snapshot(&app, snapshot);
+            // Up and hydrated, the daemon's list is whole: a TV missing
+            // from it is gone, where one missing from a list still
+            // arriving is only not yet known.
+            if daemon_up && !daemon_loading {
+                end_edit_of_a_removed_tv(&app);
+            }
+            if daemon_up {
+                crate::clear_access_warning(&app);
+            }
             app.set_daemon_available(daemon_up);
             app.set_daemon_loading(daemon_loading);
             app.global::<Profiles>().set_system_loading(daemon_loading);
             app.global::<Profiles>().set_user_loading(session_loading);
             app.global::<Tray>().set_available(tray_up);
+            app.global::<Tray>().set_loading(tray_loading);
             app.global::<Profiles>().set_session_available(session_up);
             app.set_daemon_health(daemon_health);
             app.set_session_health(session_health);
@@ -329,6 +405,18 @@ impl View {
                 app.global::<Tray>().set_notifications(settings);
             }
         });
+    }
+}
+
+/// End a config edit whose TV has left the list, removed from this
+/// window or by another client. The edit's Cancel and Save sit in that
+/// TV's detail, which went with its row: left open, the edit would keep
+/// Escape to itself with nothing on screen to end it.
+fn end_edit_of_a_removed_tv(app: &AppWindow) {
+    let edit = app.global::<EditPane>();
+    let editing = edit.get_tv_uuid();
+    if !editing.is_empty() && !app.get_tvs().iter().any(|row| row.uuid == editing) {
+        edit.invoke_cancel();
     }
 }
 
@@ -492,10 +580,22 @@ fn settings_to_slint(settings: &NotificationSettings) -> TrayNotificationSetting
 /// AppWindow. Must run on the Slint event-loop thread (it builds
 /// `ModelRc` instances which are `!Send`).
 pub(crate) fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
+    // A wake's phase is GUI-side state only the power-on task writes, and
+    // the wake's own state changes render: each row takes its TV's phase
+    // across the refresh. By id, since the list is sorted by name and a
+    // rename, pair or removal moves the rows under a wake.
+    let phases: HashMap<SharedString, SharedString> = app
+        .get_tvs()
+        .iter()
+        .filter(|row| !row.power_cycle_phase.is_empty())
+        .map(|row| (row.uuid, row.power_cycle_phase))
+        .collect();
     let tvs: Vec<TvViewModel> = snapshot
         .tvs
         .into_iter()
         .map(|raw| TvViewModel {
+            // Looked up before `uuid` takes the id.
+            power_cycle_phase: phases.get(&raw.uuid).cloned().unwrap_or_default(),
             uuid: raw.uuid,
             name: raw.name,
             vendor: raw.vendor,
@@ -551,9 +651,6 @@ pub(crate) fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
                     })
                     .collect::<Vec<_>>(),
             )),
-            // GUI-side state the power-on task owns: the merge below
-            // carries it over, since a wake's own state changes render.
-            power_cycle_phase: SharedString::default(),
         })
         .collect();
     // Aggregate `tv.connected` here — Slint can't fold over a model
@@ -588,9 +685,6 @@ pub(crate) fn push_snapshot(app: &AppWindow, snapshot: StateSnapshot) {
             sync_nested(&old.available_input_ids, &mut new.available_input_ids);
             sync_nested(&old.vendor_config, &mut new.vendor_config);
             sync_nested(&old.vendor_info, &mut new.vendor_info);
-            if old.uuid == new.uuid {
-                new.power_cycle_phase = old.power_cycle_phase.clone();
-            }
             new
         },
         |m| app.set_tvs(m),
@@ -797,7 +891,7 @@ mod focus_tests {
 
     use super::version_banner_tests::raw_tv;
     use super::*;
-    use crate::Pane;
+    use crate::{Nav, Pane};
 
     fn snapshot() -> StateSnapshot {
         StateSnapshot {
@@ -813,8 +907,8 @@ mod focus_tests {
 
     /// A refresh that re-sorts the list (another TV renamed to sort
     /// first) keeps the selection on the same TV, and a wake's phase,
-    /// which only the power-on task writes, survives the refresh its
-    /// own state changes cause.
+    /// which only the power-on task writes, follows its TV to its new
+    /// row through the refreshes the wake's own state changes cause.
     #[test]
     fn a_refresh_keeps_the_selected_tv_and_its_wake_phase() {
         i_slint_backend_testing::init_no_event_loop();
@@ -830,6 +924,11 @@ mod focus_tests {
         };
         push_snapshot(&app, before());
         app.set_selected_tv_index(1);
+        // The selected TV is waking when the rename moves it up a row.
+        let tvs = app.get_tvs();
+        let mut row = tvs.row_data(1).expect("the selected TV");
+        row.power_cycle_phase = "connecting".into();
+        tvs.set_row_data(1, row);
 
         push_snapshot(&app, renamed());
         assert_eq!(
@@ -837,14 +936,21 @@ mod focus_tests {
             0,
             "the selection follows the TV"
         );
+        let phases = || {
+            app.get_tvs()
+                .iter()
+                .map(|row| (row.uuid.to_string(), row.power_cycle_phase.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let waking = [
+            ("tv-2".to_string(), "connecting".to_string()),
+            ("tv-1".to_string(), String::new()),
+        ];
+        assert_eq!(phases(), waking, "the phase follows the TV");
 
-        let tvs = app.get_tvs();
-        let mut row = tvs.row_data(0).expect("the selected TV");
-        row.power_cycle_phase = "connecting".into();
-        tvs.set_row_data(0, row);
+        // A refresh that moves nothing keeps it too.
         push_snapshot(&app, renamed());
-        let row = app.get_tvs().row_data(0).expect("the selected TV");
-        assert_eq!(row.power_cycle_phase, "connecting");
+        assert_eq!(phases(), waking);
     }
 
     fn press(app: &AppWindow, key: Key) {
@@ -900,6 +1006,198 @@ mod focus_tests {
             copy_button_focused(&app),
             Some(true),
             "focus survived the refresh"
+        );
+    }
+
+    /// Run what a refresh queued: the deferred change handlers, and the
+    /// list answering a column request a frame after it.
+    fn settle() {
+        for _ in 0..2 {
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(16));
+            slint::platform::update_timers_and_animations();
+        }
+    }
+
+    /// Whether the control with this `accessible-id` draws its focus ring.
+    fn ring_on(app: &AppWindow, id: &str) -> bool {
+        let id = id.to_string();
+        ElementQuery::from_root(app)
+            .match_descendants()
+            .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
+            .find_first()
+            .and_then(|control| {
+                control
+                    .query_descendants()
+                    .match_predicate(|e| e.id().as_deref().is_some_and(|id| id.ends_with("::ring")))
+                    .find_first()
+            })
+            .is_some_and(|ring| ring.computed_opacity() > 0.5)
+    }
+
+    /// A snapshot of these TVs, uuid and name, in the order given
+    /// (snapshots arrive sorted by name).
+    fn tvs(rows: &[(&str, &str)]) -> StateSnapshot {
+        StateSnapshot {
+            tvs: rows
+                .iter()
+                .map(|(uuid, name)| raw_tv(uuid, name, true))
+                .collect(),
+            ..snapshot()
+        }
+    }
+
+    /// Den and Office, Office selected, with focus on its detail's
+    /// Remove button.
+    fn boot_on_the_selected_tvs_remove_button() -> AppWindow {
+        let app = AppWindow::new().expect("AppWindow::new");
+        app.set_daemon_available(true);
+        app.set_active_pane(Pane::Tvs);
+        push_snapshot(&app, tvs(&[("tv-1", "Den"), ("tv-2", "Office")]));
+        app.set_selected_tv_index(1);
+        // A tall window, so the whole detail is in view for the query.
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 3000.0));
+        let mut reached = false;
+        for _ in 0..60 {
+            press(&app, Key::Tab);
+            if ring_on(&app, "tv-detail-tv-2-remove-button") {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "Tab reaches the selected TV's Remove button");
+        app
+    }
+
+    /// A refresh that moves the selected TV to another row moves the
+    /// selection with it, and a detail exists per row: the one that had
+    /// focus is hidden or gone. The list takes focus, on the TV still
+    /// selected, so the next key isn't spent on finding focus again.
+    #[test]
+    fn a_refresh_that_moves_the_selected_tv_lands_focus_on_its_row() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = boot_on_the_selected_tvs_remove_button();
+        let in_detail = || app.global::<Nav>().get_column() == 2;
+
+        // Renamed, the selected TV sorts first.
+        push_snapshot(&app, tvs(&[("tv-2", "Attic"), ("tv-1", "Den")]));
+        settle();
+        assert_eq!(app.get_selected_tv_index(), 0);
+        assert!(ring_on(&app, "tvs-row-tv-2"), "a rename re-sorted the list");
+
+        // Back in its detail when a TV that sorts before it is paired.
+        press(&app, Key::RightArrow);
+        assert!(in_detail());
+        push_snapshot(
+            &app,
+            tvs(&[("tv-3", "Annex"), ("tv-2", "Attic"), ("tv-1", "Den")]),
+        );
+        settle();
+        assert_eq!(app.get_selected_tv_index(), 1);
+        assert!(ring_on(&app, "tvs-row-tv-2"), "a TV was paired before it");
+
+        // And again when that TV is removed.
+        press(&app, Key::RightArrow);
+        assert!(in_detail());
+        push_snapshot(&app, tvs(&[("tv-2", "Attic"), ("tv-1", "Den")]));
+        settle();
+        assert_eq!(app.get_selected_tv_index(), 0);
+        assert!(ring_on(&app, "tvs-row-tv-2"), "a TV before it was removed");
+    }
+
+    /// The user's own Save is such a refresh when it renames the TV to
+    /// another place in the list. The save's reply, which ends the edit,
+    /// and the renamed TV's state arrive in either order, and both end on
+    /// the TV's row: the Edit button that takes focus as an edit ends
+    /// must not take it in the detail the TV has left.
+    #[test]
+    fn a_save_whose_rename_moves_the_tv_lands_focus_on_its_row() {
+        i_slint_backend_testing::init_no_event_loop();
+        for reply_first in [true, false] {
+            let app = boot_on_the_selected_tvs_remove_button();
+            let edit = app.global::<EditPane>();
+            edit.set_name(SharedString::from("Attic"));
+            edit.set_valid(true);
+            edit.set_tv_uuid(SharedString::from("tv-2"));
+            settle();
+            let mut reached = false;
+            for _ in 0..80 {
+                press(&app, Key::Tab);
+                if ring_on(&app, "tv-detail-tv-2-save-button") {
+                    reached = true;
+                    break;
+                }
+            }
+            assert!(reached, "Tab reaches the edit's Save button");
+            press(&app, Key::Return);
+
+            let renamed = || tvs(&[("tv-2", "Attic"), ("tv-1", "Den")]);
+            if reply_first {
+                edit.set_tv_uuid(SharedString::default());
+                settle();
+                assert!(
+                    ring_on(&app, "tv-detail-tv-2-edit-button"),
+                    "the edit ended onto the Edit button"
+                );
+                push_snapshot(&app, renamed());
+            } else {
+                push_snapshot(&app, renamed());
+                settle();
+                edit.set_tv_uuid(SharedString::default());
+            }
+            settle();
+            assert_eq!(app.get_selected_tv_index(), 0);
+            assert!(
+                ring_on(&app, "tvs-row-tv-2"),
+                "focus is on the TV's row (the reply first: {reply_first})"
+            );
+        }
+    }
+
+    /// The pane's dialogs hold the focus themselves, their buttons
+    /// reporting the detail's column: a refresh that moves the selected
+    /// TV under an open one leaves the focus on it.
+    #[test]
+    fn a_refresh_that_moves_the_selected_tv_leaves_an_open_dialog_its_focus() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = boot_on_the_selected_tvs_remove_button();
+        press(&app, Key::Return);
+        assert!(ring_on(&app, "dialog-cancel"), "Remove asks first");
+
+        push_snapshot(&app, tvs(&[("tv-2", "Attic"), ("tv-1", "Den")]));
+        settle();
+        assert_eq!(app.get_selected_tv_index(), 0);
+        assert!(ring_on(&app, "dialog-cancel"), "the dialog kept the focus");
+    }
+
+    /// So does the wizard, which has the pane while it is open and
+    /// answers a column request with its footer's first choice: a
+    /// refresh that moves the selected TV behind it leaves the focus on
+    /// the button it was on.
+    #[test]
+    fn a_refresh_that_moves_the_selected_tv_leaves_the_wizard_its_focus() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = boot_on_the_selected_tvs_remove_button();
+        let wizard = app.global::<PairingWizard>();
+        wizard.set_step(3);
+        wizard.set_pair_phase(SharedString::from("awaiting_tv"));
+        wizard.set_active(true);
+        settle();
+        // Mid-handshake Cancel is the footer's enabled button, and keeps
+        // the focus when the handshake completes and enables Next.
+        app.global::<Nav>().invoke_request_column(2);
+        settle();
+        assert!(ring_on(&app, "wizard-cancel-button"));
+        wizard.set_pair_phase(SharedString::from("complete"));
+        settle();
+        assert!(ring_on(&app, "wizard-cancel-button"));
+
+        push_snapshot(&app, tvs(&[("tv-2", "Attic"), ("tv-1", "Den")]));
+        settle();
+        assert_eq!(app.get_selected_tv_index(), 0);
+        assert!(
+            ring_on(&app, "wizard-cancel-button"),
+            "the wizard kept the focus where it was"
         );
     }
 }
@@ -973,7 +1271,7 @@ mod version_banner_tests {
     #[test]
     fn only_a_live_service_on_another_release_line_is_a_mismatch() {
         let peer = |up, version: Option<&str>| Peer {
-            up,
+            presence: Presence::read(true, up),
             info: version.map(|version| PeerInfo {
                 version: version.into(),
                 config_path: String::new(),

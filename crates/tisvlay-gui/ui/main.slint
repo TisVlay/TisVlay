@@ -252,6 +252,9 @@ export component AppWindow inherits Window {
     // column it was in, where the pane picks the stop.
     public function restore-focus() {
         if (Nav.column == 0) {
+            // Whatever lost it on the rail, no TV row has focus now: one
+            // destroyed with it never said so.
+            root.rail-tv-focused = -1;
             root.focus-active-sidebar-item();
         } else {
             Nav.focus-visible = true;
@@ -336,6 +339,12 @@ export component AppWindow inherits Window {
         }
     }
     function rail-step(forward: bool) -> bool {
+        // A TV row destroyed with focus (its TV removed, the list
+        // emptied with the daemon gone) never said it lost it: focus on
+        // another of the rail's stops says so for it.
+        if (reload.focused || root.focused-pane-index() >= 0) {
+            root.rail-tv-focused = -1;
+        }
         if (reload.focused) {
             if (!forward) {
                 root.rail-tv-go(root.tvs.length - 1, false);
@@ -395,9 +404,9 @@ export component AppWindow inherits Window {
             Help.dismiss();
             return true;
         }
-        // The wizard and a config edit live on the TVs pane; left open
-        // while another pane shows, they're out of sight, and Escape
-        // walks the pane shown.
+        // The wizard lives on the TVs pane; left open while another pane
+        // shows, it's out of sight, and Escape walks the pane shown. A
+        // config edit is never open behind another pane.
         if (PairingWizard.active && root.active-pane == Pane.tvs) {
             if (PairingWizard.back-enabled) {
                 PairingWizard.step-back();
@@ -406,7 +415,7 @@ export component AppWindow inherits Window {
             }
             return true;
         }
-        if (EditPane.tv-uuid != "" && root.active-pane == Pane.tvs) {
+        if (EditPane.tv-uuid != "") {
             EditPane.request-cancel();
             return true;
         }
@@ -464,14 +473,15 @@ export component AppWindow inherits Window {
     /// since Slint can't look through the model for it.
     in property <int> tvs-first-managed: -1;
     in property <bool> daemon-available: false;
-    // Up, but its TVs and profiles haven't all arrived yet.
-    in property <bool> daemon-loading: false;
+    // The daemon's TVs and profiles aren't known yet: its presence
+    // isn't, or it is up and they haven't all arrived.
+    in property <bool> daemon-loading: true;
     // Presence plus release compatibility, for the footer dots (and the
     // TVs pane's empty state). The `*-available` flags above stay
     // presence only.
-    in property <ServiceHealth> daemon-health: ServiceHealth.offline;
-    in property <ServiceHealth> session-health: ServiceHealth.offline;
-    in property <ServiceHealth> tray-health: ServiceHealth.offline;
+    in property <ServiceHealth> daemon-health: ServiceHealth.unknown;
+    in property <ServiceHealth> session-health: ServiceHealth.unknown;
+    in property <ServiceHealth> tray-health: ServiceHealth.unknown;
     in property <[string]> system-profiles;
     in property <[string]> user-profiles;
     // Each list's profile UUIDs, index for index: a pick sends the UUID,
@@ -482,6 +492,62 @@ export component AppWindow inherits Window {
     in property <[AboutComponentRow]> about-components;
     callback view-notices-clicked();
     in-out property <int> selected-tv-index: -1;
+    // A config edit shows in its TV's detail on the TVs pane, so the
+    // edited TV stays the one selected and its pane the one shown: an
+    // edit the selection has left (a row focused or clicked, a history
+    // step, the model or the index set from Rust) ends here, whichever
+    // way it left. A clean draft is dropped; one with changes takes the
+    // selection back, and the TVs pane asks before discarding it for the
+    // TV asked for. A move to another pane is held back before it
+    // happens, where `navigate` and the history's steps are carried out
+    // (`EditPane.holds-nav`), and so is a history step to another TV's
+    // entry, which would move the history with the selection. A pane
+    // set past them is undone here and asked for again through
+    // `navigate`, and an edit whose form loads after the pane has
+    // changed is dropped.
+    property <string> selected-tv-uuid: root.selected-tv-index >= 0 && root.selected-tv-index < root.tvs.length
+        ? root.tvs[root.selected-tv-index].uuid : "";
+    property <bool> edit-out-of-sight: EditPane.tv-uuid != ""
+        && (root.active-pane != Pane.tvs || EditPane.tv-uuid != root.selected-tv-uuid);
+    property <Pane> pane-asked;
+    changed edit-out-of-sight => {
+        if (root.edit-out-of-sight) {
+            if (!EditPane.dirty) {
+                EditPane.cancel();
+            } else if (root.active-pane != Pane.tvs) {
+                root.pane-asked = root.active-pane;
+                root.active-pane = Pane.tvs;
+                root.select-tv(EditPane.tv-uuid);
+                root.navigate(root.pane-asked);
+            } else {
+                EditPane.leave-for = root.selected-tv-uuid;
+                EditPane.leaving-by-nav = false;
+                EditPane.leaving = true;
+                root.select-tv(EditPane.tv-uuid);
+            }
+        }
+    }
+    // The question goes with the edit it was asked about.
+    property <string> edited-tv-uuid: EditPane.tv-uuid;
+    changed edited-tv-uuid => {
+        if (root.edited-tv-uuid == "") {
+            EditPane.leaving = false;
+            EditPane.leaving-by-nav = false;
+        }
+    }
+    // Select a TV by uuid, or none with an empty one: the sidebar's row
+    // for it answers with its index, since only a row knows where its TV
+    // sits in the list.
+    property <string> select-tv-uuid;
+    property <int> select-tv-tick;
+    function select-tv(uuid: string) {
+        if (uuid == "") {
+            root.selected-tv-index = -1;
+        } else {
+            root.select-tv-uuid = uuid;
+            root.select-tv-tick += 1;
+        }
+    }
     in-out property <Pane> active-pane: Pane.tvs;
     // Navigating panes retires any open help bubble: the owning info
     // button is gone (or no longer hovered/focused), so its own
@@ -504,11 +570,12 @@ export component AppWindow inherits Window {
     // `navigate` is the single choke point for pane changes (sidebar +
     // Rust click-throughs); `nav-back` / `nav-forward` replay the
     // Rust-owned history. `nav-enabled` keeps the shortcuts inert while
-    // the pairing wizard or a TV config edit owns the view.
+    // the pairing wizard owns the view. A TV config edit doesn't: a step
+    // asks it first, like any other move.
     callback navigate(Pane);
     callback nav-back();
     callback nav-forward();
-    out property <bool> nav-enabled: !PairingWizard.active && EditPane.tv-uuid == "";
+    out property <bool> nav-enabled: !PairingWizard.active;
     forward-focus: nav-scope;
 
     // About-pane button callbacks (Rust handles URL launch + clipboard write).
@@ -600,7 +667,7 @@ export component AppWindow inherits Window {
         // Keys no child took. Alt+Left/Right is the browser-style history
         // nav; a text input that consumes Alt+arrow (word-jump) wins
         // first, so we don't steal keys mid-edit, and `nav-enabled`
-        // covers the modal/edit flows that don't hold key focus. A bare
+        // covers the wizard, which doesn't hold key focus. A bare
         // Left or Right, which a slider, a spin box or an editing field
         // would have used, walks the detail's row, then jumps columns:
         // sidebar, list, detail. In couch mode Tab and Shift+Tab cycle
@@ -707,6 +774,12 @@ export component AppWindow inherits Window {
                                     } else {
                                         root.rail-tv-go(i + (root.rail-tv-forward ? 1 : -1), root.rail-tv-forward);
                                     }
+                                }
+                            }
+                            property <int> select-tick: root.select-tv-tick;
+                            changed select-tick => {
+                                if (tv.uuid == root.select-tv-uuid) {
+                                    root.selected-tv-index = i;
                                 }
                             }
                             changed focused => {
@@ -893,6 +966,7 @@ export component AppWindow inherits Window {
                         tvs: root.tvs;
                         tvs-automated-count: root.tvs-automated-count;
                         selected-index <=> root.selected-tv-index;
+                        select-tv(uuid) => { root.select-tv(uuid); }
                         daemon-available: root.daemon-available;
                         daemon-loading: root.daemon-loading;
                         daemon-health: root.daemon-health;

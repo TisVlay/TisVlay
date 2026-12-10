@@ -66,10 +66,11 @@ struct ServerState {
     registration: RegistrationOutcome,
     /// Per-URI error responses to return instead of the normal success
     /// payload. Keyed by SSAP URI (e.g.
-    /// `com.webos.service.tvpower/power/turnOnScreen`). Used by tests
-    /// that exercise the client's error-handling paths — notably the
-    /// screen_on `-102 not in screen-off substate` discrimination.
-    command_errors: std::collections::HashMap<String, String>,
+    /// `com.webos.service.tvpower/power/turnOnScreen`), with the error
+    /// string to send, or `None` for a response that names none. Used by
+    /// tests that exercise the client's error-handling paths — notably
+    /// the screen_on `-102 not in screen-off substate` discrimination.
+    command_errors: std::collections::HashMap<String, Option<String>>,
     command_payloads: std::collections::HashMap<String, Value>,
     /// Requests answered, per URI. A stalled connection answers none.
     answered: std::collections::HashMap<String, usize>,
@@ -111,7 +112,13 @@ impl FakeSsapHandle {
         self.state
             .lock()
             .command_errors
-            .insert(uri.into(), error.into());
+            .insert(uri.into(), Some(error.into()));
+    }
+
+    /// Configure the server to respond to commands on `uri` with an
+    /// SSAP `error` response that carries no `error` field.
+    pub(crate) fn set_command_error_unnamed(&self, uri: impl Into<String>) {
+        self.state.lock().command_errors.insert(uri.into(), None);
     }
 
     /// Answer commands to `uri` with `payload` instead of the canned
@@ -349,12 +356,15 @@ impl FakeSsapServer {
                 *state.lock().answered.entry(uri.to_string()).or_default() += 1;
                 // Check for a test-injected error response for this URI first.
                 if let Some(error) = state.lock().command_errors.get(uri).cloned() {
-                    return vec![json!({
+                    let mut response = json!({
                         "id": id,
                         "type": "error",
-                        "error": error,
                         "payload": {},
-                    })];
+                    });
+                    if let Some(error) = error {
+                        response["error"] = error.into();
+                    }
+                    return vec![response];
                 }
                 // Generic command — echo success with returnValue: true,
                 // unless the test scripted this endpoint's reply.

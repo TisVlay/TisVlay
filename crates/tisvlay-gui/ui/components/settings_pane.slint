@@ -82,10 +82,10 @@ export component SettingsPane inherits Rectangle {
             font-weight: 700;
         }
 
-        // Inline banner when the tray service is offline. Switches
-        // below stay visible-but-disabled with last-known values so
-        // the user can still see what's configured.
-        if !Tray.available: InlineError {
+        // Inline banner when the tray service is known to be offline.
+        // Switches below stay visible-but-disabled with last-known
+        // values so the user can still see what's configured.
+        if !Tray.available && !Tray.loading: InlineError {
             tone: "warn";
             title: @tr("Tray service is not running");
             message: @tr("Start it to change these settings.");
@@ -100,7 +100,7 @@ export component SettingsPane inherits Rectangle {
         // `NotificationSettingsPatch` for the tray's update rpc.
         // The category string keys must match `NotificationCategory::key()`
         // in tisvlay-core; the `slint_notification_keys_match_core` test in
-        // src/lib.rs guards that contract.
+        // `tisvlay-gui-app`'s src/lib.rs guards that contract.
         Group {
             title: @tr("NOTIFY ME ABOUT");
 

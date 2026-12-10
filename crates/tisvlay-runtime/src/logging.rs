@@ -18,9 +18,11 @@ use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt};
 /// process name can't tell their entries apart; `journalctl -t` filters
 /// by this.
 ///
-/// `directives` — tracing filter strings like `"tisvlay_daemon=info"` /
-/// `"zenoh=warn"`. Applied via `EnvFilter`, the standard target+level
-/// matcher. RUST_LOG overrides these entirely when set.
+/// `directives` — tracing filter strings like `"tisvlay_daemon=debug"` /
+/// `"zbus=warn"`: the service's own choices over what every service
+/// logs, errors from any crate and `info` from the workspace's. Applied
+/// via `EnvFilter`, the standard target+level matcher. RUST_LOG overrides
+/// all of it when set.
 ///
 /// `ignored_log_crates` — crate names (e.g. `"netlink_packet_route"`)
 /// whose `log::warn!()` calls should be dropped at the log→tracing
@@ -66,11 +68,7 @@ pub fn init(
     let env_filter = if std::env::var_os("RUST_LOG").is_some() {
         EnvFilter::from_default_env()
     } else {
-        let mut filter = EnvFilter::from_default_env();
-        for directive in directives {
-            filter = filter.add_directive(directive.parse()?);
-        }
-        filter
+        default_filter(directives)?
     };
 
     let interactive = std::io::IsTerminal::is_terminal(&std::io::stderr());
@@ -95,4 +93,87 @@ pub fn init(
     }
 
     Ok(())
+}
+
+/// What every service logs with `RUST_LOG` unset, before its own
+/// directives: errors from any crate, and `info` from the workspace's.
+/// A directive's target matches by prefix, so `tisvlay` covers every
+/// `tisvlay_*` crate and the SDK: a warning from a backend or from this
+/// crate reaches the journal whichever service it runs in.
+const SHARED_DEFAULTS: [&str; 2] = ["error", "tisvlay=info"];
+
+/// The filter for a service started with `RUST_LOG` unset:
+/// [`SHARED_DEFAULTS`], then the service's `directives`. The more
+/// specific target wins wherever two directives cover an event, so a
+/// service's directive for one crate overrides the shared level for it.
+fn default_filter(directives: &[&str]) -> anyhow::Result<EnvFilter> {
+    let directives = SHARED_DEFAULTS
+        .iter()
+        .chain(directives)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(EnvFilter::builder().parse(directives)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use tracing::{Event, Level, Subscriber};
+    use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+
+    use super::default_filter;
+
+    /// Records the target and level of each event the filter lets by.
+    struct Passed(Arc<Mutex<Vec<(String, Level)>>>);
+
+    impl<S: Subscriber> Layer<S> for Passed {
+        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+            let metadata = event.metadata();
+            self.0
+                .lock()
+                .unwrap()
+                .push((metadata.target().to_owned(), *metadata.level()));
+        }
+    }
+
+    /// A service that names only its own crate still logs the other
+    /// workspace crates' warnings and infos: the backends, the SDK and
+    /// this crate run inside every service. Other crates stay at errors
+    /// unless the service says otherwise.
+    #[test]
+    fn the_default_filter_takes_info_from_every_workspace_crate() {
+        let passed = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry()
+            .with(default_filter(&["tisvlay_greeter=debug", "zbus=warn"]).unwrap())
+            .with(Passed(passed.clone()));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(target: "tisvlay_runtime::fs", "a workspace crate's warning");
+            tracing::info!(target: "tisvlay_lg::connection", "a backend's info");
+            tracing::info!(target: "tisvlay", "the SDK's info");
+            tracing::debug!(target: "tisvlay_lg::connection", "a backend's debug");
+            tracing::debug!(target: "tisvlay_greeter", "the service's own debug");
+            tracing::error!(target: "zenoh::net", "another crate's error");
+            tracing::warn!(target: "zenoh::net", "another crate's warning");
+            tracing::warn!(target: "zbus::connection", "a warning the service asked for");
+            tracing::info!(target: "zbus::connection", "an info it didn't");
+        });
+        let passed = passed.lock().unwrap();
+        let passed: Vec<_> = passed
+            .iter()
+            .map(|(target, level)| (target.as_str(), *level))
+            .collect();
+        assert_eq!(
+            passed,
+            [
+                ("tisvlay_runtime::fs", Level::WARN),
+                ("tisvlay_lg::connection", Level::INFO),
+                ("tisvlay", Level::INFO),
+                ("tisvlay_greeter", Level::DEBUG),
+                ("zenoh::net", Level::ERROR),
+                ("zbus::connection", Level::WARN),
+            ]
+        );
+    }
 }

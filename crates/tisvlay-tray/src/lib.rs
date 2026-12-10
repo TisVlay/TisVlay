@@ -77,8 +77,8 @@ impl std::fmt::Debug for Reconcilers {
 #[derive(Debug)]
 pub struct TrayOptions {
     pub system_socket: PathBuf,
-    /// The session service's socket; absent or unreachable = no user
-    /// profiles in the menu this run.
+    /// The session service's socket. Unreachable = no user profiles in
+    /// the menu until it answers.
     pub user_socket: PathBuf,
     pub site: String,
     /// The tray's own file — notification settings (tray.toml).
@@ -190,6 +190,8 @@ pub async fn run(options: TrayOptions) -> Result<()> {
     let daemon = tisvlay::DaemonClient::with_session(system.clone(), &options.site)
         .await
         .map_err(|e| anyhow!("mirror the daemon: {e}"))?;
+    // So the first view that counts can be one that finds no daemon.
+    daemon.look_up(&options.system_socket);
     let session = match &user {
         Some(user) => {
             match tisvlay::SessionClient::with_session(user.clone(), &options.site).await {
@@ -234,7 +236,7 @@ pub async fn run(options: TrayOptions) -> Result<()> {
         handle.clone(),
         volume_scroll,
         backlight_scroll,
-        open_gui_pending,
+        move || open_gui(Arc::clone(&open_gui_pending)),
     ));
 
     tokio::signal::ctrl_c().await.context("wait for shutdown")?;
@@ -264,9 +266,24 @@ async fn follow_services(
     // tray started without is no transition (and an offline toast at
     // every tray start would be noise), and its going after that is one.
     let mut last_alive: Option<bool> = None;
+    // The tray says the daemon is away only once the client knows its
+    // presence: a client that has just started reads no daemon before it
+    // has looked. The answer that none is there comes with no event to
+    // rebuild the view on, so it is said from here.
+    tokio::spawn({
+        let (daemon, handle) = (daemon.clone(), handle.clone());
+        async move {
+            daemon.presence_known().await;
+            if !daemon.is_available() {
+                handle.update(|tray| tray.heard = true).await;
+            }
+        }
+    });
     let mut last_mismatch: Option<String> = None;
     let icons = handle.icons().await;
     loop {
+        // Before the view is taken: known first, the view then agrees.
+        let known = daemon.is_presence_known();
         let view = snapshot(&daemon, session.as_ref()).await;
         for (id, tv) in &view.tvs {
             // Echoed levels release the scroll-intent gates; an unchanged
@@ -284,7 +301,7 @@ async fn follow_services(
             .update(move |tray| {
                 let changes = view.connection_changes(&tray.view);
                 tray.view = view;
-                tray.heard = true;
+                tray.heard |= known;
                 changes
             })
             .await
@@ -372,27 +389,30 @@ async fn snapshot(
     view
 }
 
-/// Execute menu commands as rpcs. Scroll bursts hand off to the
-/// per-target coalescers without awaiting, so a slow set-volume can't
-/// block other commands behind it.
-async fn process_commands(
+/// Execute menu commands as rpcs. A TV's clicks go to that TV's queue
+/// (`click_queues`) without awaiting: they run in the order clicked,
+/// each once the one before has its answer, and a TV slow to answer
+/// holds no click on another. Scroll bursts hand off to the per-target
+/// coalescers the same way, so a slow set-volume can't block other
+/// commands behind it. Opening the window (`open_gui`) runs as a task
+/// of its own for the same reason: it is done when the window's process
+/// answers, which a cold start takes its time over. A command that is
+/// for no TV runs here, in the order it came among its like.
+async fn process_commands<Opening>(
     daemon: tisvlay::DaemonClient,
     session: Option<tisvlay::SessionClient>,
     mut rx: mpsc::UnboundedReceiver<TrayCommand>,
     handle: TrayHandle,
     volume_scroll: Coalescer<Uuid, i32>,
     backlight_scroll: Coalescer<Uuid, i32>,
-    open_gui_pending: Arc<std::sync::atomic::AtomicBool>,
-) {
+    open_gui: impl Fn() -> Opening,
+) where
+    Opening: Future<Output = ()> + Send + 'static,
+{
+    let clicks = click_queues(daemon.clone(), session.clone(), handle.clone());
     while let Some(command) = rx.recv().await {
         if matches!(command, TrayCommand::OpenGui) {
-            // The menu callback check-and-set the pending flag before
-            // sending; clear it once the Activate returns so the next
-            // click can enqueue again.
-            if let Err(e) = activate_gui().await {
-                warn!(error = %e, "open GUI failed");
-            }
-            open_gui_pending.store(false, std::sync::atomic::Ordering::Relaxed);
+            tokio::spawn(open_gui());
             continue;
         }
         if let TrayCommand::ScrollBy(id, target, steps) = command {
@@ -404,14 +424,46 @@ async fn process_commands(
             }
             continue;
         }
-        execute(&daemon, session.as_ref(), command, &handle).await;
+        match command.tv() {
+            Some(tv) => clicks.fire(tv, vec![command]),
+            None => execute(&daemon, session.as_ref(), command, &handle).await,
+        }
     }
+}
+
+/// A queue of clicks per TV: the coalescer's worker for a TV runs its
+/// clicks one at a time, and the merge keeps those that came in
+/// meanwhile, in the order clicked, where a scroll's would fold them
+/// into one. Each TV's queue runs beside the others'.
+fn click_queues(
+    daemon: tisvlay::DaemonClient,
+    session: Option<tisvlay::SessionClient>,
+    handle: TrayHandle,
+) -> Coalescer<Uuid, Vec<TrayCommand>> {
+    Coalescer::new(
+        |mut queued: Vec<TrayCommand>, clicked: Vec<TrayCommand>| {
+            queued.extend(clicked);
+            queued
+        },
+        move |_tv: Uuid, clicks: Vec<TrayCommand>| {
+            let daemon = daemon.clone();
+            let session = session.clone();
+            let handle = handle.clone();
+            async move {
+                for command in clicks {
+                    execute(&daemon, session.as_ref(), command, &handle).await;
+                }
+            }
+        },
+    )
 }
 
 /// Build the sum-merge coalescer for one scroll target. The apply reads
 /// the reconciled intent (the view's value only as first fallback), clamps,
 /// and dispatches the new intent *before* awaiting the rpc so the gate
-/// is in place before any subscription pushes arrive.
+/// is in place before any subscription pushes arrive. A write that fails
+/// has no echo coming to open that gate, so its intent is let go: the
+/// next scroll starts from the level the TV reports.
 fn scroll_coalescer(
     daemon: tisvlay::DaemonClient,
     handle: TrayHandle,
@@ -448,14 +500,16 @@ fn scroll_coalescer(
                     return;
                 }
                 map.dispatch(&id, level);
-                match target {
-                    ScrollTarget::Volume => {
-                        logged("set volume", daemon.set_volume(id, level).await);
-                    }
+                let (action, outcome) = match target {
+                    ScrollTarget::Volume => ("set volume", daemon.set_volume(id, level).await),
                     ScrollTarget::Backlight => {
-                        logged("set backlight", daemon.set_backlight(id, level).await);
+                        ("set backlight", daemon.set_backlight(id, level).await)
                     }
+                };
+                if outcome.is_err() {
+                    map.release(&id);
                 }
+                logged(action, outcome);
             }
         },
     )
@@ -503,7 +557,7 @@ async fn execute(
         }
         // Handled by the coalescers in process_commands.
         TrayCommand::ScrollBy(..) => {}
-        // Handled in process_commands (needs the pending flag).
+        // Handled in process_commands (a task of its own).
         TrayCommand::OpenGui => {}
         #[cfg(debug_assertions)]
         #[expect(
@@ -513,6 +567,18 @@ async fn execute(
         TrayCommand::Quit => std::process::exit(0),
     }
 }
+
+/// Open the window for a click on Settings. The menu's callback set
+/// `pending` before it sent the command, and drops further clicks while
+/// it is set: cleared once the Activate has returned, so that the next
+/// click is taken, and so that one activation is in flight at most.
+async fn open_gui(pending: Arc<std::sync::atomic::AtomicBool>) {
+    if let Err(e) = activate_gui().await {
+        warn!(error = %e, "open GUI failed");
+    }
+    pending.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Invoke `org.freedesktop.Application.Activate` on the running GUI
 /// (or auto-spawn one via D-Bus session activation when the `.service`
 /// file is installed). `platform_data` stays empty — the tray is
@@ -549,8 +615,9 @@ fn logged(action: &str, outcome: tisvlay::Result<()>) {
     }
 }
 
-/// Default session-service socket, shared shape with `tisvlay-session`.
-pub fn default_user_socket() -> PathBuf {
+/// Default session-service socket, shared shape with `tisvlay-session`:
+/// `None` with no runtime directory.
+pub fn default_user_socket() -> Option<PathBuf> {
     bootstrap::default_session_socket_path()
 }
 
@@ -701,6 +768,422 @@ mod orchestration_tests {
         .expect("the tray's view did not converge");
     }
 
+    /// A daemon with the mock backend on `socket`, and a client that has
+    /// heard it is there.
+    async fn daemon_and_client(
+        socket: &std::path::Path,
+    ) -> (tisvlay_daemon::Stack, tisvlay::DaemonClient) {
+        let (connector, discovery, _mock) = tisvlay_mock::new_test_parts();
+        let stack = tisvlay_daemon::serve(
+            socket,
+            "test",
+            vec![
+                tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                    .with_discovery(Arc::new(discovery)),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        let daemon = tisvlay::DaemonClient::connect(socket, "test")
+            .await
+            .unwrap();
+        let mut watcher = tisvlay::StateWatcher::new(&daemon, None, None, Default::default());
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !daemon.is_available() {
+                watcher.next().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        (stack, daemon)
+    }
+
+    /// A headless tray following `daemon` alone.
+    fn follow_daemon(daemon: &tisvlay::DaemonClient) -> TrayHandle {
+        let (commands, _receiver) = mpsc::unbounded_channel();
+        let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(TvTray::new(
+            commands,
+            Arc::default(),
+        ))));
+        let (notifier, _notifications) = notify::Notifier::capturing(Default::default());
+        tokio::spawn(follow_services(
+            daemon.clone(),
+            None,
+            handle.clone(),
+            Reconcilers::new(),
+            notifier,
+            Default::default(),
+        ));
+        handle
+    }
+
+    /// A tray started with the daemon already up never says it is
+    /// offline: its client reads no daemon until its link is up and its
+    /// keys subscribed, and no view counts before the daemon's presence
+    /// is known.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tray_started_after_the_daemon_never_says_it_is_offline() {
+        let directory = tisvlay_test::socket_tempdir();
+        let socket = directory.path().join("tray.sock");
+        let (connector, discovery, _mock) = tisvlay_mock::new_test_parts();
+        let _stack = tisvlay_daemon::serve(
+            &socket,
+            "test",
+            vec![
+                tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                    .with_discovery(Arc::new(discovery)),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        // Each tray's client dials a link of its own, so each run races
+        // the first views against the daemon being found anew.
+        for _ in 0..10 {
+            let daemon = tisvlay::DaemonClient::connect(&socket, "test")
+                .await
+                .unwrap();
+            let handle = follow_daemon(&daemon);
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let (title, heard, alive) = handle
+                        .update(|tray| {
+                            (ksni::Tray::title(tray), tray.heard, tray.view.daemon_alive)
+                        })
+                        .await
+                        .unwrap();
+                    assert!(!title.contains("offline"), "the tray said {title:?}");
+                    assert!(!heard || alive, "a view counted without the daemon");
+                    if heard {
+                        return;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the tray never counted a view");
+        }
+    }
+
+    /// With no daemon, the tray says it is offline once its client's
+    /// lookup has answered so.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tray_with_no_daemon_says_so_once_the_lookup_has_answered() {
+        let directory = tisvlay_test::socket_tempdir();
+        let socket = directory.path().join("tray.sock");
+        let daemon = tisvlay::DaemonClient::connect(&socket, "test")
+            .await
+            .unwrap();
+        let handle = follow_daemon(&daemon);
+        wait_for_tray(&handle, |tray| {
+            ksni::Tray::title(tray) == "TisVlay [daemon offline]"
+        })
+        .await;
+        assert!(daemon.is_presence_known());
+    }
+
+    /// A scroll whose write fails lets go of the level it asked for. Kept
+    /// pending, that level would be the base of the next scroll, wherever
+    /// the TV's own level went meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_scroll_whose_write_fails_lets_go_of_its_intent() {
+        // What the reconcilers answer for a key they don't hold.
+        const FORGOTTEN: u8 = u8::MAX;
+        let directory = tisvlay_test::socket_tempdir();
+        let (_stack, daemon) = daemon_and_client(&directory.path().join("tray.sock")).await;
+        // A TV in the menu's view that the daemon doesn't have, as one
+        // removed while the wheel turns: a write to it is refused.
+        let tv = Uuid::from_u128(1);
+        let (commands, _receiver) = mpsc::unbounded_channel();
+        let mut tray = TvTray::new(commands, Arc::default());
+        tray.view.tvs.insert(
+            tv,
+            state::TvView {
+                volume: Some(20),
+                ..Default::default()
+            },
+        );
+        let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(tray)));
+        let reconcilers = Reconcilers::new();
+        let _ = reconcilers.volume.observe(&tv, 20);
+        let scroll = scroll_coalescer(daemon, handle, reconcilers.clone(), ScrollTarget::Volume);
+        scroll.fire(tv, 10);
+        // The key is held from the seeding on, at the level seeded and
+        // then at the one asked for, so it reads as forgotten only once
+        // the refusal is in.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut tick = tokio::time::interval(Duration::from_millis(10));
+            while reconcilers.volume.current(&tv, FORGOTTEN) != FORGOTTEN {
+                tick.tick().await;
+            }
+        })
+        .await
+        .expect("the level asked for outlived the write that failed");
+        // The TV's level, lowered since, is taken as the base again.
+        assert_eq!(reconcilers.volume.observe(&tv, 8), 8);
+    }
+
+    /// A window that takes its time opening holds nothing behind it: a
+    /// click made after the one on Settings reaches the TV while the
+    /// window still hasn't answered.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_behind_an_opening_window_doesnt_wait_for_it() {
+        let directory = tisvlay_test::socket_tempdir();
+        let (_stack, daemon) = daemon_and_client(&directory.path().join("tray.sock")).await;
+        let tv = daemon
+            .pair_tv(
+                "Tray TV",
+                "mock",
+                serde_json::from_value(
+                    serde_json::json!({"address":"mock://tray", "pairing":"accept"}),
+                )
+                .unwrap(),
+                false,
+            )
+            .await
+            .unwrap()
+            .id;
+        let mirrored = |ready: fn(&tisvlay::TvInfo) -> bool| {
+            let daemon = daemon.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    let mut tick = tokio::time::interval(Duration::from_millis(10));
+                    loop {
+                        let tvs = daemon.list_tvs().unwrap_or_default();
+                        if tvs.iter().any(|info| info.uuid == tv && ready(info)) {
+                            return;
+                        }
+                        tick.tick().await;
+                    }
+                })
+                .await
+            }
+        };
+        mirrored(|info| info.connected)
+            .await
+            .expect("the TV never connected");
+
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(TvTray::new(
+            commands.clone(),
+            Arc::default(),
+        ))));
+        let reconcilers = Reconcilers::new();
+        tokio::spawn(process_commands(
+            daemon.clone(),
+            None,
+            receiver,
+            handle.clone(),
+            scroll_coalescer(
+                daemon.clone(),
+                handle.clone(),
+                reconcilers.clone(),
+                ScrollTarget::Volume,
+            ),
+            scroll_coalescer(
+                daemon.clone(),
+                handle.clone(),
+                reconcilers,
+                ScrollTarget::Backlight,
+            ),
+            // A window that never answers.
+            std::future::pending::<()>,
+        ));
+        commands.send(TrayCommand::OpenGui).unwrap();
+        commands.send(TrayCommand::ToggleMute(tv)).unwrap();
+        mirrored(|info| info.muted == Some(true))
+            .await
+            .expect("the click behind the opening window never reached the TV");
+    }
+
+    /// A click on one TV doesn't wait behind clicks on others whose TVs
+    /// are slow to answer. In one queue for them all, each of the slow
+    /// power-offs here would hold the mute behind it for as long as its
+    /// rpc waits, and together for longer than the mute is waited for.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_click_on_one_tv_doesnt_wait_for_a_slow_command_on_another() {
+        let directory = tisvlay_test::socket_tempdir();
+        let (_stack, daemon) = daemon_and_client(&directory.path().join("tray.sock")).await;
+        let pair = |name: &'static str, config: serde_json::Value| {
+            let daemon = daemon.clone();
+            async move {
+                daemon
+                    .pair_tv(name, "mock", serde_json::from_value(config).unwrap(), false)
+                    .await
+                    .unwrap()
+                    .id
+            }
+        };
+        // A power-off these TVs don't finish while the test runs.
+        let mut slow = Vec::new();
+        for name in ["slow-1", "slow-2", "slow-3"] {
+            let config = serde_json::json!({
+                "address": format!("mock://{name}"),
+                "pairing": "accept",
+                "power_off_delay_ms": 600_000,
+            });
+            slow.push(pair(name, config).await);
+        }
+        let quick = pair(
+            "quick",
+            serde_json::json!({"address": "mock://quick", "pairing": "accept"}),
+        )
+        .await;
+        let mirrored = |ready: fn(&tisvlay::TvInfo) -> bool, tvs: Vec<Uuid>| {
+            let daemon = daemon.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    let mut tick = tokio::time::interval(Duration::from_millis(10));
+                    loop {
+                        let mirror = daemon.list_tvs().unwrap_or_default();
+                        if tvs
+                            .iter()
+                            .all(|tv| mirror.iter().any(|info| info.uuid == *tv && ready(info)))
+                        {
+                            return;
+                        }
+                        tick.tick().await;
+                    }
+                })
+                .await
+            }
+        };
+        let all = slow.iter().copied().chain([quick]).collect();
+        mirrored(|info| info.connected && info.power_state.is_awake(), all)
+            .await
+            .expect("the TVs never connected");
+
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(TvTray::new(
+            commands.clone(),
+            Arc::default(),
+        ))));
+        let reconcilers = Reconcilers::new();
+        tokio::spawn(process_commands(
+            daemon.clone(),
+            None,
+            receiver,
+            handle.clone(),
+            scroll_coalescer(
+                daemon.clone(),
+                handle.clone(),
+                reconcilers.clone(),
+                ScrollTarget::Volume,
+            ),
+            scroll_coalescer(
+                daemon.clone(),
+                handle.clone(),
+                reconcilers,
+                ScrollTarget::Backlight,
+            ),
+            // No window is asked for here, and none is to be opened.
+            || std::future::ready(()),
+        ));
+        for tv in &slow {
+            commands.send(TrayCommand::PowerOff(*tv)).unwrap();
+        }
+        commands.send(TrayCommand::ToggleMute(quick)).unwrap();
+        mirrored(|info| info.muted == Some(true), vec![quick])
+            .await
+            .expect("the click behind the slow TVs' never reached its own");
+        // None of the power-offs clicked before it has finished.
+        let mirror = daemon.list_tvs().unwrap();
+        for tv in slow {
+            let info = mirror.iter().find(|info| info.uuid == tv).unwrap();
+            assert!(info.power_state.is_awake(), "{} went off", info.name);
+        }
+    }
+
+    /// A TV's clicks reach it in the order clicked: each waits for the
+    /// answer to the one before, so the last of them is what the TV is
+    /// left at.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tvs_clicks_reach_it_in_the_order_clicked() {
+        let directory = tisvlay_test::socket_tempdir();
+        let (_stack, daemon) = daemon_and_client(&directory.path().join("tray.sock")).await;
+        let tv = daemon
+            .pair_tv(
+                "Tray TV",
+                "mock",
+                serde_json::from_value(
+                    serde_json::json!({"address":"mock://tray", "pairing":"accept"}),
+                )
+                .unwrap(),
+                false,
+            )
+            .await
+            .unwrap()
+            .id;
+        let mirrored = |ready: fn(&tisvlay::TvInfo) -> bool| {
+            let daemon = daemon.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    let mut tick = tokio::time::interval(Duration::from_millis(10));
+                    loop {
+                        let tvs = daemon.list_tvs().unwrap_or_default();
+                        if tvs.iter().any(|info| info.uuid == tv && ready(info)) {
+                            return;
+                        }
+                        tick.tick().await;
+                    }
+                })
+                .await
+            }
+        };
+        mirrored(|info| info.connected && info.is_screen_on)
+            .await
+            .expect("the TV never connected");
+
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(TvTray::new(
+            commands.clone(),
+            Arc::default(),
+        ))));
+        let reconcilers = Reconcilers::new();
+        tokio::spawn(process_commands(
+            daemon.clone(),
+            None,
+            receiver,
+            handle.clone(),
+            scroll_coalescer(
+                daemon.clone(),
+                handle.clone(),
+                reconcilers.clone(),
+                ScrollTarget::Volume,
+            ),
+            scroll_coalescer(
+                daemon.clone(),
+                handle.clone(),
+                reconcilers,
+                ScrollTarget::Backlight,
+            ),
+            // No window is asked for here, and none is to be opened.
+            || std::future::ready(()),
+        ));
+        // Sent in one go, so that they queue behind the first. The last
+        // click of each kind undoes the ones before it, and no other
+        // order of these leaves the TV as this one does.
+        for _ in 0..3 {
+            commands
+                .send(TrayCommand::SwitchInput(tv, "HDMI_2".into()))
+                .unwrap();
+            commands.send(TrayCommand::ScreenOff(tv)).unwrap();
+        }
+        commands
+            .send(TrayCommand::SwitchInput(tv, "HDMI_3".into()))
+            .unwrap();
+        commands.send(TrayCommand::ScreenOn(tv)).unwrap();
+        commands.send(TrayCommand::ToggleMute(tv)).unwrap();
+        mirrored(|info| {
+            info.muted == Some(true)
+                && info.is_screen_on
+                && info.current_input.as_deref() == Some("HDMI_3")
+        })
+        .await
+        .expect("the TV wasn't left as its last clicks asked");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn the_view_and_commands_round_trip_without_a_desktop() {
         let directory = tisvlay_test::socket_tempdir();
@@ -734,10 +1217,9 @@ mod orchestration_tests {
         .unwrap();
         let (commands, receiver) = mpsc::unbounded_channel();
         let command_sender = commands.clone();
-        let pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let handle = TrayHandle::Headless(Arc::new(tokio::sync::Mutex::new(TvTray::new(
             commands,
-            pending.clone(),
+            Arc::default(),
         ))));
         let (notifier, mut notifications) = notify::Notifier::capturing(Default::default());
         let reconcilers = Reconcilers::new();
@@ -889,7 +1371,8 @@ mod orchestration_tests {
             handle.clone(),
             volume,
             backlight,
-            pending,
+            // No window is asked for here, and none is to be opened.
+            || std::future::ready(()),
         ));
         for (target, steps) in [(ScrollTarget::Volume, 500), (ScrollTarget::Backlight, 500)] {
             command_sender

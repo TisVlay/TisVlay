@@ -84,7 +84,7 @@ pub(crate) fn reload_store(
     tvs: Res<TvIndex>,
     profiles: Res<ProfileIndex>,
     vendors: Res<KnownVendors>,
-    mut pairing: PairingParams,
+    pairing: PairingParams,
     verifying: Query<(), With<PairVerifying>>,
     links: Query<LinkQuery>,
     mut writes: SettingsWrites,
@@ -254,7 +254,7 @@ pub(crate) fn reload_store(
             continue;
         }
         if let Some(entity) = tvs.get(&id) {
-            despawn_tv(&mut commands, &mut pairing, id, entity);
+            despawn_tv(&mut commands, &pairing, id, entity);
         }
     }
     for &id in &diff.profiles_removed {

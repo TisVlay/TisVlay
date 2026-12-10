@@ -10,13 +10,14 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use slint::platform::{Key, PointerEventButton};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tisvlay_gui::keys::{bind_key_router, key_seen, recover_if_unhandled};
+use tisvlay_gui::nav::{NavHandles, NavPosition, wire_history};
 use tisvlay_gui::{
     AppWindow, Couch, Daemon, EditPane, Help, Nav, PairingWizard, Pane, ProfileFieldEntry,
     ProfileKind, ProfileRow, ProfileTvRef, Profiles, Tray, TvViewModel, WizardDiscoveredTv,
 };
 
 use crate::support::{
-    elapse, find_by_accessible_id, press, press_shift_tab, press_text, scroll_at, settle,
+    elapse, find_by_accessible_id, press, press_alt, press_shift_tab, press_text, scroll_at, settle,
 };
 
 /// The shell's first Tab stop: the active pane's sidebar item (the
@@ -1073,6 +1074,68 @@ fn a_confirm_dialog_holds_focus_and_closes_back_onto_its_opener() {
     assert_eq!(*removed.borrow(), 1, "Return on Confirm removes");
 }
 
+/// A dropdown with more options than its list shows opens scrolled to
+/// its current value, and stays there under the pointer: hovering a row
+/// moves the cursor to it, not the list under the pointer.
+#[test]
+fn hovering_a_long_dropdown_list_doesnt_scroll_it() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_daemon_available(true);
+    let names: Vec<SharedString> = (0..10)
+        .map(|i| SharedString::from(format!("Profile {i}")))
+        .collect();
+    app.set_tvs(ModelRc::new(VecModel::from(vec![TvViewModel {
+        uuid: SharedString::from("tv-1"),
+        name: SharedString::from("Test TV"),
+        connected: true,
+        system_profile: names[8].clone(),
+        ..Default::default()
+    }])));
+    app.set_system_profiles(ModelRc::new(VecModel::from(names)));
+    app.set_selected_tv_index(0);
+    app.set_active_pane(Pane::Tvs);
+    bind_key_router(&app);
+    make_tall(&app);
+    assert!(tab_to(&app, "tv-detail-tv-1-system-profile"));
+    press(&app, Key::Return);
+
+    // Six rows show, the current value the last of them: the first is
+    // the fourth option, and the third lies above the list's top edge.
+    let list_top = ElementHandle::find_by_element_id(&app, "SelectOverlay::flyout")
+        .next()
+        .expect("Return opened the list")
+        .absolute_position()
+        .y;
+    let row = |label: &str| {
+        ElementHandle::find_by_accessible_label(&app, label)
+            .next()
+            .unwrap_or_else(|| panic!("the list has a row for {label}"))
+    };
+    let opened_at = row("Profile 3").absolute_position().y;
+    assert!(
+        opened_at >= list_top && row("Profile 2").absolute_position().y < list_top,
+        "the list opened with the fourth option its first row in view"
+    );
+    let (at, size) = (
+        row("Profile 3").absolute_position(),
+        row("Profile 3").size(),
+    );
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(
+                at.x + size.width / 2.0,
+                at.y + size.height / 2.0,
+            ),
+        });
+    settle();
+    assert_eq!(
+        row("Profile 3").absolute_position().y,
+        opened_at,
+        "the row under the pointer stayed where it was"
+    );
+}
+
 #[test]
 fn a_dialog_with_a_disabled_confirm_cycles_past_it() {
     i_slint_backend_testing::init_no_event_loop();
@@ -1316,6 +1379,56 @@ fn a_rename_focuses_its_field_and_ends_back_on_the_rename_button() {
     press(&app, Key::Escape);
     assert_eq!(renamed.borrow().len(), 1, "Escape discards the typed name");
     assert!(ring_on(&app, "profile-rename-button"));
+}
+
+#[test]
+fn selecting_another_profile_cancels_an_open_rename() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_profile_selected();
+    bind_key_router(&app);
+    let profiles = app.global::<Profiles>();
+    let gaming = profiles.get_selected_row();
+    let movies = ProfileRow {
+        uuid: SharedString::from("p-2"),
+        name: SharedString::from("Movies"),
+        display_name: SharedString::from("Movies"),
+        ..ProfileRow::default()
+    };
+    profiles.set_system(ModelRc::new(VecModel::from(vec![
+        gaming.clone(),
+        movies.clone(),
+    ])));
+    let renamed = Rc::new(RefCell::new(Vec::new()));
+    let sink = renamed.clone();
+    profiles.on_rename_selected(move |name| sink.borrow_mut().push(name.to_string()));
+    let field_shows = || find_by_accessible_id(&app, "profile-rename-field").is_some();
+
+    assert!(tab_to(&app, "profile-rename-button"));
+    press(&app, Key::Return);
+    press_text(&app, SharedString::from("x"));
+    assert!(field_shows());
+
+    // Another client renames the profile: the same profile under a new
+    // name, and the rename stays open.
+    profiles.set_selected_row(ProfileRow {
+        name: SharedString::from("Games"),
+        display_name: SharedString::from("Games"),
+        ..gaming
+    });
+    settle();
+    assert!(field_shows(), "the profile's own new name keeps the field");
+
+    // The list selects another profile. The header stays, and a commit
+    // would give the typed name to the profile selected now.
+    profiles.set_selected_uuid(SharedString::from("p-2"));
+    profiles.set_selected_row(movies);
+    settle();
+    assert!(!field_shows(), "the rename went with its profile");
+    press(&app, Key::Return);
+    assert!(
+        renamed.borrow().is_empty(),
+        "nothing renames the profile selected now"
+    );
 }
 
 #[test]
@@ -1890,6 +2003,74 @@ fn an_anchor_finds_its_stop_again_by_id_after_the_pane_was_recreated() {
     );
 }
 
+/// Leave the pane and come back, as a click-through and history back
+/// do, then ask for the stop that had focus the way history back does.
+/// The count names an instance the pane switch destroyed, so only a
+/// stop that reported an id is found again.
+fn anchor_survives_its_panes_recreation(app: &AppWindow, pane: Pane, other: Pane, id: &str) {
+    let nav = app.global::<Nav>();
+    assert_eq!(nav.get_focus_id(), id, "the stop reports its id");
+    let seq = nav.get_focus_seq();
+    app.set_active_pane(other);
+    settle();
+    app.set_active_pane(pane);
+    settle();
+    nav.invoke_request_anchor(seq, SharedString::from(id), 2);
+    settle();
+    settle();
+    assert!(ring_on(app, id), "{id} took the anchor by id");
+}
+
+/// The other click-throughs carry an id as the System pencil does: the
+/// User row's pencil, and a profile's "used by" link.
+#[test]
+fn every_click_through_stop_is_found_again_by_id() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-1"]);
+    bind_key_router(&app);
+    app.set_user_profiles(ModelRc::new(VecModel::from(vec![SharedString::from(
+        "default",
+    )])));
+    app.set_selected_tv_index(0);
+    make_tall(&app);
+    assert!(
+        tab_to(&app, "tv-detail-tv-1-user-profile-edit"),
+        "Tab reaches the User row's pencil"
+    );
+    anchor_survives_its_panes_recreation(
+        &app,
+        Pane::Tvs,
+        Pane::Profiles,
+        "tv-detail-tv-1-user-profile-edit",
+    );
+
+    // A profile used by one TV, selected, with focus on the link.
+    let profiles = app.global::<Profiles>();
+    let row = ProfileRow {
+        uuid: SharedString::from("p-1"),
+        name: SharedString::from("Gaming"),
+        display_name: SharedString::from("Gaming"),
+        referenced_by: ModelRc::new(VecModel::from(vec![ProfileTvRef {
+            uuid: SharedString::from("tv-1"),
+            name: SharedString::from("Test TV"),
+            eligible: true,
+            automation: SharedString::from("automated"),
+        }])),
+        ..ProfileRow::default()
+    };
+    profiles.set_system(ModelRc::new(VecModel::from(vec![row.clone()])));
+    profiles.set_selected_kind(ProfileKind::System);
+    profiles.set_selected_uuid(SharedString::from("p-1"));
+    profiles.set_selected_row(row);
+    app.set_active_pane(Pane::Profiles);
+    settle();
+    assert!(
+        tab_to(&app, "profiles-usedby-tv-1"),
+        "Tab reaches the \"used by\" link"
+    );
+    anchor_survives_its_panes_recreation(&app, Pane::Profiles, Pane::Tvs, "profiles-usedby-tv-1");
+}
+
 #[test]
 fn a_pane_scrolls_to_keep_a_margin_around_the_focused_stop() {
     i_slint_backend_testing::init_no_event_loop();
@@ -2175,21 +2356,625 @@ fn return_on_the_about_brand_opens_the_website() {
     assert_eq!(*opened.borrow(), 1);
 }
 
-#[test]
-fn escape_on_another_pane_leaves_a_tv_edit_out_of_sight_alone() {
-    i_slint_backend_testing::init_no_event_loop();
-    let app = boot_tv_in_edit_mode();
+/// Two TVs with an edit open on the first, which is selected, and a
+/// `cancel` that ends the edit as Rust's does. Returns the count of
+/// cancels.
+fn boot_two_tvs_editing_the_first(dirty: bool) -> (AppWindow, Rc<RefCell<usize>>) {
+    let app = boot_tvs(&["tv-1", "tv-2"]);
     bind_key_router(&app);
-    // The edit stays open on the TVs pane while Profiles shows.
-    app.set_active_pane(Pane::Profiles);
-    // Nothing has focus yet, so the key goes to the window's
-    // `forward-focus`, nav-scope, whose chain this exercises.
-    press(&app, Key::Escape);
+    let cancels = edit_the_first_tv(&app, dirty);
+    (app, cancels)
+}
+
+/// Open an edit on the first TV, selected, with a `cancel` that ends the
+/// edit as Rust's does. Returns the count of cancels.
+fn edit_the_first_tv(app: &AppWindow, dirty: bool) -> Rc<RefCell<usize>> {
+    app.set_selected_tv_index(0);
+    let edit = app.global::<EditPane>();
+    let cancels = counter();
+    let sink = cancels.clone();
+    let weak = app.as_weak();
+    edit.on_cancel(move || {
+        *sink.borrow_mut() += 1;
+        if let Some(app) = weak.upgrade() {
+            let edit = app.global::<EditPane>();
+            edit.set_tv_uuid(SharedString::default());
+            edit.set_dirty(false);
+        }
+    });
+    edit.set_name(SharedString::from("TV tv-1"));
+    edit.set_tv_uuid(SharedString::from("tv-1"));
+    edit.set_dirty(dirty);
+    settle();
+    cancels
+}
+
+/// A way the selection moves, by name.
+type SelectionMove = (&'static str, fn(&AppWindow));
+
+/// Each way the selection leaves the edited TV.
+fn selection_moves() -> Vec<SelectionMove> {
+    vec![
+        ("Down on the list", |app| {
+            assert!(tab_to(app, "tvs-row-tv-1"), "Tab reaches the edited row");
+            press(app, Key::DownArrow);
+        }),
+        ("a click on the other row", |app| {
+            find_by_accessible_id(app, "tvs-row-tv-2")
+                .expect("the other TV's row renders")
+                .mock_single_click(PointerEventButton::Left);
+            settle();
+        }),
+        ("the index set from Rust", |app| {
+            app.set_selected_tv_index(1);
+            settle();
+        }),
+        ("the selection cleared from Rust", |app| {
+            app.set_selected_tv_index(-1);
+            settle();
+        }),
+    ]
+}
+
+#[test]
+fn selecting_another_tv_cancels_a_clean_edit() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (how, select) in selection_moves() {
+        let (app, cancels) = boot_two_tvs_editing_the_first(false);
+        select(&app);
+        assert_eq!(*cancels.borrow(), 1, "{how} cancels the clean edit");
+        assert!(
+            app.global::<EditPane>().get_tv_uuid().is_empty(),
+            "{how}: no edit is left open behind the selection"
+        );
+        assert_ne!(app.get_selected_tv_index(), 0, "{how}: the selection moved");
+        assert!(
+            !app.global::<EditPane>().get_leaving(),
+            "{how}: nothing to ask about"
+        );
+    }
+}
+
+#[test]
+fn selecting_another_tv_with_changes_asks_and_declining_keeps_the_edit() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (how, select) in selection_moves() {
+        let (app, cancels) = boot_two_tvs_editing_the_first(true);
+        let edit = app.global::<EditPane>();
+        select(&app);
+        assert!(edit.get_leaving(), "{how} asks before discarding");
+        assert_eq!(*cancels.borrow(), 0, "{how}: nothing is discarded yet");
+        assert_eq!(
+            app.get_selected_tv_index(),
+            0,
+            "{how}: the selection is back on the edited TV"
+        );
+
+        // Declining keeps the edit, on its TV, with focus on that TV's
+        // row: not on the row that asked, which would select it again.
+        app.global::<Nav>().set_focus_visible(true);
+        settle();
+        assert!(ring_on(&app, "dialog-cancel"), "{how}: Cancel has focus");
+        // A landing asked for meanwhile (a click-through's, the list's)
+        // leaves the focus with the question.
+        for column in [2, 1] {
+            app.global::<Nav>().invoke_request_column(column);
+            settle();
+            assert!(
+                ring_on(&app, "dialog-cancel"),
+                "{how}: a request for column {column} leaves the confirm its focus"
+            );
+        }
+        press(&app, Key::Escape);
+        assert!(!edit.get_leaving(), "{how}: the question is answered");
+        assert_eq!(*cancels.borrow(), 0, "{how}: declining discards nothing");
+        assert_eq!(edit.get_tv_uuid(), "tv-1", "{how}: the edit stays open");
+        assert!(edit.get_dirty(), "{how}: with its changes");
+        assert_eq!(app.get_selected_tv_index(), 0, "{how}: on its TV");
+        assert!(
+            ring_on(&app, "tvs-row-tv-1"),
+            "{how}: focus is on the edited TV's row"
+        );
+    }
+}
+
+#[test]
+fn discarding_an_edits_changes_selects_the_tv_asked_for() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, cancels) = boot_two_tvs_editing_the_first(true);
+    let edit = app.global::<EditPane>();
+    assert!(tab_to(&app, "tvs-row-tv-1"), "Tab reaches the edited row");
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "dialog-cancel"), "Down asks first");
+    press(&app, Key::RightArrow);
+    press(&app, Key::Return);
+    assert_eq!(*cancels.borrow(), 1, "Discard cancels the edit");
+    assert!(edit.get_tv_uuid().is_empty());
     assert_eq!(
-        app.global::<EditPane>().get_cancel_tick(),
-        0,
-        "Escape on Profiles doesn't cancel the edit it can't see"
+        app.get_selected_tv_index(),
+        1,
+        "and selects the TV asked for"
     );
+    assert!(ring_on(&app, "tvs-row-tv-2"), "with focus on its row");
+    // Nothing is left to ask about: the list steps freely again.
+    press(&app, Key::UpArrow);
+    assert_eq!(app.get_selected_tv_index(), 0);
+    assert!(ring_on(&app, "tvs-row-tv-1"));
+    assert_eq!(*cancels.borrow(), 1);
+}
+
+/// [`boot_two_tvs_editing_the_first`] under the shell's own navigation:
+/// its history, with Settings one step behind the TVs pane, and the
+/// profile click-through a TV's pencil takes.
+fn boot_editing_with_navigation(dirty: bool) -> (AppWindow, Rc<RefCell<usize>>) {
+    let app = boot_tvs(&["tv-1", "tv-2"]);
+    bind_key_router(&app);
+    let nav = wire_history(&app, |_, _, _| {});
+    let weak = app.as_weak();
+    app.global::<Profiles>()
+        .on_open_profile_by_uuid(move |kind, uuid| {
+            if let Some(app) = weak.upgrade() {
+                (nav.go_profile)(&app, kind, uuid);
+            }
+        });
+    app.invoke_navigate(Pane::Settings);
+    app.invoke_navigate(Pane::Tvs);
+    settle();
+    let cancels = edit_the_first_tv(&app, dirty);
+    (app, cancels)
+}
+
+/// A way out of the TVs pane, by name, with the pane it asks for.
+type PaneMove = (&'static str, fn(&AppWindow), Pane);
+
+/// Each way the pane changes under an edit.
+fn pane_moves() -> Vec<PaneMove> {
+    vec![
+        (
+            "a click on a sidebar item",
+            |app| {
+                find_by_accessible_id(app, "sidebar-profiles")
+                    .expect("the sidebar's Profiles item renders")
+                    .mock_single_click(PointerEventButton::Left);
+                settle();
+            },
+            Pane::Profiles,
+        ),
+        (
+            "Down along the sidebar",
+            |app| {
+                assert!(tab_to(app, "sidebar-tvs"), "Tab reaches the active item");
+                press(app, Key::DownArrow);
+            },
+            Pane::Profiles,
+        ),
+        (
+            "couch mode's Tab",
+            |app| {
+                app.global::<Couch>().set_active(true);
+                press(app, Key::Tab);
+            },
+            Pane::Profiles,
+        ),
+        (
+            "a profile's pencil",
+            |app| {
+                app.global::<Profiles>()
+                    .invoke_open_profile_by_uuid(ProfileKind::System, "profile-1".into());
+                settle();
+            },
+            Pane::Profiles,
+        ),
+        (
+            "a history step",
+            |app| {
+                app.invoke_nav_back();
+                settle();
+            },
+            Pane::Settings,
+        ),
+        (
+            "the pane set from Rust",
+            |app| {
+                app.set_active_pane(Pane::About);
+                settle();
+            },
+            Pane::About,
+        ),
+    ]
+}
+
+#[test]
+fn leaving_the_tvs_pane_cancels_a_clean_edit() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (how, leave, asked) in pane_moves() {
+        let (app, cancels) = boot_editing_with_navigation(false);
+        leave(&app);
+        assert_eq!(*cancels.borrow(), 1, "{how} cancels the clean edit");
+        assert!(
+            app.global::<EditPane>().get_tv_uuid().is_empty(),
+            "{how}: no edit is left open behind the pane"
+        );
+        assert!(app.get_active_pane() == asked, "{how}: the pane changed");
+        assert!(
+            !app.global::<EditPane>().get_leaving(),
+            "{how}: nothing to ask about"
+        );
+    }
+}
+
+#[test]
+fn leaving_the_tvs_pane_with_changes_asks_and_declining_keeps_the_edit() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (how, leave, _) in pane_moves() {
+        let (app, cancels) = boot_editing_with_navigation(true);
+        let edit = app.global::<EditPane>();
+        leave(&app);
+        assert!(edit.get_leaving(), "{how} asks before discarding");
+        assert_eq!(*cancels.borrow(), 0, "{how}: nothing is discarded yet");
+        assert!(
+            app.get_active_pane() == Pane::Tvs,
+            "{how}: the TVs pane still shows"
+        );
+        assert_eq!(app.get_selected_tv_index(), 0, "{how}: on the edited TV");
+        app.global::<Nav>().set_focus_visible(true);
+        settle();
+        assert!(ring_on(&app, "dialog-cancel"), "{how}: Cancel has focus");
+
+        // Declining keeps the edit, with focus on the edited TV's row:
+        // not on the sidebar item that asked, which would ask again.
+        press(&app, Key::Escape);
+        assert!(!edit.get_leaving(), "{how}: the question is answered");
+        assert_eq!(*cancels.borrow(), 0, "{how}: declining discards nothing");
+        assert_eq!(edit.get_tv_uuid(), "tv-1", "{how}: the edit stays open");
+        assert!(edit.get_dirty(), "{how}: with its changes");
+        assert!(app.get_active_pane() == Pane::Tvs, "{how}: on its pane");
+        assert!(
+            ring_on(&app, "tvs-row-tv-1"),
+            "{how}: focus is on the edited TV's row"
+        );
+
+        // The move held back left the history where it was: one step
+        // back is still Settings.
+        edit.set_dirty(false);
+        app.invoke_nav_back();
+        settle();
+        assert!(
+            app.get_active_pane() == Pane::Settings,
+            "{how}: the history didn't move with the question"
+        );
+        assert_eq!(*cancels.borrow(), 1, "{how}: the clean edit ends there");
+    }
+}
+
+#[test]
+fn discarding_an_edits_changes_goes_to_the_pane_asked_for() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (how, leave, asked) in pane_moves() {
+        let (app, cancels) = boot_editing_with_navigation(true);
+        let edit = app.global::<EditPane>();
+        leave(&app);
+        app.global::<Nav>().set_focus_visible(true);
+        settle();
+        assert!(ring_on(&app, "dialog-cancel"), "{how} asks first");
+        press(&app, Key::RightArrow);
+        press(&app, Key::Return);
+        assert_eq!(*cancels.borrow(), 1, "{how}: Discard cancels the edit");
+        assert!(edit.get_tv_uuid().is_empty(), "{how}: the edit is closed");
+        assert!(!edit.get_leaving(), "{how}: the question is answered");
+        assert!(
+            app.get_active_pane() == asked,
+            "{how}: the pane asked for shows"
+        );
+        // A click-through lands in its detail, which this bare Profiles
+        // pane doesn't have; every other move lands on the sidebar item
+        // of the pane it reached.
+        if how != "a profile's pencil" {
+            let item = match asked {
+                Pane::Profiles => "sidebar-profiles",
+                Pane::Settings => "sidebar-settings",
+                _ => "sidebar-about",
+            };
+            assert!(ring_on(&app, item), "{how}: focus is on {item}");
+        }
+    }
+}
+
+/// Which entries sit one step either side of the edited TV's.
+#[derive(Clone, Copy, PartialEq)]
+enum Neighbors {
+    /// Settings behind and Profiles ahead.
+    Panes,
+    /// The other TV's entry on the TVs pane, both ways.
+    OtherTv,
+}
+
+/// Two TVs with an edit open on the first, in the middle of the shell's
+/// own history: a step back and a step forward each have an entry to
+/// show. Returns the history's handles and the count of cancels.
+fn boot_editing_mid_history(
+    neighbors: Neighbors,
+    dirty: bool,
+) -> (AppWindow, NavHandles, Rc<RefCell<usize>>) {
+    let app = boot_tvs(&["tv-1", "tv-2"]);
+    bind_key_router(&app);
+    let nav = wire_history(&app, |_, _, _| {});
+    match neighbors {
+        Neighbors::Panes => {
+            app.set_selected_tv_index(0);
+            app.invoke_navigate(Pane::Settings);
+            app.invoke_navigate(Pane::Tvs);
+            app.invoke_navigate(Pane::Profiles);
+        }
+        Neighbors::OtherTv => {
+            app.set_selected_tv_index(1);
+            (nav.go_tv)(&app, "tv-1".into());
+            (nav.go_tv)(&app, "tv-2".into());
+        }
+    }
+    settle();
+    app.invoke_nav_back();
+    settle();
+    assert!(app.get_active_pane() == Pane::Tvs);
+    assert_eq!(app.get_selected_tv_index(), 0);
+    let cancels = edit_the_first_tv(&app, dirty);
+    (app, nav, cancels)
+}
+
+/// A way a history step is asked for, by name: the window, the
+/// history's handles and whether the step goes forward.
+type HistoryStep = (&'static str, fn(&AppWindow, &NavHandles, bool));
+
+/// Each way a user steps the history.
+fn history_steps() -> Vec<HistoryStep> {
+    vec![
+        ("Alt and an arrow", |app, _, forward| {
+            assert!(tab_to(app, "tvs-row-tv-1"), "Tab reaches the edited row");
+            press_alt(
+                app,
+                if forward {
+                    Key::RightArrow
+                } else {
+                    Key::LeftArrow
+                },
+            );
+        }),
+        ("a mouse button", |app, nav, forward| {
+            // What the window's mouse hook calls for Back and Forward.
+            if forward {
+                (nav.forward)(app);
+            } else {
+                (nav.back)(app);
+            }
+            settle();
+        }),
+    ]
+}
+
+/// Every history step under an edit: each way of asking, each
+/// direction, each kind of entry it would show.
+fn each_history_step(mut check: impl FnMut(&str, Neighbors, bool, &HistoryStep)) {
+    for step in history_steps() {
+        for neighbors in [Neighbors::Panes, Neighbors::OtherTv] {
+            for forward in [false, true] {
+                let how = format!(
+                    "{} {} to {}",
+                    step.0,
+                    if forward { "forward" } else { "back" },
+                    match neighbors {
+                        Neighbors::Panes => "another pane",
+                        Neighbors::OtherTv => "another TV's entry",
+                    }
+                );
+                check(&how, neighbors, forward, &step);
+            }
+        }
+    }
+}
+
+/// The position one step from `from`.
+fn stepped(from: NavPosition, forward: bool) -> NavPosition {
+    NavPosition {
+        cursor: if forward {
+            from.cursor + 1
+        } else {
+            from.cursor - 1
+        },
+        entries: from.entries,
+    }
+}
+
+/// Whether the window shows what a step from the edited TV's entry
+/// leads to.
+fn shows_the_step(app: &AppWindow, neighbors: Neighbors, forward: bool) -> bool {
+    match (neighbors, forward) {
+        (Neighbors::Panes, false) => app.get_active_pane() == Pane::Settings,
+        (Neighbors::Panes, true) => app.get_active_pane() == Pane::Profiles,
+        (Neighbors::OtherTv, _) => {
+            app.get_active_pane() == Pane::Tvs && app.get_selected_tv_index() == 1
+        }
+    }
+}
+
+#[test]
+fn a_history_step_cancels_a_clean_edit_and_goes() {
+    i_slint_backend_testing::init_no_event_loop();
+    each_history_step(|how, neighbors, forward, step| {
+        let (app, nav, cancels) = boot_editing_mid_history(neighbors, false);
+        let before = (nav.position)();
+        (step.1)(&app, &nav, forward);
+        assert_eq!(*cancels.borrow(), 1, "{how} cancels the clean edit");
+        assert!(
+            app.global::<EditPane>().get_tv_uuid().is_empty(),
+            "{how}: no edit is left open behind the step"
+        );
+        assert!(
+            !app.global::<EditPane>().get_leaving(),
+            "{how}: nothing to ask about"
+        );
+        assert!(
+            shows_the_step(&app, neighbors, forward),
+            "{how}: the entry shows"
+        );
+        assert_eq!(
+            (nav.position)(),
+            stepped(before, forward),
+            "{how}: the history moved one step"
+        );
+    });
+}
+
+#[test]
+fn a_history_step_with_changes_asks_and_declining_keeps_the_history() {
+    i_slint_backend_testing::init_no_event_loop();
+    each_history_step(|how, neighbors, forward, step| {
+        let (app, nav, cancels) = boot_editing_mid_history(neighbors, true);
+        let edit = app.global::<EditPane>();
+        let before = (nav.position)();
+        (step.1)(&app, &nav, forward);
+        assert!(edit.get_leaving(), "{how} asks before discarding");
+        assert_eq!(*cancels.borrow(), 0, "{how}: nothing is discarded yet");
+        assert!(
+            app.get_active_pane() == Pane::Tvs,
+            "{how}: the TVs pane still shows"
+        );
+        assert_eq!(app.get_selected_tv_index(), 0, "{how}: on the edited TV");
+        assert_eq!(
+            (nav.position)(),
+            before,
+            "{how}: the history waits for the answer"
+        );
+        app.global::<Nav>().set_focus_visible(true);
+        settle();
+        assert!(ring_on(&app, "dialog-cancel"), "{how}: Cancel has focus");
+
+        press(&app, Key::Escape);
+        assert!(!edit.get_leaving(), "{how}: the question is answered");
+        assert_eq!(*cancels.borrow(), 0, "{how}: declining discards nothing");
+        assert_eq!(edit.get_tv_uuid(), "tv-1", "{how}: the edit stays open");
+        assert!(edit.get_dirty(), "{how}: with its changes");
+        assert!(app.get_active_pane() == Pane::Tvs, "{how}: on its pane");
+        assert_eq!(app.get_selected_tv_index(), 0, "{how}: on its TV");
+        assert_eq!(
+            (nav.position)(),
+            before,
+            "{how}: the history is where it was"
+        );
+        assert!(
+            ring_on(&app, "tvs-row-tv-1"),
+            "{how}: focus is on the edited TV's row"
+        );
+
+        // Asked again of a draft with nothing to lose, the step goes.
+        edit.set_dirty(false);
+        (step.1)(&app, &nav, forward);
+        assert_eq!(*cancels.borrow(), 1, "{how}: the clean edit ends there");
+        assert!(
+            shows_the_step(&app, neighbors, forward),
+            "{how}: the step leads where it did"
+        );
+        assert_eq!((nav.position)(), stepped(before, forward));
+    });
+}
+
+#[test]
+fn discarding_an_edits_changes_takes_the_history_step_asked_for() {
+    i_slint_backend_testing::init_no_event_loop();
+    each_history_step(|how, neighbors, forward, step| {
+        let (app, nav, cancels) = boot_editing_mid_history(neighbors, true);
+        let edit = app.global::<EditPane>();
+        let before = (nav.position)();
+        (step.1)(&app, &nav, forward);
+        app.global::<Nav>().set_focus_visible(true);
+        settle();
+        assert!(ring_on(&app, "dialog-cancel"), "{how} asks first");
+        press(&app, Key::RightArrow);
+        press(&app, Key::Return);
+        assert_eq!(*cancels.borrow(), 1, "{how}: Discard cancels the edit");
+        assert!(edit.get_tv_uuid().is_empty(), "{how}: the edit is closed");
+        assert!(!edit.get_leaving(), "{how}: the question is answered");
+        assert!(
+            shows_the_step(&app, neighbors, forward),
+            "{how}: the entry asked for shows"
+        );
+        assert_eq!(
+            (nav.position)(),
+            stepped(before, forward),
+            "{how}: the history moved the one step"
+        );
+    });
+}
+
+/// The pairing wizard keeps the history's steps to itself, by key and
+/// by mouse button.
+#[test]
+fn the_history_stays_put_behind_the_wizard() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-1"]);
+    bind_key_router(&app);
+    let nav = wire_history(&app, |_, _, _| {});
+    app.invoke_navigate(Pane::Settings);
+    app.invoke_navigate(Pane::Tvs);
+    settle();
+    app.global::<PairingWizard>().set_active(true);
+    settle();
+    let before = (nav.position)();
+    press_alt(&app, Key::LeftArrow);
+    (nav.back)(&app);
+    settle();
+    assert!(app.get_active_pane() == Pane::Tvs);
+    assert_eq!((nav.position)(), before);
+}
+
+/// An edit's form loads in the background: one that arrives after the
+/// pane has changed opens nothing.
+#[test]
+fn an_edit_that_opens_after_the_pane_changed_is_cancelled() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, cancels) = boot_editing_with_navigation(false);
+    let edit = app.global::<EditPane>();
+    edit.set_tv_uuid(SharedString::default());
+    app.invoke_navigate(Pane::Profiles);
+    settle();
+    assert_eq!(*cancels.borrow(), 0);
+    edit.set_tv_uuid(SharedString::from("tv-1"));
+    settle();
+    assert_eq!(*cancels.borrow(), 1);
+    assert!(edit.get_tv_uuid().is_empty());
+    assert!(app.get_active_pane() == Pane::Profiles);
+}
+
+/// The pairing wizard is no edit: left open, it stays open behind
+/// another pane.
+#[test]
+fn leaving_the_tvs_pane_leaves_the_wizard_open() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-1"]);
+    wire_history(&app, |_, _, _| {});
+    app.global::<PairingWizard>().set_active(true);
+    settle();
+    app.invoke_navigate(Pane::Profiles);
+    settle();
+    assert!(app.get_active_pane() == Pane::Profiles);
+    assert!(app.global::<PairingWizard>().get_active());
+    assert!(!app.global::<EditPane>().get_leaving());
+}
+
+/// An edit's form loads in the background: one that arrives for a TV the
+/// selection has left opens nothing.
+#[test]
+fn an_edit_that_opens_on_a_tv_no_longer_selected_is_cancelled() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, cancels) = boot_two_tvs_editing_the_first(false);
+    let edit = app.global::<EditPane>();
+    edit.set_tv_uuid(SharedString::default());
+    app.set_selected_tv_index(1);
+    settle();
+    assert_eq!(*cancels.borrow(), 0);
+    edit.set_tv_uuid(SharedString::from("tv-1"));
+    settle();
+    assert_eq!(*cancels.borrow(), 1);
+    assert!(edit.get_tv_uuid().is_empty());
 }
 
 #[test]
@@ -2243,6 +3028,71 @@ fn the_wizards_later_steps_land_a_column_request_on_the_footer() {
     );
 }
 
+/// The wizard stays open while another pane shows, and is made again
+/// with the TVs pane. Opened by key it takes focus; arriving back on
+/// the TVs item, along the rail or by couch mode's Tab, leaves focus on
+/// the item.
+#[test]
+fn the_open_wizard_takes_focus_from_its_opener_but_not_from_the_sidebar() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-1"]);
+    bind_key_router(&app);
+    let _navigated = record_navigation(&app);
+    let wizard = app.global::<PairingWizard>();
+    wizard.set_discovered(ModelRc::new(VecModel::from(vec![WizardDiscoveredTv {
+        id: SharedString::from("d-1"),
+        name: SharedString::from("Living room"),
+        address: SharedString::from("192.168.1.5"),
+        ..Default::default()
+    }])));
+    // Rust opens the wizard when the "+" asks to pair; mirror that.
+    let weak = app.as_weak();
+    app.global::<Daemon>().on_request_pair(move || {
+        if let Some(app) = weak.upgrade() {
+            let wizard = app.global::<PairingWizard>();
+            wizard.set_step(1);
+            wizard.set_active(true);
+        }
+    });
+    let lands_on = |id: &str| {
+        settle();
+        settle();
+        ring_on(&app, id) && visible_rings(&app) == 1
+    };
+
+    assert!(tab_to(&app, "tvs-pair-button"));
+    press(&app, Key::Return);
+    assert!(
+        lands_on("wizard-row-d-1"),
+        "opened by key, the wizard took focus"
+    );
+
+    // Along the rail to Profiles and back.
+    press(&app, Key::LeftArrow);
+    assert!(ring_on(&app, "sidebar-tvs"));
+    press(&app, Key::DownArrow);
+    assert!(app.get_active_pane() == Pane::Profiles);
+    press(&app, Key::UpArrow);
+    assert!(app.get_active_pane() == Pane::Tvs);
+    assert!(
+        lands_on("sidebar-tvs"),
+        "back on the TVs item, focus stayed on it"
+    );
+
+    // And by couch mode's Tab, from inside another pane.
+    app.global::<Couch>().set_active(true);
+    press_shift_tab(&app);
+    assert!(app.get_active_pane() == Pane::About);
+    press(&app, Key::RightArrow);
+    assert_eq!(app.global::<Nav>().get_column(), 2, "inside About");
+    press(&app, Key::Tab);
+    assert!(app.get_active_pane() == Pane::Tvs);
+    assert!(
+        lands_on("sidebar-tvs"),
+        "cycled back to TVs, focus stayed on its item"
+    );
+}
+
 #[test]
 fn a_column_request_served_elsewhere_doesnt_pull_the_tv_list_later() {
     i_slint_backend_testing::init_no_event_loop();
@@ -2264,16 +3114,19 @@ fn a_column_request_served_elsewhere_doesnt_pull_the_tv_list_later() {
     assert_eq!(visible_rings(&app), 1);
 }
 
+/// The row under the selection comes to hold another TV, with the
+/// selection's index left as it was. (A refresh moves the selection
+/// with its TV instead; `state_watch`'s focus tests cover that.)
 #[test]
-fn removing_a_tv_before_the_selected_one_lands_on_the_list() {
+fn another_tv_under_the_selection_lands_on_the_list() {
     i_slint_backend_testing::init_no_event_loop();
     let app = boot_tvs(&["tv-a", "tv-b"]);
     bind_key_router(&app);
     app.set_selected_tv_index(0);
     make_tall(&app);
     assert!(tab_to(&app, "tv-detail-tv-a-remove-button"));
-    // The TV under focus goes away (by another client): the selection
-    // index now names the other TV, and the focused detail is gone.
+    // The TV under focus goes away: the selection index now names the
+    // other TV, and the focused detail is gone.
     app.get_tvs()
         .as_any()
         .downcast_ref::<VecModel<TvViewModel>>()
@@ -2482,6 +3335,69 @@ fn walking_through_a_number_row_writes_nothing_but_a_typed_edit_still_commits() 
     assert_eq!(edits[0].0, "locked_idle_timeout_seconds");
 }
 
+/// A number row shows an inherited value until the user changes it, and
+/// writing that value back would set it as the row's own: Return in a
+/// field nobody typed into writes nothing, and neither does a step at a
+/// bound, which has nowhere to go.
+#[test]
+fn an_untouched_number_field_writes_nothing_on_return_or_at_a_bound() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    // The first row at its minimum.
+    app.global::<Profiles>()
+        .set_editor_fields(ModelRc::new(VecModel::from(vec![
+            number_field("locked_idle_timeout_seconds", 0),
+            number_field("unlocked_idle_timeout_seconds", 60),
+        ])));
+    settle();
+
+    assert!(tab_to(&app, "profiles-field-locked_idle_timeout_seconds"));
+    press(&app, Key::Return);
+    assert!(
+        edits.borrow().is_empty(),
+        "Return in an untouched field commits nothing"
+    );
+    press(&app, Key::LeftArrow);
+    assert!(
+        edits.borrow().is_empty(),
+        "a step below the minimum commits nothing"
+    );
+    // A step that changes the value still commits.
+    press(&app, Key::RightArrow);
+    assert_eq!(
+        edits.borrow().as_slice(),
+        [("locked_idle_timeout_seconds".to_string(), 5)]
+    );
+}
+
+/// Couch mode enters a number field with Return and leaves it with
+/// Return: with nothing typed in between, nothing is written.
+#[test]
+fn in_couch_mode_entering_and_leaving_a_number_field_writes_nothing() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    app.global::<Couch>().set_active(true);
+
+    // The sidebar item, the selected row, the detail's Duplicate button,
+    // then the first field row's control.
+    press(&app, Key::DownArrow);
+    press(&app, Key::RightArrow);
+    press(&app, Key::RightArrow);
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "profiles-field-locked_idle_timeout_seconds"));
+    press(&app, Key::Return);
+    assert!(
+        !app.global::<Nav>().get_value_idle(),
+        "Return entered the field"
+    );
+    press(&app, Key::Return);
+    assert!(app.global::<Nav>().get_value_idle(), "and Return left it");
+    assert!(
+        edits.borrow().is_empty(),
+        "leaving an untouched field commits nothing"
+    );
+}
+
 #[test]
 fn a_column_request_for_the_sidebar_isnt_answered_by_a_tv_list_with_no_selection() {
     i_slint_backend_testing::init_no_event_loop();
@@ -2581,6 +3497,77 @@ fn the_sidebars_tv_rows_are_on_the_rail_and_open_their_tv() {
     assert_eq!(app.get_selected_tv_index(), 2);
 }
 
+/// A sidebar TV row that goes away with focus on it (its TV removed,
+/// the list emptied with the daemon gone) leaves the rail as it is
+/// without it: the rows that come back have their Tab stop, and the
+/// arrows step from the item focus was put on.
+#[test]
+fn a_sidebar_tv_row_gone_under_focus_leaves_the_rail_whole() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_daemon_available(true);
+    let tv = |uuid: &str, managed: bool| TvViewModel {
+        uuid: SharedString::from(uuid),
+        name: SharedString::from(format!("TV {uuid}")),
+        connected: true,
+        managed,
+        automation: SharedString::from(if managed { "automated" } else { "unmanaged" }),
+        ..Default::default()
+    };
+    app.set_tvs(ModelRc::new(VecModel::from(vec![tv("tv-1", true)])));
+    app.set_tvs_first_managed(0);
+    app.set_active_pane(Pane::Settings);
+    bind_key_router(&app);
+    let _navigated = record_navigation(&app);
+    let set_rows = |rows: Vec<TvViewModel>, first_managed: i32| {
+        let tvs = app.get_tvs();
+        let model = tvs
+            .as_any()
+            .downcast_ref::<VecModel<TvViewModel>>()
+            .expect("the test's own VecModel");
+        while model.row_count() > 0 {
+            model.remove(model.row_count() - 1);
+        }
+        for row in rows {
+            model.push(row);
+        }
+        app.set_tvs_first_managed(first_managed);
+        settle();
+    };
+
+    press(&app, Key::Tab);
+    press(&app, Key::Tab);
+    assert!(ring_on(&app, "sidebar-tv-tv-1"));
+
+    // The TVs go, the focused row with them: the next key finds nothing
+    // focused, and the shell puts focus back on the active item.
+    set_rows(Vec::new(), -1);
+    let seen = key_seen(&app);
+    press(&app, Key::DownArrow);
+    assert!(recover_if_unhandled(&app, seen));
+    assert!(ring_on(&app, "sidebar-settings"));
+    // They come back with the first managed TV in another place: its
+    // row is the rows' Tab stop, not the place the lost row had.
+    set_rows(vec![tv("tv-2", false), tv("tv-3", true)], 1);
+    press(&app, Key::Tab);
+    assert!(
+        ring_on(&app, "sidebar-tv-tv-3"),
+        "Tab reaches the first managed TV's row"
+    );
+
+    // Gone again, and this time focus is placed without the recovery,
+    // as a dialog closing over the sidebar places it.
+    set_rows(Vec::new(), -1);
+    app.global::<Nav>().invoke_request_column(0);
+    settle();
+    assert!(ring_on(&app, "sidebar-settings"));
+    press(&app, Key::UpArrow);
+    assert!(
+        ring_on(&app, "sidebar-profiles"),
+        "Up steps to the item above, not from the row that is gone"
+    );
+}
+
 #[test]
 fn the_rail_stops_at_both_ends_and_the_couch_cycle_wraps() {
     i_slint_backend_testing::init_no_event_loop();
@@ -2643,6 +3630,41 @@ fn removing_the_last_tv_with_others_left_lands_on_the_list() {
         ring_on(&app, "tvs-row-tv-a"),
         "the list takes focus on the row that is left"
     );
+}
+
+/// How many dropdown lists are up: one while a select is open.
+fn open_select_lists(app: &AppWindow) -> usize {
+    ElementHandle::find_by_element_id(app, "SelectOverlay::flyout").count()
+}
+
+/// A dropdown's list is drawn over the window, outside its button, and
+/// the button closes it. When the button goes away under an open list
+/// (its TV removed), the list goes with the landing that moves focus.
+#[test]
+fn a_dropdown_whose_tv_is_removed_closes_its_open_list() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = boot_tvs(&["tv-a", "tv-b"]);
+    bind_key_router(&app);
+    app.set_system_profiles(ModelRc::new(VecModel::from(vec![
+        SharedString::from("default"),
+        SharedString::from("Work"),
+    ])));
+    app.set_selected_tv_index(1);
+    make_tall(&app);
+    assert!(tab_to(&app, "tv-detail-tv-b-system-profile"));
+    press(&app, Key::Return);
+    assert_eq!(open_select_lists(&app), 1, "Return opened the list");
+
+    // The selected TV, the last one, goes away with its detail.
+    app.get_tvs()
+        .as_any()
+        .downcast_ref::<VecModel<TvViewModel>>()
+        .expect("the test's own VecModel")
+        .remove(1);
+    settle();
+    settle();
+    assert!(ring_on(&app, "tvs-row-tv-a"), "the TV list took focus");
+    assert_eq!(open_select_lists(&app), 0, "and the dropdown's closed");
 }
 
 /// The list is updated in place, so removing a TV before the selected

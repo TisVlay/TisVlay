@@ -10,8 +10,8 @@ You don't need to set anything up for the common cases. Just connect.
 
 - **Wake actions are held back.** Unlocking, touching the lock screen, activity resuming from idle, and your display waking (DPMS) don't turn the TV on while it's armed.
 - **Blanks and power-offs still happen.** Locking, idle blanking, sleep, and display blanking go through, so a TV that's on still darkens for the empty room.
-- **Starting and ending have their own actions.** When a stream arms the TV, the profile's **On stream start** action runs (out of the box it blanks the panel). When it ends, **On stream end** runs (out of the box it blanks too, since the room is still empty).
-- **Your return wakes it.** After a stream ends, your first genuine touch of the PC's mouse or keyboard runs **On local return** (out of the box it lights the screen and switches back to your PC's input). This covers the case where your desktop never locked or idled while you were away, so no unlock event would otherwise relight the TV.
+- **Starting and ending have their own actions.** When a TV becomes armed, its profile's **On stream start** action runs (out of the box it blanks the panel). When it stops being armed, **On stream end** runs (out of the box it blanks too, since the room is still empty). Each TV has its own start and end. One that becomes armed partway through, say because you turn on **Screen capture arms** in its profile during a recording, gets its start then, and one that stops being armed while the stream goes on gets its end then.
+- **Your return wakes it.** After a stream ends, your first genuine touch of the PC's mouse or keyboard runs **On local return** on the TVs it had armed (out of the box it lights the screen and switches back to your PC's input). This covers the case where your desktop never locked or idled while you were away, so no unlock event would otherwise relight the TV. A TV that stopped being armed because you edited a profile isn't waiting for anyone to come back, so it gets its end and no return.
 
 You can override the hold-back per event. In the **Profiles** editor, each event row has a network icon: when it shows **Suppressed while streaming**, the event is held back while armed; click it so it shows **Fires while streaming** to let the event run anyway. See [Automation](./automation.md#changing-what-happens).
 
@@ -26,7 +26,7 @@ You can override the hold-back per event. In the **Profiles** editor, each event
 
 Software KVMs such as lan-mouse never arm, because they run while you're physically present. A plain SSH login doesn't arm either; only a graphical remote desktop does.
 
-**Screen capture arms** is a switch on the **STREAMING** card of a *user* profile, in the **Profiles** page. Turn it on if you want any screen recording to hold back TV wakes. Leave it off (the default) and only the recognized streaming apps arm.
+**Screen capture arms** is a switch on the **STREAMING** card of a *user* profile, in the **Profiles** page. Turn it on if you want any screen recording to hold back TV wakes. Leave it off (the default) and only the recognized streaming apps arm. It is set per profile, so a recording arms the TVs whose profile has it on and leaves the others alone: they keep waking as usual, and the stream actions above don't run for them.
 
 ## Seeing it work
 

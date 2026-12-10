@@ -16,7 +16,7 @@ mod file_manager;
 mod fonts;
 mod icon_theme;
 pub mod keys;
-mod nav;
+pub mod nav;
 mod power_cycle;
 mod profiles;
 mod schema_form;
@@ -29,13 +29,12 @@ mod token;
 mod wizard;
 
 use about::{
-    GUI_VERSION, REPO_URL, SupportedVendorsCache, build_diagnostic_blob, make_about_components,
-    open_notices_html,
+    GUI_VERSION, Presence, REPO_URL, SupportedVendorsCache, build_diagnostic_blob,
+    make_about_components, open_notices_html,
 };
 use accent::watch_accent_color;
 use edit_pane::{
     compute_edit_valid, extract_invalid_vendor_config, is_not_pairing, mark_edit_field_invalid,
-    publish_edit_error,
 };
 use icon_theme::{load_color_icon, load_mark, load_symbolic_icon};
 use power_cycle::run_power_on_with_progress;
@@ -76,7 +75,7 @@ use tisvlay::{
 };
 use tisvlay_core::DEFAULT_SYSTEM_PROFILE_UUID;
 use tisvlay_runtime::client::{Coalescer, ReconcilerMap};
-use tokio::sync::RwLock;
+use tokio::sync::{Notify, RwLock, mpsc};
 use tracing::{debug, info, warn};
 
 use crate::state::StateSnapshot;
@@ -148,6 +147,34 @@ fn push_tvs_error(app_weak: &slint::Weak<AppWindow>, title: String, message: Str
             action_label: SharedString::default(),
         });
     });
+}
+
+/// The app-level banner for a user the daemon's socket turns away when
+/// the window starts. [`clear_access_warning`] takes it down.
+fn access_warning() -> ErrorState {
+    ErrorState {
+        kind: SharedString::from("no-access"),
+        tone: SharedString::from("warn"),
+        title: SharedString::from(gettext("TV control access needed")),
+        message: SharedString::from(gettext(
+            "You're not in the group that controls the TVs, so the app can't reach them. Grant access, then log out and back in.",
+        )),
+        action_label: SharedString::from(gettext("Enable TV control")),
+    }
+}
+
+/// Take the startup [`access_warning`] down, for a daemon that answers:
+/// its liveliness arrived over the socket, so the user reaches it. The
+/// startup probe can't tell that with no socket to try (a daemon not yet
+/// up) and judges by group membership, which a user the daemon admits by
+/// seat doesn't have. What the enroll action shows (its progress, its
+/// result, its failure) stays.
+pub(crate) fn clear_access_warning(app: &AppWindow) {
+    let errors = app.global::<Errors>();
+    let access = errors.get_access();
+    if access.kind == "no-access" && access.tone == "warn" {
+        errors.set_access(ErrorState::default());
+    }
 }
 
 /// One service's part of a sidebar Reload.
@@ -308,19 +335,44 @@ fn current_selection(app_weak: &slint::Weak<AppWindow>) -> Option<(EditorKind, u
     uuid::Uuid::parse_str(&uuid_str).ok().map(|u| (kind, u))
 }
 
-/// What a profile edit runs against: the editor cache and both clients.
+/// A profile edit waiting its turn in an [`edit_queue`].
+type EditJob = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// A queue that runs the edits sent to it one at a time, in the order
+/// they were sent. An edit writes its profile's whole body, built on the
+/// body the edit before it cached: run at once, two edits build on the
+/// same body and the later write drops the earlier one's field, and a
+/// run of steps on one field reaches the service in any order. Must be
+/// called inside the tokio runtime, which runs the queue's worker.
+fn edit_queue() -> mpsc::UnboundedSender<EditJob> {
+    let (edits, mut queued) = mpsc::unbounded_channel::<EditJob>();
+    tokio::spawn(async move {
+        while let Some(edit) = queued.recv().await {
+            edit.await;
+        }
+    });
+    edits
+}
+
+/// What a profile edit runs against: the editor cache, both clients, and
+/// a queue of edits for each service, so an edit waiting on one service
+/// holds up none for the other.
 #[derive(Clone)]
 struct ProfileEditCtx {
     editor: ProfileEditor,
     daemon: Arc<DaemonClient>,
     session: Arc<RwLock<Option<SessionClient>>>,
+    system_edits: mpsc::UnboundedSender<EditJob>,
+    user_edits: mpsc::UnboundedSender<EditJob>,
 }
 
 impl ProfileEditCtx {
-    /// Run `run` on the profile selected when the edit fired, off the UI
-    /// thread. A failure is logged as `edit` and toasted through `failed`,
-    /// a translated "…: {0}" format the error text fills.
-    fn spawn<Fut>(
+    /// Queue `run` on the profile selected when the edit fired, to run
+    /// off the UI thread once the edits queued before it for the same
+    /// service are done. A failure is logged as `edit` and toasted
+    /// through `failed`, a translated "…: {0}" format the error text
+    /// fills.
+    fn queue<Fut>(
         &self,
         app_weak: &slint::Weak<AppWindow>,
         edit: &'static str,
@@ -334,12 +386,19 @@ impl ProfileEditCtx {
         };
         let task = run(self.clone(), kind, uuid);
         let app_weak = app_weak.clone();
-        tokio::spawn(async move {
+        let edits = match kind {
+            EditorKind::System => &self.system_edits,
+            EditorKind::User => &self.user_edits,
+        };
+        let queued = edits.send(Box::pin(async move {
             if let Err(e) = task.await {
                 warn!(edit, error = %e, "profile edit failed");
                 show_toast(app_weak, &failed.replace("{0}", &error_text(&*e)));
             }
-        });
+        }));
+        if queued.is_err() {
+            warn!(edit, "profile edit dropped: its queue has stopped");
+        }
     }
 }
 
@@ -354,9 +413,34 @@ impl ProfileEditCtx {
 pub(crate) struct Reconcilers {
     pub(crate) volume: ReconcilerMap<String, u8>,
     pub(crate) backlight: ReconcilerMap<String, u8>,
+    /// Woken when a level is let go after its write failed, for the
+    /// watch loop to render: no event follows a write that changed
+    /// nothing, and the row may hold the level that was never set.
+    pub(crate) released: Arc<Notify>,
 }
 
 impl Reconcilers {
+    /// Let go of the level a slider asked for in `levels`, once its
+    /// write has failed. The level's gate opens only on a report of that
+    /// level, and a write that failed has none coming: left shut, it
+    /// would drop every level the TV reports afterward and keep the row
+    /// at the one that was never set. The render asked for here puts the
+    /// TV's own level back in the row, and the count sends the thumb
+    /// back to a row the write never changed.
+    fn level_write_failed(
+        &self,
+        levels: &ReconcilerMap<String, u8>,
+        tv: &String,
+        app_weak: &slint::Weak<AppWindow>,
+    ) {
+        levels.release(tv);
+        self.released.notify_one();
+        on_ui(app_weak, |app| {
+            let daemon = app.global::<Daemon>();
+            daemon.set_level_write_failures(daemon.get_level_write_failures().wrapping_add(1));
+        });
+    }
+
     /// Route every TV's volume + backlight in a freshly-fetched
     /// snapshot through the reconcilers' `observe` calls, mutating
     /// the snapshot in place so `push_snapshot` sees gated values.
@@ -377,12 +461,15 @@ impl Reconcilers {
 #[derive(Parser, Debug)]
 #[command(name = "tisvlay-gui", version, about)]
 struct Args {
-    /// System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock).
+    /// System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock,
+    /// falling back to the packaged /run/tisvlay/zenoh.sock, the only
+    /// default when XDG_RUNTIME_DIR is unset).
     #[arg(long)]
     socket: Option<std::path::PathBuf>,
 
     /// Session-service user socket (default: $XDG_RUNTIME_DIR/tisvlay/
-    /// session.sock). Missing socket hides user profiles.
+    /// session.sock; none when XDG_RUNTIME_DIR is unset). Missing socket
+    /// hides user profiles.
     #[arg(long)]
     user_socket: Option<std::path::PathBuf>,
 
@@ -396,7 +483,9 @@ struct Args {
 #[derive(Debug)]
 pub(crate) struct Endpoints {
     pub(crate) system_socket: std::path::PathBuf,
-    pub(crate) user_socket: std::path::PathBuf,
+    /// `None` with no flag and no runtime directory: the window then
+    /// runs without its session and tray clients.
+    pub(crate) user_socket: Option<std::path::PathBuf>,
     pub(crate) site: String,
 }
 
@@ -434,7 +523,7 @@ pub fn run() -> Result<()> {
         user_socket: args
             .user_socket
             .clone()
-            .unwrap_or_else(tisvlay_protocol::bootstrap::default_session_socket_path),
+            .or_else(tisvlay_protocol::bootstrap::default_session_socket_path),
         site: args.site,
     });
     info!("tisvlay-gui starting");
@@ -585,11 +674,12 @@ pub fn run() -> Result<()> {
     // The COMPONENTS array is pushed lazily once the daemon/session
     // versions are known — see `push_about_components` below.
     app.set_gui_version(GUI_VERSION.into());
+    // No client has looked for its service yet.
     app.set_about_components(ModelRc::new(VecModel::from(make_about_components(
         &endpoints().site,
-        (false, None),
-        (false, None),
-        (false, None),
+        (Presence::Unknown, None),
+        (Presence::Unknown, None),
+        (Presence::Unknown, None),
         None,
     ))));
     app.on_view_notices_clicked(|| {
@@ -654,20 +744,47 @@ pub fn run() -> Result<()> {
             .context("Failed to create daemon client")?;
         let daemon = Arc::new(daemon);
 
-        // Built unconditionally: the link dials in the background and
-        // liveliness events drive availability, so no start order is
-        // assumed (root parity via NameOwnerChanged-equivalent).
-        let session: Arc<RwLock<Option<SessionClient>>> = Arc::new(RwLock::new(
-            SessionClient::connect(&endpoints.user_socket, &endpoints.site)
-                .await
-                .ok(),
-        ));
-
-        let tray: Arc<RwLock<Option<TrayClient>>> = Arc::new(RwLock::new(
-            TrayClient::connect(&endpoints.user_socket, &endpoints.site)
-                .await
-                .ok(),
-        ));
+        // Built whether or not the services are up: the link dials in
+        // the background and liveliness events drive availability, so no
+        // start order is assumed (root parity via
+        // NameOwnerChanged-equivalent). A connect fails only when the
+        // client itself can't be set up, and with no user socket there is
+        // nothing to connect to. Either way the window runs without the
+        // client to the end, looking as it does with the service stopped:
+        // the log is what tells them apart.
+        let (session, tray) = match &endpoints.user_socket {
+            Some(user_socket) => (
+                SessionClient::connect(user_socket, &endpoints.site)
+                    .await
+                    .inspect_err(|error| {
+                        warn!(
+                            error = %error_text(error),
+                            socket = %user_socket.display(),
+                            "no session client for this run"
+                        );
+                    })
+                    .ok(),
+                TrayClient::connect(user_socket, &endpoints.site)
+                    .await
+                    .inspect_err(|error| {
+                        warn!(
+                            error = %error_text(error),
+                            socket = %user_socket.display(),
+                            "no tray client for this run"
+                        );
+                    })
+                    .ok(),
+            ),
+            None => {
+                warn!(
+                    "no user socket: XDG_RUNTIME_DIR isn't set and --user-socket wasn't passed; \
+                     no session or tray client for this run"
+                );
+                (None, None)
+            }
+        };
+        let session: Arc<RwLock<Option<SessionClient>>> = Arc::new(RwLock::new(session));
+        let tray: Arc<RwLock<Option<TrayClient>>> = Arc::new(RwLock::new(tray));
 
         anyhow::Ok((daemon, session, tray))
     })?;
@@ -861,10 +978,10 @@ pub fn run() -> Result<()> {
 
     // Mouse back/forward buttons → history navigation, handled at the
     // winit layer so the side buttons work anywhere in the window
-    // without a full-window TouchArea swallowing clicks. Gated on
-    // `nav-enabled` so it stays inert behind the pairing wizard / TV
-    // edit-mode, matching the Alt+Left/Right FocusScope. The same hook
-    // sees the compositor's scale events for couch mode's relative
+    // without a full-window TouchArea swallowing clicks. The handles
+    // gate on `nav-enabled`, so the buttons stay inert behind the
+    // pairing wizard, matching the Alt+Left/Right FocusScope. The same
+    // hook sees the compositor's scale events for couch mode's relative
     // scale.
     {
         use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
@@ -880,9 +997,7 @@ pub fn run() -> Result<()> {
                     button,
                     ..
                 } => {
-                    if let Some(app) = app_weak.upgrade()
-                        && app.get_nav_enabled()
-                    {
+                    if let Some(app) = app_weak.upgrade() {
                         match button {
                             MouseButton::Back => back(&app),
                             MouseButton::Forward => forward(&app),
@@ -980,11 +1095,10 @@ pub fn run() -> Result<()> {
     // remaining tasks.
     app.run()?;
 
-    // The name claim and the object server live exactly as long as this
-    // connection, so release it only once the window has closed, and
-    // before the flush below, so a launch meanwhile isn't handed to a
-    // window that is gone.
-    drop(gui_dbus);
+    // The window has closed: give the name back before the flush below,
+    // so a launch meanwhile starts a window of its own instead of being
+    // handed to one that is gone.
+    rt.block_on(dbus::release_name(&gui_dbus));
 
     // A preference changed just before the window closed may still be
     // on its way to the disk: wait for the writer to reach the last
@@ -1195,22 +1309,16 @@ fn register_callbacks(
     // `tisvlay` group + daemon-applied ACLs), so the window would
     // otherwise sit empty with no explanation. `has_access` is a cheap
     // nonblocking connect probe — a seat-granted console user reads as
-    // having access, so the banner never nags a working setup; the
-    // enroll blocks on the polkit prompt, so it runs off the UI thread
-    // and posts its outcome back.
+    // having access, so the banner never nags a working setup. With no
+    // socket to probe it judges by group membership, so the render takes
+    // the warning down once the daemon answers. The enroll blocks on the
+    // polkit prompt, so it runs off the UI thread and posts its outcome
+    // back.
     {
         use tisvlay_runtime::access;
         let socket = endpoints().system_socket.clone();
         if !access::has_access(&socket) {
-            errors_global.set_access(ErrorState {
-                kind: SharedString::from("no-access"),
-                tone: SharedString::from("warn"),
-                title: SharedString::from(gettext("TV control access needed")),
-                message: SharedString::from(gettext(
-                    "You're not in the group that controls the TVs, so the app can't reach them. Grant access, then log out and back in.",
-                )),
-                action_label: SharedString::from(gettext("Enable TV control")),
-            });
+            errors_global.set_access(access_warning());
         }
         let app_weak = app.as_weak();
         errors_global.on_access_action(move || {
@@ -1502,18 +1610,20 @@ fn register_callbacks(
     }
 
     // The profile edits act on the selection the UI shows when they fire,
-    // off the UI thread. A failure toasts; every edit is retryable by
-    // picking the value again.
+    // off the UI thread and one at a time for each service. A failure
+    // toasts; every edit is retryable by picking the value again.
     let edits = ProfileEditCtx {
         editor,
         daemon: daemon.clone(),
         session: session.clone(),
+        system_edits: edit_queue(),
+        user_edits: edit_queue(),
     };
     {
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_value_edited(move |field, value| {
             let (field, value) = (field.to_string(), value.to_string());
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "value_edited",
                 gettext("Save change failed: {0}"),
@@ -1530,7 +1640,7 @@ fn register_callbacks(
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_restore_edited(move |field, checked| {
             let field = field.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "restore_edited",
                 gettext("Save change failed: {0}"),
@@ -1547,7 +1657,7 @@ fn register_callbacks(
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_stream_gated(move |field, fires_while_streaming| {
             let field = field.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "stream_gated",
                 gettext("Save change failed: {0}"),
@@ -1570,7 +1680,7 @@ fn register_callbacks(
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_value_edited_number(move |field, value| {
             let field = field.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "value_edited_number",
                 gettext("Save change failed: {0}"),
@@ -1587,7 +1697,7 @@ fn register_callbacks(
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_value_edited_bool(move |field, value| {
             let field = field.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "value_edited_bool",
                 gettext("Save change failed: {0}"),
@@ -1604,7 +1714,7 @@ fn register_callbacks(
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_reset_field(move |field| {
             let field = field.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "reset_field",
                 gettext("Reset field failed: {0}"),
@@ -1617,7 +1727,7 @@ fn register_callbacks(
     {
         let (edits, app_weak) = (edits.clone(), app.as_weak());
         profiles_global.on_reset_all(move || {
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "reset_all",
                 gettext("Reset all failed: {0}"),
@@ -1631,7 +1741,7 @@ fn register_callbacks(
         let app_weak = app.as_weak();
         profiles_global.on_rename_selected(move |new_name| {
             let new_name = new_name.to_string();
-            edits.spawn(
+            edits.queue(
                 &app_weak,
                 "rename_selected",
                 gettext("Rename failed: {0}"),
@@ -1648,7 +1758,7 @@ fn register_callbacks(
     // per (tv_id, property) regardless of drag rate. Each apply
     // dispatches through the reconciler BEFORE the daemon write so
     // mid-ramp echoes arriving during the round-trip are correctly
-    // gated.
+    // gated, and lets the level go again when the write fails.
     let volume_coalescer: Coalescer<String, u8> = Coalescer::new(|_, new| new, {
         let d = daemon.clone();
         let recs = reconcilers.clone();
@@ -1660,6 +1770,7 @@ fn register_callbacks(
             async move {
                 recs.volume.dispatch(&id, v);
                 if let Err(e) = with_id(&id, |tv| d.set_volume(tv, v)).await {
+                    recs.level_write_failed(&recs.volume, &id, &app_weak);
                     let msg = error_text(&*e);
                     warn!(tv_id = %id, error = %msg, "set_volume failed");
                     push_tvs_error(&app_weak, gettext("Couldn't change volume"), msg);
@@ -1678,6 +1789,7 @@ fn register_callbacks(
             async move {
                 recs.backlight.dispatch(&id, v);
                 if let Err(e) = with_id(&id, |tv| d.set_backlight(tv, v)).await {
+                    recs.level_write_failed(&recs.backlight, &id, &app_weak);
                     let msg = error_text(&*e);
                     warn!(tv_id = %id, error = %msg, "set_backlight failed");
                     push_tvs_error(&app_weak, gettext("Couldn't change backlight"), msg);
@@ -1938,6 +2050,7 @@ fn register_callbacks(
         generation: wizard_gen,
         discovery_cancel: wizard_cancel,
         manual_cancel: wizard_manual_lookup_cancel,
+        schema_fetches: wizard::SchemaFetches::default(),
     };
 
     // Open wizard + start discovery.
@@ -2124,12 +2237,13 @@ fn register_callbacks(
                 }
                 // User picked a TV — stop the streaming discovery
                 // session AND any in-flight manual-entry MAC lookup
-                // (the user took the SSDP path, so we don't want a
-                // stale manual-lookup result landing in step 2).
-                // The wizard stays open (no reset_wizard); we only
-                // cancel the two in-flight tasks.
+                // (the user took the discovered TV, so the manual entry
+                // must not land in step 2 over it), and the spinner the
+                // lookup would have stopped. The wizard stays open (no
+                // reset_wizard); we only cancel the two in-flight tasks.
                 cancel_wizard_discovery(&ctx.discovery_cancel);
                 cancel_wizard_manual_lookup(&ctx.manual_cancel);
+                wizard.set_manual_lookup_streaming(false);
 
                 // Clear stale schema rows from a prior session so the
                 // form starts blank if the fetch is slow.
@@ -2140,11 +2254,12 @@ fn register_callbacks(
                 let d = ctx.daemon.clone();
                 let app_weak = app.as_weak();
                 let vendor = entry.vendor.clone();
+                let current = ctx.schema_fetches.claim(&ctx.generation);
                 tokio::spawn(async move {
                     // SSDP-discovered path — no manual-entry helper
                     // override needed (autofill came from the live
                     // SSDP response's vendor_data).
-                    fetch_and_publish_schema(d, app_weak, vendor, entry, false).await;
+                    fetch_and_publish_schema(d, app_weak, vendor, entry, false, current).await;
                 });
             }
             2 => {
@@ -2382,12 +2497,12 @@ fn register_callbacks(
     // `start(uuid)` fetches the TV's pairing schema + current config in
     // parallel, builds an [`AutofilledRow`] list with the existing
     // values prefilled, and pushes the result onto the global so the
-    // matching `TvDetail` flips into edit mode. `save()` collects the
-    // draft into a JSON patch and routes through the `update-config`
-    // rpc;
-    // server-side per-field validation errors are routed back to the
-    // originating row so the user sees them inline. `cancel()` discards
-    // the draft.
+    // matching `TvDetail` flips into edit mode. A load that fails opens
+    // no form, so it reports in the TVs pane's error slot. `save()`
+    // collects the draft into a JSON patch and routes through the
+    // `update-config` rpc; server-side per-field validation errors are
+    // routed back to the originating row so the user sees them inline.
+    // `cancel()` discards the draft.
     let app_weak = app.as_weak();
     let d = daemon.clone();
     // Counts starts, so only the latest load lands: starting TV B's edit
@@ -2432,7 +2547,11 @@ fn register_callbacks(
                 Err(e) => {
                     warn!(vendor = %vendor, error = %e, "EditPane.start: pairing schema fetch failed");
                     if current() {
-                        publish_edit_error(&app_weak, error_text(&e));
+                        push_tvs_error(
+                            &app_weak,
+                            gettext("Couldn't open the TV's config"),
+                            error_text(&e),
+                        );
                     }
                     return;
                 }
@@ -2443,7 +2562,11 @@ fn register_callbacks(
                 Err(e) => {
                     warn!(tv_uuid = %uuid_owned, error = %e, "EditPane.start: get-config failed");
                     if current() {
-                        publish_edit_error(&app_weak, error_text(&*e));
+                        push_tvs_error(
+                            &app_weak,
+                            gettext("Couldn't open the TV's config"),
+                            error_text(&*e),
+                        );
                     }
                     return;
                 }
@@ -2612,20 +2735,23 @@ fn register_callbacks(
 
         // Drive the spinner + Continue-disabled gate from this
         // boolean. Cleared in the spawned task's on_ui closure right
-        // before we transition to step 2.
+        // before we transition to step 2, or by whoever cancels the
+        // lookup.
         wizard.set_manual_lookup_streaming(true);
         // Leaving step 1 — stop the streaming discovery session so
         // the daemon stops scanning while the user configures.
         cancel_wizard_discovery(&ctx.discovery_cancel);
-        // Install a fresh cancel handle so reset_wizard can drop the
-        // enrichment task if the user cancels mid-lookup. Replaces
-        // any prior sender, which drops it and cancels the prior
-        // task (same pattern as run_wizard_discovery).
+        // Install a fresh cancel handle so a cancel mid-lookup (the
+        // wizard reset, or Next on a discovered TV) ends the enrichment
+        // task before it shows its entry. Replaces any prior sender,
+        // which drops it and cancels the prior task (same pattern as
+        // run_wizard_discovery).
         let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
         *ctx.manual_cancel.lock() = Some(cancel_tx);
 
         let d = ctx.daemon.clone();
         let we = ctx.entries.clone();
+        let (schema_fetches, wizard_gen) = (ctx.schema_fetches.clone(), ctx.generation.clone());
         let app_weak_task = app.as_weak();
         // MAC enrichment is an ARP lookup on the entered address — only
         // meaningful when the vendor's primary descriptor is an IP.
@@ -2633,6 +2759,7 @@ fn register_callbacks(
         // schema step.
         let primary_is_ip = option.primary_is_ip;
         tokio::spawn(async move {
+            let mut cancel_rx = cancel_rx;
             // The daemon bounds its own lookup and the rpc has its
             // deadline; a miss either way, like a clean miss, leaves the
             // field blank with the "MAC not detected" helper.
@@ -2640,7 +2767,9 @@ fn register_callbacks(
                 HashMap::new()
             } else {
                 tokio::select! {
-                    _ = cancel_rx => HashMap::new(),
+                    // Cancelled, or replaced by a later manual add: the
+                    // wizard has moved on and this entry isn't wanted.
+                    _ = &mut cancel_rx => return,
                     res = d.enrich_manual_entry(&vendor, &ip) => res
                         .ok()
                         .flatten()
@@ -2657,11 +2786,16 @@ fn register_callbacks(
                 hw_model: String::new(),
                 vendor_data,
             };
-            let entry_for_schema = entry.clone();
-            let vendor_for_schema = vendor.clone();
-            let ip_for_ui = ip.clone();
-            let we_for_ui = we.clone();
             on_ui(&app_weak_task, move |app| {
+                // A cancel can also land once the lookup has answered,
+                // before this runs.
+                let mut cancel_rx = cancel_rx;
+                if !matches!(
+                    cancel_rx.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                ) {
+                    return;
+                }
                 let wizard = app.global::<PairingWizard>();
                 wizard.set_manual_lookup_streaming(false);
 
@@ -2669,7 +2803,7 @@ fn register_callbacks(
                 // the Slint model so the new row participates in
                 // selection / step transitions like a discovered one.
                 let new_index = {
-                    let mut entries = we_for_ui.lock();
+                    let mut entries = we.lock();
                     entries.push(entry.clone());
                     let idx = (entries.len() - 1) as i32;
                     publish_wizard_entries(&wizard, &entries);
@@ -2678,23 +2812,30 @@ fn register_callbacks(
                 wizard.set_selected_index(new_index);
                 wizard.set_selected_vendor(SharedString::from(vendor.as_str()));
                 wizard.set_selected_vendor_name(SharedString::from(vendor_display.as_str()));
-                wizard.set_selected_address(SharedString::from(ip_for_ui.as_str()));
+                wizard.set_selected_address(SharedString::from(ip.as_str()));
                 wizard.set_selected_hw_model(SharedString::default());
-                fill_picked_tv_name(&wizard, &ip_for_ui);
+                fill_picked_tv_name(&wizard, &ip);
                 if wizard.get_system_profile().is_empty() {
                     wizard.set_system_profile(default_system_profile_display());
                 }
                 wizard.set_schema_fields(ModelRc::new(VecModel::<PairingFieldRow>::default()));
                 wizard.set_schema_valid(false);
                 wizard.set_step(2);
-            });
 
-            // Schema fetch runs after the UI transition so the form
-            // starts blank and fills in once the daemon returns.
-            // `manual_entry: true` triggers the MAC helper override
-            // when enrichment came up empty.
-            fetch_and_publish_schema(d, app_weak_task, vendor_for_schema, entry_for_schema, true)
-                .await;
+                // The schema fetch starts once the wizard shows this
+                // entry, so the form starts blank and fills in once the
+                // daemon returns. `manual_entry: true` triggers the MAC
+                // helper override when enrichment came up empty.
+                let current = schema_fetches.claim(&wizard_gen);
+                tokio::spawn(fetch_and_publish_schema(
+                    d,
+                    app.as_weak(),
+                    vendor,
+                    entry,
+                    true,
+                    current,
+                ));
+            });
         });
     });
 
@@ -3394,7 +3535,7 @@ mod tests {
         .unwrap();
         ENDPOINTS.get_or_init(|| Endpoints {
             system_socket: socket.clone(),
-            user_socket: directory.path().join("session.sock"),
+            user_socket: Some(directory.path().join("session.sock")),
             site: "main".into(),
         });
         let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
@@ -3548,6 +3689,8 @@ mod tests {
             vendor: "mock".into(),
             ..Default::default()
         }])));
+        // An edit opens on the TV shown.
+        app.set_selected_tv_index(0);
         let edit = app.global::<EditPane>();
         edit.invoke_start(tv.to_string().into());
         wait_for_ui(&app, |app| {
@@ -4213,7 +4356,7 @@ mod tests {
         .unwrap();
         ENDPOINTS.get_or_init(|| Endpoints {
             system_socket: socket.clone(),
-            user_socket: user_socket.clone(),
+            user_socket: Some(user_socket.clone()),
             site: "main".into(),
         });
         let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
@@ -4398,6 +4541,756 @@ mod tests {
         )
         .await;
         wait_for_ui(&bench.app, |app| shows_copied_field(app, ProfileKind::User));
+    }
+
+    /// Edits fired together all land, in the order they fired. Every
+    /// edit writes its profile's whole body: one built beside another,
+    /// on the same body, takes the other's field back out, and a run of
+    /// steps on one field can end on any of them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn profile_edits_fired_together_all_land_in_order() {
+        let bench = profile_bench().await;
+        let app = &bench.app;
+        let nav = nav::wire(
+            app,
+            bench.daemon.clone(),
+            bench.session.clone(),
+            bench.editor.clone(),
+        );
+        register_callbacks(
+            app,
+            bench.daemon.clone(),
+            bench.session.clone(),
+            Arc::new(RwLock::new(None)),
+            Reconcilers::default(),
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(None)),
+            bench.editor.clone(),
+            &nav,
+        );
+        let profiles = app.global::<Profiles>();
+        let select = async |kind: EditorKind, slint_kind: ProfileKind, id: uuid::Uuid| {
+            profiles.set_selected_kind(slint_kind);
+            profiles.set_selected_uuid(id.to_string().into());
+            profiles::select(
+                bench.editor.clone(),
+                bench.daemon.clone(),
+                bench.session.clone(),
+                app.as_weak(),
+                kind,
+                id,
+            )
+            .await;
+        };
+        // A spin box's steps, then two more fields, with no wait between.
+        let edit = |timeout: &str, events: [(&str, &str); 2]| {
+            for step in 1..=8 {
+                profiles.invoke_value_edited_number(timeout.into(), step * 60);
+            }
+            for (event, action) in events {
+                profiles.invoke_value_edited(event.into(), action.into());
+            }
+        };
+
+        select(EditorKind::System, ProfileKind::System, bench.system_source).await;
+        edit(
+            "idle_timeout_seconds",
+            [("on_startup", "screen_off"), ("on_shutdown", "power_off")],
+        );
+        wait_for_system_profile(
+            &bench.daemon,
+            &bench.editor,
+            app,
+            bench.system_source,
+            |body| {
+                body["idle_timeout_seconds"] == 480
+                    && body["on_startup"] == "screen_off"
+                    && body["on_shutdown"] == "power_off"
+            },
+        )
+        .await;
+
+        select(EditorKind::User, ProfileKind::User, bench.user_source).await;
+        edit(
+            "locked_idle_timeout_seconds",
+            [
+                ("on_session_lock", "screen_off"),
+                ("on_session_unlock", "screen_on"),
+            ],
+        );
+        wait_for_user_profile(
+            &bench.daemon,
+            &bench.session,
+            &bench.editor,
+            app,
+            bench.user_source,
+            |body| {
+                body["locked_idle_timeout_seconds"] == 480
+                    && body["on_session_lock"] == "screen_off"
+                    && body["on_session_unlock"] == "screen_on"
+            },
+        )
+        .await;
+    }
+
+    /// A window over a daemon with the mock backend, its callbacks
+    /// registered on the handles the window's start gives them.
+    struct WindowBench {
+        daemon: Arc<DaemonClient>,
+        session: Arc<RwLock<Option<SessionClient>>>,
+        tray: Arc<RwLock<Option<TrayClient>>>,
+        editor: ProfileEditor,
+        reconcilers: Reconcilers,
+        entries: WizardEntries,
+        app: AppWindow,
+        mock: tisvlay_mock::MockHandle,
+        _nav: nav::NavHandles,
+        _stack: tisvlay_daemon::Stack,
+        _directory: tempfile::TempDir,
+    }
+
+    async fn window_bench() -> WindowBench {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let (connector, discovery, mock) = tisvlay_mock::new_test_parts();
+        let stack = tisvlay_daemon::serve(
+            &socket,
+            "main",
+            vec![
+                tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                    .with_discovery(Arc::new(discovery)),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        ENDPOINTS.get_or_init(|| Endpoints {
+            system_socket: socket.clone(),
+            user_socket: Some(directory.path().join("session.sock")),
+            site: "main".into(),
+        });
+        let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
+        let mut watcher = tisvlay::StateWatcher::new(&daemon, None, None, Default::default());
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !daemon.is_available() {
+                watcher.next().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        let session = Arc::new(RwLock::new(None));
+        let tray = Arc::new(RwLock::new(None));
+        let editor = new_editor();
+        let app = AppWindow::new().unwrap();
+        let nav = nav::wire(&app, daemon.clone(), session.clone(), editor.clone());
+        let reconcilers = Reconcilers::default();
+        let entries: WizardEntries = Arc::new(Mutex::new(Vec::new()));
+        register_callbacks(
+            &app,
+            daemon.clone(),
+            session.clone(),
+            tray.clone(),
+            reconcilers.clone(),
+            entries.clone(),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(None)),
+            editor.clone(),
+            &nav,
+        );
+        WindowBench {
+            daemon,
+            session,
+            tray,
+            editor,
+            reconcilers,
+            entries,
+            app,
+            mock,
+            _nav: nav,
+            _stack: stack,
+            _directory: directory,
+        }
+    }
+
+    /// Run the event loop until what is queued on it now has run.
+    fn drain_ui(app: &AppWindow) {
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ran.clone();
+        on_ui(&app.as_weak(), move |_| {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        wait_for_ui(app, move |_| ran.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// A [`WindowBench`] with its watch loop running and one connected
+    /// mock TV at `address`, selected on the TVs pane.
+    struct TvBench {
+        window: WindowBench,
+        tv: uuid::Uuid,
+    }
+
+    /// Start the window's watch loop, which renders the clients' mirrors.
+    fn spawn_watch(window: &WindowBench) {
+        tokio::spawn(state_watch::watch(
+            window.daemon.clone(),
+            window.session.clone(),
+            window.tray.clone(),
+            window.reconcilers.clone(),
+            window.app.as_weak(),
+            Arc::new(std::sync::RwLock::new(Vec::new())),
+            window.editor.clone(),
+        ));
+    }
+
+    async fn tv_bench(address: &str) -> TvBench {
+        let window = window_bench().await;
+        spawn_watch(&window);
+        let tv = window
+            .daemon
+            .pair_tv(
+                "Den",
+                "mock",
+                serde_json::from_value(
+                    serde_json::json!({"address": address, "pairing": "accept"}),
+                )
+                .unwrap(),
+                false,
+            )
+            .await
+            .unwrap()
+            .id;
+        let app = &window.app;
+        wait_for_ui(app, |app| app.get_tvs().iter().any(|row| row.connected));
+        app.set_active_pane(Pane::Tvs);
+        app.set_selected_tv_index(0);
+        // Room for the whole detail: a window of no size builds none of
+        // it.
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 3000.0));
+        TvBench { window, tv }
+    }
+
+    /// Where the thumb of the selected TV's volume slider sits.
+    fn volume_thumb(app: &AppWindow) -> Option<i32> {
+        let slider = volume_slider(app)?;
+        slider
+            .accessible_value()?
+            .parse::<f32>()
+            .ok()
+            .map(|at| at.round() as i32)
+    }
+
+    fn volume_slider(app: &AppWindow) -> Option<i_slint_backend_testing::ElementHandle> {
+        i_slint_backend_testing::ElementQuery::from_root(app)
+            .match_descendants()
+            .match_accessible_role(i_slint_backend_testing::AccessibleRole::Slider)
+            .match_predicate(|e| e.accessible_label().as_deref() == Some("Volume"))
+            .find_first()
+    }
+
+    /// A slider write the daemon refuses gives the level back to the TV:
+    /// the thumb and the row return to the level the TV reports, where a
+    /// level still held would be written back by every render.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_slider_write_gives_the_level_back_to_the_tv() {
+        let bench = tv_bench("mock://slider").await;
+        let (app, tv) = (&bench.window.app, bench.tv.to_string());
+        bench.window.daemon.set_volume(bench.tv, 30).await.unwrap();
+        // The link drops: the daemon refuses every level from here on.
+        bench.window.mock.set_unreachable("mock://slider", true);
+        bench.window.mock.cut_link("mock://slider");
+        wait_for_ui(app, |app| {
+            app.get_tvs()
+                .iter()
+                .any(|row| !row.connected && row.volume == 30)
+                && volume_thumb(app) == Some(30)
+        });
+        let edit_row = |edit: fn(&mut TvViewModel)| {
+            let tvs = app.get_tvs();
+            let mut row = tvs.row_data(0).unwrap();
+            edit(&mut row);
+            tvs.set_row_data(0, row);
+        };
+
+        // The row as it stood under a drag that began before the drop:
+        // connected, so the slider takes the drag. No render runs between
+        // this write and its failure, so the row never leaves 30 and has
+        // no change for the thumb to follow back.
+        edit_row(|row| row.connected = true);
+        expect_tv_error(
+            app,
+            || {
+                volume_slider(app)
+                    .expect("the selected TV's volume slider")
+                    .set_accessible_value("80");
+            },
+            "Couldn't change volume",
+        );
+        wait_for_ui(app, |app| {
+            volume_thumb(app) == Some(30) && app.get_tvs().iter().any(|row| row.volume == 30)
+        });
+
+        // The row as a render between a write and its failure leaves it,
+        // at the level asked for. Nothing changes on the wire when the
+        // write fails, so the failure itself has to bring the render that
+        // puts the TV's level back.
+        edit_row(|row| row.volume = 80);
+        expect_tv_error(
+            app,
+            || app.global::<Daemon>().invoke_set_volume(tv.into(), 80),
+            "Couldn't change volume",
+        );
+        wait_for_ui(app, |app| {
+            volume_thumb(app) == Some(30) && app.get_tvs().iter().any(|row| row.volume == 30)
+        });
+    }
+
+    /// Removing the TV whose config is being edited ends the edit with
+    /// it. The edit's Cancel and Save went with the TV's detail, and an
+    /// edit left open keeps Escape to itself.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn removing_the_tv_being_edited_ends_its_edit() {
+        let bench = tv_bench("mock://edited").await;
+        let app = &bench.window.app;
+        let edit = app.global::<EditPane>();
+        edit.invoke_start(bench.tv.to_string().into());
+        wait_for_ui(app, |app| {
+            !app.global::<EditPane>().get_tv_uuid().is_empty()
+        });
+        edit.invoke_name_edited("Half typed".into());
+
+        app.global::<Daemon>()
+            .invoke_remove_tv(bench.tv.to_string().into());
+        wait_for_ui(app, |app| {
+            app.get_tvs().row_count() == 0 && app.global::<EditPane>().get_tv_uuid().is_empty()
+        });
+        assert!(!edit.get_dirty());
+    }
+
+    /// An edit whose load fails says so in the TVs pane's error slot. No
+    /// form opens to hold the reason, so the pencil would otherwise seem
+    /// to do nothing. Once for each half of the load: a vendor the daemon
+    /// has no form for, then a TV it has no config for.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_edit_that_cannot_load_says_so() {
+        let bench = window_bench().await;
+        let app = &bench.app;
+        let edit = app.global::<EditPane>();
+        // A row only the window has: no watch loop runs to drop it.
+        let tv = uuid::Uuid::new_v4().to_string();
+        for (vendor, refused) in [("no-such-vendor", "no-such-vendor"), ("mock", tv.as_str())] {
+            app.set_tvs(ModelRc::new(VecModel::from(vec![TvViewModel {
+                uuid: tv.as_str().into(),
+                vendor: vendor.into(),
+                ..Default::default()
+            }])));
+            expect_tv_error(
+                app,
+                || edit.invoke_start(tv.as_str().into()),
+                "Couldn't open the TV's config",
+            );
+            let reason = app.global::<Errors>().get_tvs().message;
+            assert!(reason.contains(refused), "the daemon's reason: {reason}");
+            assert!(edit.get_tv_uuid().is_empty(), "no form opened");
+            assert!(edit.get_error().is_empty());
+        }
+    }
+
+    /// The startup access warning comes down once the daemon answers. A
+    /// window started before the daemon, by a user the daemon admits by
+    /// seat alone, would otherwise go on offering an enrollment over a
+    /// list of working TVs. What the enroll action reports stays up.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_access_warning_goes_once_the_daemon_answers() {
+        let bench = window_bench().await;
+        let app = &bench.app;
+        let errors = app.global::<Errors>();
+        errors.set_access(access_warning());
+        spawn_watch(&bench);
+        wait_for_ui(app, |app| {
+            app.get_daemon_available() && app.global::<Errors>().get_access().title.is_empty()
+        });
+
+        errors.set_access(ErrorState {
+            kind: "no-access".into(),
+            tone: "error".into(),
+            title: "Couldn't enable access".into(),
+            ..Default::default()
+        });
+        // A TV to show brings a render with the daemon up.
+        bench
+            .daemon
+            .pair_tv(
+                "Den",
+                "mock",
+                serde_json::from_value(
+                    serde_json::json!({"address": "mock://den", "pairing": "accept"}),
+                )
+                .unwrap(),
+                false,
+            )
+            .await
+            .unwrap();
+        wait_for_ui(app, |app| app.get_tvs().row_count() == 1);
+        assert_eq!(errors.get_access().title, "Couldn't enable access");
+    }
+
+    /// Whether the window reads as a daemon that isn't running: the TVs
+    /// pane's "Daemon offline", and the hollow red dot in the footer.
+    fn says_the_daemon_is_offline(app: &AppWindow) -> bool {
+        (!app.get_daemon_available() && !app.get_daemon_loading())
+            || app.get_daemon_health() == ServiceHealth::Offline
+    }
+
+    /// Start a watch loop over `daemon` alone on a window of its own.
+    fn watch_alone(daemon: &Arc<DaemonClient>) -> (AppWindow, tokio::task::JoinHandle<()>) {
+        let app = AppWindow::new().unwrap();
+        let watch = tokio::spawn(state_watch::watch(
+            daemon.clone(),
+            Arc::new(RwLock::new(None)),
+            Arc::new(RwLock::new(None)),
+            Reconcilers::default(),
+            app.as_weak(),
+            Arc::new(std::sync::RwLock::new(Vec::new())),
+            new_editor(),
+        ));
+        (app, watch)
+    }
+
+    /// A window started with the daemon already up never says it is
+    /// offline: its client reads no daemon until its link is up and its
+    /// keys subscribed, and until the daemon's presence is known the
+    /// window is loading.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_started_after_the_daemon_never_says_it_is_offline() {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let (connector, discovery, _mock) = tisvlay_mock::new_test_parts();
+        let _stack = tisvlay_daemon::serve(
+            &socket,
+            "main",
+            vec![
+                tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
+                    .with_discovery(Arc::new(discovery)),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        ENDPOINTS.get_or_init(|| Endpoints {
+            system_socket: socket.clone(),
+            user_socket: None,
+            site: "main".into(),
+        });
+        // Each window's client dials a link of its own, so each run races
+        // the first renders against the daemon being found anew.
+        for _ in 0..10 {
+            let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
+            let (app, watch) = watch_alone(&daemon);
+            assert!(app.get_daemon_loading() && !says_the_daemon_is_offline(&app));
+            wait_for_ui(&app, |app| {
+                assert!(!says_the_daemon_is_offline(app));
+                assert!(
+                    app.get_about_components()
+                        .iter()
+                        .all(|row| row.name != "tisvlay-daemon" || row.chip != "offline")
+                );
+                app.get_daemon_available() && !app.get_daemon_loading()
+            });
+            watch.abort();
+        }
+    }
+
+    /// With no daemon, the window is loading until its client's lookup
+    /// has answered so, and says the daemon is offline from then. No
+    /// event comes with that answer: the render is woken for it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_with_no_daemon_says_so_once_the_lookup_has_answered() {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        ENDPOINTS.get_or_init(|| Endpoints {
+            system_socket: socket.clone(),
+            user_socket: None,
+            site: "main".into(),
+        });
+        let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
+        let (app, _watch) = watch_alone(&daemon);
+        assert!(app.get_daemon_loading() && !says_the_daemon_is_offline(&app));
+        assert_eq!(app.get_daemon_health(), ServiceHealth::Unknown);
+        wait_for_ui(&app, move |app| {
+            // Read before the view: known stays known.
+            let known = daemon.is_presence_known();
+            let offline = says_the_daemon_is_offline(app);
+            assert!(known || !offline, "offline before the lookup answered");
+            offline
+        });
+        assert!(!app.get_daemon_available() && !app.get_daemon_loading());
+        assert_eq!(app.get_daemon_health(), ServiceHealth::Offline);
+        assert!(!app.global::<Profiles>().get_system_loading());
+        let daemon_row = app
+            .get_about_components()
+            .iter()
+            .find(|row| row.name == "tisvlay-daemon")
+            .unwrap();
+        assert_eq!(daemon_row.chip, "offline");
+    }
+
+    /// Whether the window reads as a session service or a tray that
+    /// isn't running: "Session service unavailable" over the user
+    /// profiles, the settings pane's "Tray service is not running", a
+    /// hollow red dot in the footer, or an "offline" chip on About.
+    fn says_a_user_service_is_not_running(app: &AppWindow) -> bool {
+        let profiles = app.global::<Profiles>();
+        let tray = app.global::<Tray>();
+        (!profiles.get_session_available() && !profiles.get_user_loading())
+            || (!tray.get_available() && !tray.get_loading())
+            || app.get_session_health() == ServiceHealth::Offline
+            || app.get_tray_health() == ServiceHealth::Offline
+            || app.get_about_components().iter().any(|row| {
+                (row.name == "tisvlay-session" || row.name == "tisvlay-tray")
+                    && row.chip == "offline"
+            })
+    }
+
+    /// Start a watch loop on a window of its own over fresh clients of
+    /// the session service and the tray at `user_socket`.
+    async fn watch_user_services(
+        daemon: &Arc<DaemonClient>,
+        user_socket: &std::path::Path,
+    ) -> (
+        AppWindow,
+        SessionClient,
+        TrayClient,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let session = SessionClient::connect(user_socket, "main").await.unwrap();
+        let tray = TrayClient::connect(user_socket, "main").await.unwrap();
+        let app = AppWindow::new().unwrap();
+        let watch = tokio::spawn(state_watch::watch(
+            daemon.clone(),
+            Arc::new(RwLock::new(Some(session.clone()))),
+            Arc::new(RwLock::new(Some(tray.clone()))),
+            Reconcilers::default(),
+            app.as_weak(),
+            Arc::new(std::sync::RwLock::new(Vec::new())),
+            new_editor(),
+        ));
+        (app, session, tray, watch)
+    }
+
+    /// A window started with the session service and the tray already
+    /// up never says either isn't running: until a client knows its
+    /// service's presence, the window shows that service as loading.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_started_after_the_user_services_never_says_they_are_not_running() {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let user_socket = directory.path().join("user.sock");
+        ENDPOINTS.get_or_init(|| Endpoints {
+            system_socket: socket.clone(),
+            user_socket: Some(user_socket.clone()),
+            site: "main".into(),
+        });
+        let _session_stack = tisvlay_session::serve(tisvlay_session::SessionOptions {
+            system_socket: socket.clone(),
+            user_socket: user_socket.clone(),
+            site: "main".into(),
+            store: None,
+            sunshine: tisvlay_session::sunshine::StaticProbe::absent(),
+        })
+        .await
+        .unwrap();
+        let link = zenoh::open(tisvlay_protocol::bootstrap::client_config(&user_socket).unwrap())
+            .await
+            .unwrap();
+        let (notifier, _notifications) = tisvlay_tray::notify::Notifier::capturing(
+            tisvlay_tray::notify::load_settings(&directory.path().join("tray.toml")).unwrap(),
+        );
+        let _tray_service = tokio::spawn(tisvlay_tray::notify::serve_settings(
+            link,
+            "main".into(),
+            directory.path().join("tray.toml"),
+            notifier,
+        ));
+        // The tray's token reaches the session service's hub on its own
+        // time: the windows start once a client has found it there.
+        let found = TrayClient::connect(&user_socket, "main").await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !found.is_available() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the tray's settings service came up");
+        let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
+        // Each window's clients dial links of their own, so each run
+        // races the first renders against the services being found anew.
+        for _ in 0..10 {
+            let (app, _session, _tray, watch) = watch_user_services(&daemon, &user_socket).await;
+            assert!(!says_a_user_service_is_not_running(&app));
+            assert_eq!(app.get_session_health(), ServiceHealth::Unknown);
+            assert_eq!(app.get_tray_health(), ServiceHealth::Unknown);
+            wait_for_ui(&app, |app| {
+                assert!(!says_a_user_service_is_not_running(app));
+                app.global::<Profiles>().get_session_available()
+                    && !app.global::<Profiles>().get_user_loading()
+                    && app.global::<Tray>().get_available()
+                    && !app.global::<Tray>().get_loading()
+            });
+            watch.abort();
+        }
+    }
+
+    /// With no session service and no tray, the window shows both as
+    /// loading until each client's lookup has answered so, and says each
+    /// isn't running from then. No event comes with those answers: the
+    /// render is woken for them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_with_no_user_services_says_so_once_the_lookups_have_answered() {
+        i_slint_backend_testing::init_integration_test_with_system_time();
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let user_socket = directory.path().join("user.sock");
+        ENDPOINTS.get_or_init(|| Endpoints {
+            system_socket: socket.clone(),
+            user_socket: Some(user_socket.clone()),
+            site: "main".into(),
+        });
+        let daemon = Arc::new(DaemonClient::connect(&socket, "main").await.unwrap());
+        let (app, session, tray, _watch) = watch_user_services(&daemon, &user_socket).await;
+        assert!(!says_a_user_service_is_not_running(&app));
+        assert!(app.global::<Profiles>().get_user_loading());
+        assert!(app.global::<Tray>().get_loading());
+        wait_for_ui(&app, move |app| {
+            // Read before the view: known stays known.
+            let (session_known, tray_known) =
+                (session.is_presence_known(), tray.is_presence_known());
+            let profiles = app.global::<Profiles>();
+            let session_away = !profiles.get_session_available() && !profiles.get_user_loading();
+            let tray_away =
+                !app.global::<Tray>().get_available() && !app.global::<Tray>().get_loading();
+            assert!(
+                session_known || !session_away,
+                "no session service before its lookup answered"
+            );
+            assert!(
+                tray_known || !tray_away,
+                "no tray before its lookup answered"
+            );
+            assert_eq!(
+                session_away,
+                app.get_session_health() == ServiceHealth::Offline
+            );
+            assert_eq!(tray_away, app.get_tray_health() == ServiceHealth::Offline);
+            session_away && tray_away
+        });
+        for name in ["tisvlay-session", "tisvlay-tray"] {
+            let row = app
+                .get_about_components()
+                .iter()
+                .find(|row| row.name == name)
+                .unwrap();
+            assert_eq!(row.chip, "offline");
+        }
+    }
+
+    /// Next on a discovered TV while a manual entry's lookup is still out
+    /// cancels the lookup, and a cancelled lookup leaves the wizard
+    /// alone: it neither adds its entry nor points the configure step at
+    /// it. Once with a MAC lookup to cancel, and once for a vendor with
+    /// none, whose entry is on its way to the window when Next lands.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancelled_manual_lookup_leaves_the_wizard_alone() {
+        let bench = window_bench().await;
+        let app = &bench.app;
+        let wizard = app.global::<PairingWizard>();
+        for primary_is_ip in [true, false] {
+            wizard.set_supported_vendors(ModelRc::new(VecModel::from(vec![VendorOption {
+                id: "mock".into(),
+                name: "Mock".into(),
+                primary_is_ip,
+                ..Default::default()
+            }])));
+            *bench.entries.lock() = vec![WizardEntry {
+                id: "office".into(),
+                name: "Office".into(),
+                vendor: "mock".into(),
+                address: "mock://office".into(),
+                vendor_data: HashMap::from([
+                    ("address".into(), "mock://office".into()),
+                    ("pairing".into(), "accept".into()),
+                ]),
+                ..Default::default()
+            }];
+            wizard.set_active(true);
+            wizard.set_step(1);
+            wizard.set_selected_index(0);
+            wizard.invoke_manual_ip_edited("mock://typed".into());
+            wizard.invoke_manual_add();
+            assert!(wizard.get_manual_lookup_streaming());
+            wizard.invoke_step_next();
+            assert_eq!(wizard.get_step(), 2);
+            assert!(!wizard.get_manual_lookup_streaming());
+
+            // The discovered TV's form arrives; a round trip and a turn
+            // of the event loop later, whatever the cancelled lookup
+            // meant to show would be on screen.
+            wait_for_ui(app, |app| app.global::<PairingWizard>().get_schema_valid());
+            bench.daemon.get_pairing_schema("mock").await.unwrap();
+            drain_ui(app);
+            assert_eq!(wizard.get_selected_address(), "mock://office");
+            assert_eq!(wizard.get_step(), 2);
+            assert_eq!(bench.entries.lock().len(), 1, "no manual entry was added");
+            wizard.invoke_cancel();
+        }
+    }
+
+    /// The configure step's form takes only the reply of the fetch that
+    /// last claimed it. Back and a second pick leave two fetches out, and
+    /// the first one's reply, landing last, changes nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_schema_reply_for_a_tv_no_longer_shown_is_dropped() {
+        let bench = window_bench().await;
+        let app = &bench.app;
+        let fetches = wizard::SchemaFetches::default();
+        let wizard_gen = WizardGen::default();
+        let first = fetches.claim(&wizard_gen);
+        let second = fetches.claim(&wizard_gen);
+        for (address, current) in [("mock://second", second), ("mock://first", first)] {
+            let entry = WizardEntry {
+                vendor: "mock".into(),
+                address: address.into(),
+                vendor_data: HashMap::from([
+                    ("address".into(), address.into()),
+                    ("pairing".into(), "accept".into()),
+                ]),
+                ..Default::default()
+            };
+            fetch_and_publish_schema(
+                bench.daemon.clone(),
+                app.as_weak(),
+                "mock".into(),
+                entry,
+                false,
+                current,
+            )
+            .await;
+        }
+        drain_ui(app);
+        let shown = app
+            .global::<PairingWizard>()
+            .get_schema_fields()
+            .iter()
+            .find(|row| row.name == "address")
+            .expect("the mock's form has an address field");
+        assert_eq!(shown.value, "mock://second");
     }
 
     fn outcome(

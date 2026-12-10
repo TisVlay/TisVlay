@@ -36,8 +36,8 @@ async fn settings_round_trip_and_persistence() {
     .await
     .unwrap();
 
-    // Headless stand-in for the tray process: its resilient user link +
-    // the settings service (no ksni needed).
+    // Headless stand-in for the tray process: its client-mode serving link
+    // into the user router + the settings service (no ksni needed).
     let tray_link = zenoh::open(tisvlay_protocol::bootstrap::client_config(&user_socket).unwrap())
         .await
         .unwrap();

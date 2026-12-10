@@ -75,17 +75,23 @@ impl WebOsClient {
     pub(crate) async fn connect(host: &str, client_key: Option<Secret>) -> Result<Self> {
         let connect_timeout = Duration::from_millis(timeouts::CONNECT_MS);
         let conn = Connection::connect(host, connect_timeout).await?;
-        Self::register_on(conn, client_key).await
+        Self::register_on(conn, client_key, None).await
     }
 
     /// Connect via a known `WebOsScheme` and register. Used on
     /// reconnects when the pairing flow has already recorded which
     /// scheme the TV speaks into `LgVendorConfig.scheme` — single
     /// dispatch, no fallback round-trip.
+    ///
+    /// `until` is the caller's own deadline for the dial, when it has one
+    /// (a wake): a pairing prompt still unaccepted then fails the dial as
+    /// the pairing timeout it is, where a caller that only dropped the
+    /// dial couldn't tell it from a TV that never answered.
     pub(crate) async fn connect_with_scheme(
         host: &str,
         scheme: crate::config::WebOsScheme,
         client_key: Option<Secret>,
+        until: Option<tokio::time::Instant>,
     ) -> Result<Self> {
         use crate::config::WebOsScheme;
         let connect_timeout = Duration::from_millis(timeouts::CONNECT_MS);
@@ -93,10 +99,14 @@ impl WebOsClient {
             WebOsScheme::Wss => Connection::connect_wss(host, connect_timeout).await?,
             WebOsScheme::Ws => Connection::connect_ws(host, connect_timeout).await?,
         };
-        Self::register_on(conn, client_key).await
+        Self::register_on(conn, client_key, until).await
     }
 
-    async fn register_on(conn: Connection, client_key: Option<Secret>) -> Result<Self> {
+    async fn register_on(
+        conn: Connection,
+        client_key: Option<Secret>,
+        until: Option<tokio::time::Instant>,
+    ) -> Result<Self> {
         let mut client = Self {
             conn: Some(conn),
             client_key: client_key.clone(),
@@ -105,7 +115,7 @@ impl WebOsClient {
         };
 
         // Register with the TV
-        let new_key = client.register(client_key).await?;
+        let new_key = client.register(client_key, until).await?;
         client.client_key = Some(new_key);
 
         Ok(client)
@@ -117,20 +127,21 @@ impl WebOsClient {
     /// on localhost. Bypasses the wss→ws fallback and connects directly.
     #[cfg(test)]
     pub(crate) async fn connect_url(url: &str, client_key: Option<Secret>) -> Result<Self> {
+        Self::connect_url_until(url, client_key, None).await
+    }
+
+    /// [`connect_url`](Self::connect_url) with the caller's deadline for
+    /// the dial, as [`connect_with_scheme`](Self::connect_with_scheme)
+    /// takes it.
+    #[cfg(test)]
+    pub(crate) async fn connect_url_until(
+        url: &str,
+        client_key: Option<Secret>,
+        until: Option<tokio::time::Instant>,
+    ) -> Result<Self> {
         let connect_timeout = Duration::from_millis(timeouts::CONNECT_MS);
         let conn = Connection::connect_url_plain(url, connect_timeout).await?;
-
-        let mut client = Self {
-            conn: Some(conn),
-            client_key: client_key.clone(),
-            request_id: 1,
-            timeout: Duration::from_millis(timeouts::REQUEST_MS),
-        };
-
-        let new_key = client.register(client_key).await?;
-        client.client_key = Some(new_key);
-
-        Ok(client)
+        Self::register_on(conn, client_key, until).await
     }
 
     /// Check if the connection is still active.
@@ -154,7 +165,14 @@ impl WebOsClient {
     /// prompt's acknowledgment and the key that follows it can't race.
     /// Other messages (e.g., subscription updates) are routed by the
     /// background reader and don't interfere with registration.
-    async fn register(&mut self, existing_key: Option<Secret>) -> Result<Secret> {
+    ///
+    /// `until` ends the wait for someone to accept the prompt early, at
+    /// the caller's own deadline.
+    async fn register(
+        &mut self,
+        existing_key: Option<Secret>,
+        until: Option<tokio::time::Instant>,
+    ) -> Result<Secret> {
         let keyed = existing_key.is_some();
         let payload = RegisterPayload::new(existing_key);
         let request = Request::register(self.next_id(), payload);
@@ -180,12 +198,14 @@ impl WebOsClient {
         let response = replies
             .next(tokio::time::Instant::now() + first_answer)
             .await?;
-        // The person at the TV gets the pairing timeout from the prompt.
+        // The person at the TV gets the pairing timeout from the prompt,
+        // or what the caller's own deadline leaves of it.
         #[expect(
             clippy::arithmetic_side_effects,
             reason = "Instant plus the PAIRING_MS constant cannot overflow"
         )]
         let deadline = tokio::time::Instant::now() + pairing_timeout;
+        let deadline = until.map_or(deadline, |until| deadline.min(until));
         tracing::debug!(
             msg_type = ?response.msg_type,
             payload_keys = ?payload_keys(&response.payload),
@@ -269,13 +289,13 @@ impl WebOsClient {
         self.conn.as_ref().map(Connection::scheme)
     }
 
-    /// Generate the next request ID.
     /// Shorten the request timeout, for tests that wait one out.
     #[cfg(test)]
     pub(crate) fn set_request_timeout(&mut self, timeout: Duration) {
         self.timeout = timeout;
     }
 
+    /// Generate the next request ID.
     fn next_id(&mut self) -> String {
         let id = self.request_id;
         self.request_id = self.request_id.wrapping_add(1);
@@ -288,10 +308,13 @@ impl WebOsClient {
         let timeout = self.timeout;
         let response = self.conn()?.request(&request, timeout).await?;
 
-        if response.msg_type == ResponseType::Error
-            && let Some(error) = response.error
-        {
-            return Err(Error::TvError(error));
+        // An error response is a failure whether or not it names one.
+        if response.msg_type == ResponseType::Error {
+            return Err(Error::TvError(
+                response
+                    .error
+                    .unwrap_or_else(|| "unspecified TV error".into()),
+            ));
         }
 
         Ok(response)
@@ -607,13 +630,17 @@ impl WebOsClient {
             .command(notification::CREATE_ALERT, alert_payload)
             .await?;
 
-        // Close the alert to avoid showing a prompt on the TV
-        if let Some(alert_id) = response.payload.get("alertId").and_then(|v| v.as_str()) {
-            tracing::debug!(alert_id, "Closing Luna alert");
-            let _ = self
-                .command(notification::CLOSE_ALERT, json!({"alertId": alert_id}))
-                .await;
-        }
+        // Closing the alert is what runs its `onclose` call, and takes the
+        // prompt off the TV: with no alert to close, or a close that
+        // failed, nothing was set.
+        let alert_id = response
+            .payload
+            .get("alertId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::InvalidResponse("createAlert returned no alertId".to_string()))?;
+        tracing::debug!(alert_id, "Closing Luna alert");
+        self.command(notification::CLOSE_ALERT, json!({"alertId": alert_id}))
+            .await?;
 
         Ok(())
     }
@@ -1021,6 +1048,23 @@ mod tests {
         }
     }
 
+    /// An error-type response fails the command whether or not the TV
+    /// names the error.
+    #[tokio::test]
+    async fn an_error_response_naming_no_error_fails_the_command() {
+        let server = FakeSsapServer::start().await;
+        server.set_command_error_unnamed(power::TURN_OFF_SCREEN);
+        let mut client = WebOsClient::connect_url(&server.ws_url(), None)
+            .await
+            .unwrap();
+
+        let err = client
+            .screen_off()
+            .await
+            .expect_err("an error response is a failed command");
+        assert!(matches!(err, Error::TvError(_)), "got {err:?}");
+    }
+
     #[tokio::test]
     async fn power_off() {
         let server = FakeSsapServer::start().await;
@@ -1051,6 +1095,40 @@ mod tests {
 
         // set_backlight uses createAlert + closeAlert workaround.
         client.set_backlight(60).await.unwrap();
+    }
+
+    /// The setting rides on the alert's close, so a TV that makes no
+    /// alert has set nothing.
+    #[tokio::test]
+    async fn set_backlight_fails_when_the_tv_makes_no_alert() {
+        let server = FakeSsapServer::start().await;
+        server.set_command_payload(notification::CREATE_ALERT, json!({ "returnValue": true }));
+        let mut client = WebOsClient::connect_url(&server.ws_url(), None)
+            .await
+            .unwrap();
+
+        let err = client
+            .set_backlight(60)
+            .await
+            .expect_err("no alert, no write");
+        assert!(matches!(err, Error::InvalidResponse(_)), "got {err:?}");
+        assert_eq!(server.answered(notification::CLOSE_ALERT), 0);
+    }
+
+    /// An alert the TV wouldn't close never ran its close handler.
+    #[tokio::test]
+    async fn set_backlight_fails_when_the_alert_is_not_closed() {
+        let server = FakeSsapServer::start().await;
+        server.set_command_error(notification::CLOSE_ALERT, "404 no such service or method");
+        let mut client = WebOsClient::connect_url(&server.ws_url(), None)
+            .await
+            .unwrap();
+
+        let err = client
+            .set_backlight(60)
+            .await
+            .expect_err("the close is the write");
+        assert!(matches!(err, Error::TvError(_)), "got {err:?}");
     }
 
     #[tokio::test]

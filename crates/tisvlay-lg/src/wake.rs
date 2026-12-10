@@ -64,8 +64,10 @@ pub(crate) trait WakeSteps {
     /// A connected, registered link to the TV.
     type Link: Send;
 
-    /// Make one connect attempt.
-    fn connect(&mut self) -> impl Future<Output = Result<Self::Link>> + Send;
+    /// Make one connect attempt. The loop drops it at `until`, so an
+    /// attempt that knows why it is still waiting then fails with that
+    /// first.
+    fn connect(&mut self, until: Instant) -> impl Future<Output = Result<Self::Link>> + Send;
 
     /// Read the TV's power state on `link`, giving up at `until`.
     fn poll(
@@ -90,13 +92,18 @@ pub(crate) struct Woke<L> {
 /// `deadline` ([`WAKE_DEADLINE`] after the first WoL send). A link that
 /// drops is dialed again after a pause, so only a live link is returned.
 /// Fails when the deadline passes with no live link: a TV that never
-/// answers, one that keeps dropping it, or a dial that outlasts it.
+/// answers, one that keeps dropping it, or a dial that outlasts it. A
+/// dial that ends itself at the deadline fails with its own error (a
+/// pairing prompt nobody accepted), which says more than the timeout.
 pub(crate) async fn wake_and_confirm<S: WakeSteps>(
     steps: &mut S,
     deadline: Instant,
 ) -> Result<Woke<S::Link>> {
     'dial: loop {
-        let Ok(dialed) = tokio::time::timeout_at(deadline, steps.connect()).await else {
+        // The dial is told the deadline as well: a timeout polls what it
+        // wraps before its own timer, so a dial ending itself there is
+        // heard with its reason, and the timeout is left for one that hung.
+        let Ok(dialed) = tokio::time::timeout_at(deadline, steps.connect(deadline)).await else {
             debug!("LG TV dial outlasted the wake deadline");
             return Err(Error::RequestTimeout);
         };
@@ -203,7 +210,7 @@ mod tests {
     impl WakeSteps for Script {
         type Link = usize;
 
-        async fn connect(&mut self) -> Result<usize> {
+        async fn connect(&mut self, _until: Instant) -> Result<usize> {
             self.connect_calls += 1;
             if self.hung_connects {
                 std::future::pending::<()>().await;

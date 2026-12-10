@@ -285,7 +285,7 @@ From the checks in [the outage bug](../bugs/network-tv-not-redialed-after-outage
 - **Dialing it doesn't wake it.** A dial a minute for four minutes (C3) and for about twenty-five (G4) left both off, with no pairing prompt; the C3's CEC entry read standby throughout. Whether the dials keep it out of a deeper standby can't be told from outside, since it answers ping either way.
 - **Turned on, it is back on the next dial**: 36 s after a CEC power-on in the check, bounded by the dial backoff's cap and not by the TV.
 - **It announces a standby before closing**, by a power report in an off state, and does not announce an outage. A three-and-a-half-minute loss of its client left a blanked C3 in screen-off, so the drift into its own screen saver seen in the incident takes longer than that or has another cause.
-- **A forgotten key prompts.** A dial with a client key the TV no longer knows gets the pairing prompt as its first answer and then waits out the pairing timeout; the client reports that as a pairing timeout, an answer, so the world stops after its usual three dials instead of prompting once a minute. Checked against the fake SSAP server only.
+- **A forgotten key prompts.** A dial with a client key the TV no longer knows gets the pairing prompt as its first answer and then waits out the pairing timeout; the client reports that as a pairing timeout, an answer, so the world stops after its usual three dials instead of prompting once a minute. A wake's dial waits only as long as the wake's own deadline, which comes first, and reports the same. Checked against the fake SSAP server only.
 
 ## `connectionmanager` reports each NIC's MAC and which one carries the TV's IP
 

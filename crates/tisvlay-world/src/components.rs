@@ -165,9 +165,16 @@ pub(crate) struct Reconnecting;
 /// The most recently spawned dial for this TV, numbered from [`DialSeq`].
 /// Every backend event carries the dial its task was spawned for; events
 /// from any other (superseded) dial are dropped, so a dial a re-pair
-/// overtook can't settle the verification or touch the live link.
+/// overtook can't settle the verification or touch the live link. `wake`
+/// is how the dial was spawned, which its outcome is judged by: a
+/// power-on may replace [`PendingConnect`] while a plain dial is in
+/// flight, and that dial woke nothing.
 #[derive(Component, Debug)]
-pub(crate) struct LatestDial(pub u64);
+pub(crate) struct LatestDial {
+    pub id: u64,
+    /// Spawned through `wake_and_connect`, not a plain connect.
+    pub wake: bool,
+}
 
 /// Monotonic dial numbering for [`LatestDial`].
 #[derive(Resource, Debug, Default)]

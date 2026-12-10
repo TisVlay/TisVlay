@@ -8,18 +8,21 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use anyhow::Context;
+
 use crate::sunshine::{HostProbe, SunshineProbe};
 
 /// The session service's flags, under `tisvlay service session`.
 #[derive(clap::Args, Debug)]
 pub struct Args {
     /// System daemon socket (default: $XDG_RUNTIME_DIR/tisvlay/zenoh.sock,
-    /// falling back to the packaged /run/tisvlay/zenoh.sock).
+    /// falling back to the packaged /run/tisvlay/zenoh.sock, the only
+    /// default when XDG_RUNTIME_DIR is unset).
     #[arg(long)]
     system_socket: Option<PathBuf>,
 
     /// Per-user socket to listen on (default: $XDG_RUNTIME_DIR/tisvlay/
-    /// session.sock).
+    /// session.sock; required when XDG_RUNTIME_DIR is unset).
     #[arg(long)]
     user_socket: Option<PathBuf>,
 
@@ -48,6 +51,16 @@ fn default_config_path() -> PathBuf {
     directories::ProjectDirs::from("", "", "tisvlay")
         .map(|dirs| dirs.config_dir().join("session.toml"))
         .unwrap_or_else(|| PathBuf::from("tisvlay-session.toml"))
+}
+
+/// Where the session service listens: its flag, else the per-user
+/// default. With neither there is no private place for a socket, and the
+/// service says so instead of binding somewhere shared.
+fn listen_socket(flag: Option<PathBuf>, default: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    flag.or(default).context(
+        "XDG_RUNTIME_DIR isn't set, so the session service has no default socket to listen on: \
+         pass --user-socket",
+    )
 }
 
 /// Run the session service until ctrl-c, on a runtime of its own.
@@ -87,9 +100,10 @@ async fn run(args: Args, spa_plugins: Result<(), crate::SpaPluginsMissing>) -> a
         system_socket: args
             .system_socket
             .unwrap_or_else(tisvlay_protocol::bootstrap::default_connect_socket_path),
-        user_socket: args
-            .user_socket
-            .unwrap_or_else(tisvlay_protocol::bootstrap::default_session_socket_path),
+        user_socket: listen_socket(
+            args.user_socket,
+            tisvlay_protocol::bootstrap::default_session_socket_path(),
+        )?,
         site: args.site,
         store,
         sunshine: sunshine.clone(),
@@ -175,4 +189,21 @@ async fn run(args: Args, spa_plugins: Result<(), crate::SpaPluginsMissing>) -> a
     tracing::info!("shutting down");
     stack.tasks.stop().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_service_with_no_flag_and_no_runtime_directory_asks_for_its_socket() {
+        let own = PathBuf::from("/run/user/1000/tisvlay/session.sock");
+        let flag = PathBuf::from("/srv/session.sock");
+        assert_eq!(listen_socket(None, Some(own.clone())).unwrap(), own);
+        assert_eq!(listen_socket(Some(flag.clone()), Some(own)).unwrap(), flag);
+        assert_eq!(listen_socket(Some(flag.clone()), None).unwrap(), flag);
+        let refusal = listen_socket(None, None).unwrap_err().to_string();
+        assert!(refusal.contains("XDG_RUNTIME_DIR"), "{refusal}");
+        assert!(refusal.contains("--user-socket"), "{refusal}");
+    }
 }

@@ -20,6 +20,11 @@ zenoh-ext = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tisvlay-core = { workspace = true }
+tisvlay-daemon = { workspace = true }
+tisvlay-mock = { workspace = true }
+tisvlay-test = { workspace = true }
+uuid = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

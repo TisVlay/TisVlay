@@ -347,8 +347,9 @@ impl Default for PairingState {
 /// Commands that can be sent to a pairing session.
 #[derive(Debug)]
 pub enum PairingCommand {
-    /// Submit user input (PIN, password, etc.).
-    SubmitInput(String),
+    /// Submit user input (PIN, password, etc.). It is a credential, so
+    /// `Debug` redacts it and a backend reads it through `expose()`.
+    SubmitInput(Secret),
     /// Cancel the pairing process.
     Cancel,
 }
@@ -527,7 +528,7 @@ mod tests {
 
         // Verify command received
         let cmd = command_rx.recv().await.unwrap();
-        assert!(matches!(cmd, PairingCommand::SubmitInput(s) if s == "1234"));
+        assert!(matches!(cmd, PairingCommand::SubmitInput(s) if s.expose() == "1234"));
 
         // Complete pairing
         state_tx
@@ -537,6 +538,16 @@ mod tests {
         let state = session.state();
         assert!(state.is_complete());
         assert_eq!(state.credentials().unwrap().data.expose(), "key123");
+    }
+
+    /// Submitted input is a PIN or a password; `Debug` output (which can
+    /// reach logs) shows only that it exists.
+    #[test]
+    fn submitted_input_debug_redacts_it() {
+        let command = PairingCommand::SubmitInput("hunter2".into());
+        let shown = format!("{command:?}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+        assert!(shown.contains("[REDACTED]"), "{shown}");
     }
 
     /// Credential data and extra values are secrets; `Debug` output (which can

@@ -431,7 +431,10 @@ pub trait TvConnection: Send + Sync {
     /// Each snapshot reflects the cumulative state at the time of the
     /// update — not just the changed field.
     ///
-    /// Backends that don't support push-based state return `NotSupported`.
+    /// Backends that don't support push-based state return `NotSupported`,
+    /// and only they do: the daemon takes it as a poll-only connection
+    /// and keeps the link. Any other error fails the dial, since the
+    /// channel ending is also how a connection reports its own end.
     async fn subscribe_state(&mut self) -> Result<tokio::sync::mpsc::UnboundedReceiver<TvState>> {
         Err(Error::not_supported(
             "subscribe_state",

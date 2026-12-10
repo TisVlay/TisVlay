@@ -85,9 +85,10 @@ pub(crate) fn sanitize(s: &str) -> String {
 /// the *advertise* side — the bounded mirror of [`sanitize`]. Strips control
 /// characters (the same NUL/embedded-control hazard `sanitize` guards),
 /// truncates to the 14-byte spec limit on a UTF-8 char boundary (never
-/// splitting a multi-byte character), and yields `None` when nothing
-/// survives — so an all-control label advertises no name rather than an empty
-/// one, matching [`query`]'s own drop-if-empty shape.
+/// splitting a multi-byte character), trims whitespace the cut left at the
+/// end (so clamping a clamped name changes nothing), and yields `None` when
+/// nothing survives — so an all-control label advertises no name rather than
+/// an empty one, matching [`query`]'s own drop-if-empty shape.
 ///
 /// **Load-bearing:** `AsyncDevice::set_osd_name` rejects a name over 14 bytes
 /// with an error that would fail the whole connection, so the backend must
@@ -106,6 +107,7 @@ pub(crate) fn clamp_osd_name(name: &str) -> Option<String> {
         .unwrap_or(0);
     cleaned
         .get(..end)
+        .map(str::trim_end)
         .filter(|prefix| !prefix.is_empty())
         .map(str::to_string)
 }
@@ -218,6 +220,15 @@ mod tests {
         assert_eq!(clamp_osd_name(fits), Some("123456789012é".to_string()));
     }
 
+    #[test]
+    fn clamp_osd_name_trims_a_cut_that_lands_after_a_space() {
+        // The 14-byte cut ends on the space, which then has nothing after it.
+        assert_eq!(
+            clamp_osd_name("1234567890123 45"),
+            Some("1234567890123".to_string())
+        );
+    }
+
     #[tokio::test]
     async fn query_builds_hardware_id_and_brand_sanitized() {
         let link = crate::link::FakeCecLink::new(linux_cec::operand::PowerStatus::On)
@@ -241,7 +252,8 @@ mod tests {
     }
 
     /// The OSD name comes from a user label; whatever it is, the advertised
-    /// name must fit CEC's 14-byte operand and never panic.
+    /// name must fit CEC's 14-byte operand and never panic, and clamping it
+    /// again (the link does, after config has) must give the same name.
     mod props {
         use super::*;
         use proptest::prelude::*;
@@ -252,6 +264,7 @@ mod tests {
                 if let Some(clamped) = clamp_osd_name(&name) {
                     prop_assert!(clamped.len() <= 14, "{clamped:?} is over 14 bytes");
                     prop_assert!(sanitize(&name).starts_with(&clamped));
+                    prop_assert_eq!(clamp_osd_name(&clamped), Some(clamped));
                 }
             }
         }
