@@ -52,3 +52,9 @@ Our out-of-tree `pulse8-cec` build disarms the dongle on disconnect, but a cold 
 - **A linux-cec note upstream.** `all_device_types` is never filled, so a CEC 2.0 `<Report Features>` advertises no device types, and there's no way to set `cec_version` ([the bug doc](../bugs/cec-pulse8-autonomous-label.md), § Related findings). It can go with the pending [OSD-name issue draft](../bugs/upstream-linux-cec-reclaim-drops-osd-name.md).
 
 Trigger: a soak with no label regressions (the patch), a user who'd rather give up the wake than have the label pinned after a suspend or a cold power-up (the opt-out), the CEC and LG entries being linked (the stale-label check), the next contact with Pulse-Eight or linux-media (the proposal), or the next linux-cec issue filed (the note).
+
+## ModemManager probes a USB-CEC adapter's serial port
+
+A Pulse-Eight adapter (`2548:1002`) is a CDC-ACM serial device, and ModemManager treats a new one as a possible modem: about four seconds after the adapter enumerates it opens the port and logs `couldn't check support for device …: not supported by any plugin` (seen 2026-12-08, with `inputattach` already holding the port for the kernel's `pulse8-cec`). Whether its probe bytes ever reach the adapter or disturb the driver's first exchange isn't known; nothing has been traced to it.
+
+The usual fix is a udev rule that marks the device as not a modem (`ENV{ID_MM_DEVICE_IGNORE}="1"` for that vendor and product ID), which would ship with the rest of the CEC setup ([cec-distro-setup.md](cec-distro-setup.md)). Worth doing if a claim at plug-in ever proves flaky, or simply to keep the port quiet.
