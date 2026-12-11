@@ -68,10 +68,7 @@ impl MockHandle {
     /// Wrap a shared state pointer. Only called by
     /// [`new_test_parts`](crate::new_test_parts).
     pub(crate) fn new(state: Arc<Mutex<MockState>>, held: watch::Sender<()>) -> Self {
-        Self {
-            state,
-            _held: held,
-        }
+        Self { state, _held: held }
     }
 
     // ------------------------------------------------------------------
