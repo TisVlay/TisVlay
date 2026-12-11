@@ -45,7 +45,6 @@
 use parking_lot::Mutex;
 use std::sync::Arc;
 use tisvlay_core::{DiscoveredTv, HardwareId, PowerState, TvEvent};
-use tokio::sync::watch;
 use tracing::instrument;
 
 use crate::pairing::PairingOutcome;
@@ -58,17 +57,13 @@ use crate::state::MockState;
 #[derive(Clone, Debug)]
 pub struct MockHandle {
     state: Arc<Mutex<MockState>>,
-    /// Held for as long as a clone of the handle lives: a pairing prompt
-    /// with no seeded outcome waits on it, and ends as timed out once
-    /// the last clone is dropped.
-    _held: watch::Sender<()>,
 }
 
 impl MockHandle {
     /// Wrap a shared state pointer. Only called by
     /// [`new_test_parts`](crate::new_test_parts).
-    pub(crate) fn new(state: Arc<Mutex<MockState>>, held: watch::Sender<()>) -> Self {
-        Self { state, _held: held }
+    pub(crate) fn new(state: Arc<Mutex<MockState>>) -> Self {
+        Self { state }
     }
 
     // ------------------------------------------------------------------

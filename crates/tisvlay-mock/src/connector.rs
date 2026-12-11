@@ -14,7 +14,6 @@ use tisvlay_core::{
     Credentials, Error, LocalDevice, PairingCommand, PairingError, PairingSession, PairingState,
     Result, Transport, TvConnection, TvConnector, VendorConfig,
 };
-use tokio::sync::watch;
 use tracing::instrument;
 
 use crate::config::MockVendorConfig;
@@ -29,14 +28,6 @@ use crate::state::MockState;
 #[derive(Debug)]
 pub struct MockConnector {
     pub(crate) state: Arc<Mutex<MockState>>,
-    /// Closes when the last [`MockHandle`](crate::MockHandle) is dropped,
-    /// which is the bound of a pairing prompt with no seeded outcome.
-    answerer: watch::Receiver<()>,
-}
-
-/// The answerer of a connector no handle drives: already closed.
-pub(crate) fn no_answerer() -> watch::Receiver<()> {
-    watch::channel(()).1
 }
 
 impl MockConnector {
@@ -44,15 +35,15 @@ impl MockConnector {
     ///
     /// No handle shares this state, so test hooks are inaccessible.
     pub fn new() -> Self {
-        Self::from_state(Arc::new(Mutex::new(MockState::new())), no_answerer())
+        Self::from_state(Arc::new(Mutex::new(MockState::new())))
     }
 
     /// Wrap an existing shared state. Used by
     /// [`new_test_parts`](crate::new_test_parts) so the connector
     /// and handle share state, and by
     /// [`new_production_parts`](crate::new_production_parts).
-    pub(crate) fn from_state(state: Arc<Mutex<MockState>>, answerer: watch::Receiver<()>) -> Self {
-        Self { state, answerer }
+    pub(crate) fn from_state(state: Arc<Mutex<MockState>>) -> Self {
+        Self { state }
     }
 }
 
@@ -227,7 +218,6 @@ impl TvConnector for MockConnector {
         tracing::debug!(?outcome, %address, "starting mock pairing");
 
         let (session, mut command_rx, state_tx) = PairingSession::create();
-        let mut answerer = self.answerer.clone();
 
         tokio::spawn(async move {
             // Announce that the prompt is up — matches LG's behavior.
@@ -248,15 +238,10 @@ impl TvConnector for MockConnector {
                 Some(PairingOutcome::Reject) => PairingState::failed(PairingError::rejected()),
                 Some(PairingOutcome::Timeout) => PairingState::failed(PairingError::timeout()),
                 None => {
-                    // No outcome pre-seeded: the prompt is the handle
-                    // holder's to end, by a cancel through the daemon or
-                    // by dropping the handle. Nothing is ever sent on
-                    // `answerer`, so it resolves only once no handle is
-                    // left, and the attempt then ends as timed out.
+                    // No outcome pre-seeded. Wait for a cancel command;
+                    // tests that want manual control should set an outcome
+                    // before the pairing session starts.
                     tokio::select! {
-                        _ = answerer.changed() => {
-                            PairingState::failed(PairingError::timeout())
-                        }
                         cmd = command_rx.recv() => {
                             match cmd {
                                 Some(PairingCommand::Cancel) | None => {
@@ -298,9 +283,9 @@ impl TvConnector for MockConnector {
         // The mock's other config knobs (`initial_volume`, ramp
         // injectors, etc.) are test-fixture inputs, not user-editable
         // settings, so they don't appear here. `pairing` is the
-        // exception — surfaced so the GUI can drive a pairing flow
-        // without a real TV (and exercise the wizard's reject/timeout
-        // paths).
+        // exception — surfaced so the GUI can drive a manual pairing
+        // flow without a real TV (and exercise the wizard's
+        // reject/timeout paths).
         vec![
             PairingField {
                 name: "address".into(),
@@ -326,9 +311,9 @@ impl TvConnector for MockConnector {
                 helper: "How the mock resolves a pairing prompt. \
                          'accept' is the friendly default for manual \
                          GUI testing. 'reject' and 'timeout' exercise \
-                         the wizard's error paths. 'manual' is for \
-                         integration tests, which hold the mock's \
-                         handle: without one it times out at once."
+                         the wizard's error paths. 'manual' waits \
+                         until the pairing is cancelled (integration \
+                         tests seed its outcome beforehand)."
                     .into(),
                 field_type: PairingFieldType::Select,
                 required: false,
@@ -365,7 +350,8 @@ mod tests {
     async fn start_pairing_accepts_credentialed_vendor_config() {
         let connector = MockConnector::new();
 
-        // `pairing = "accept"` so both sessions end as accepted.
+        // `pairing = "accept"` so the spawned task terminates immediately
+        // rather than hanging on cancel-receive (default `manual` mode).
         let mut vendor_config = VendorConfig::new();
         vendor_config.insert("address", "mock://repair_verify");
         vendor_config.insert("pairing", "accept");
