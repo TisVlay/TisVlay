@@ -23,9 +23,11 @@
 //!
 //! The daemon owns each session: it follows the state through
 //! [`PairingSession::subscribe`] and relays it as the protocol's
-//! `pairing/<tv>/progress`, which clients follow. No rpc carries user
-//! input yet, so a backend that waits in `AwaitingUserInput` waits until
-//! its own timeout.
+//! `pairing/<tv>/progress`, which clients follow. It puts no deadline on
+//! one: ending an attempt nobody answers is the backend's part of
+//! [`TvConnector::start_pairing`](crate::TvConnector::start_pairing). No
+//! rpc carries user input yet, so a backend that waits in
+//! `AwaitingUserInput` waits until its own timeout.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -361,8 +363,9 @@ pub enum PairingCommand {
 ///
 /// # Usage
 ///
-/// A backend creates the session and drives it from its own task; the
-/// daemon follows the state until it's terminal:
+/// A backend creates the session and drives it from its own task, to a
+/// terminal state it always reaches by itself; the daemon follows the
+/// state until then:
 ///
 /// ```no_run
 /// # async fn demo(
