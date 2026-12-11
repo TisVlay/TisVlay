@@ -31,7 +31,26 @@ struct CliDaemon {
 
 impl CliDaemon {
     async fn start() -> Self {
+        Self::serve(None).await
+    }
+
+    /// A daemon that starts from `records`, the TV tables of a store file,
+    /// and persists to that file.
+    async fn with_store(records: &str) -> Self {
+        Self::serve(Some(records)).await
+    }
+
+    fn store(&self) -> PathBuf {
+        self.socket.with_file_name("daemon.toml")
+    }
+
+    async fn serve(records: Option<&str>) -> Self {
         let directory = tempfile::tempdir().unwrap();
+        let store = records.map(|records| {
+            let store = directory.path().join("daemon.toml");
+            std::fs::write(&store, records).unwrap();
+            store
+        });
         let socket = directory.path().join("daemon.sock");
         let (connector, discovery, mock) = tisvlay_mock::new_test_parts();
         let stack = tisvlay_daemon::serve(
@@ -41,7 +60,7 @@ impl CliDaemon {
                 tisvlay_daemon::VendorReg::new("mock", "Mock", Arc::new(connector))
                     .with_discovery(Arc::new(discovery)),
             ],
-            None,
+            store.as_deref(),
         )
         .await
         .unwrap();
@@ -378,6 +397,47 @@ async fn profiles_configuration_and_catalog_commands_round_trip() {
             .is_none()
     );
     rig.silent(&["remove", tv]).await;
+}
+
+/// `display-connector --clear` forgets the match the daemon remembers for
+/// a TV with no setting: the TV's identity stops carrying it, and the
+/// store is written without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn clearing_the_display_connector_forgets_the_remembered_match() {
+    let tv = "9a3f1b22-c4d8-4e90-b21f-7f1a2c8e5b40";
+    let rig = CliDaemon::with_store(&format!(
+        r#"
+[[tv]]
+id = "{tv}"
+name = "Den"
+vendor = "mock"
+managed = true
+matched_connector = "pci-0000:01:00.0/HDMI-A-1"
+
+[tv.config]
+address = "mock://den"
+"#
+    ))
+    .await;
+    let matched = async || rig.json(&["list"]).await[tv]["meta/identity"]["connector"].clone();
+    let deadline = tokio::time::Instant::now() + SETTLE;
+    while matched().await != "pci-0000:01:00.0/HDMI-A-1" {
+        assert!(tokio::time::Instant::now() < deadline, "never listed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(rig.success(&["display-connector", tv]).await, "");
+
+    rig.silent(&["display-connector", tv, "--clear"]).await;
+    let deadline = tokio::time::Instant::now() + SETTLE;
+    while !matched().await.is_null()
+        || std::fs::read_to_string(rig.store())
+            .unwrap()
+            .contains("matched_connector")
+    {
+        assert!(tokio::time::Instant::now() < deadline, "the match stayed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(rig.success(&["display-connector", tv]).await, "");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1120,10 +1180,10 @@ async fn status_says_when_access_to_the_socket_is_missing() {
     );
 }
 
-/// A live daemon's object has no reason, and a socket that answers with
+/// A healthy daemon's object has no reason, and a socket that answers with
 /// no daemon announcing itself for the site says so.
 #[tokio::test(flavor = "multi_thread")]
-async fn status_json_gives_a_reason_only_for_a_daemon_that_is_not_alive() {
+async fn status_json_gives_a_healthy_daemon_no_reason_and_a_missing_token_one() {
     let rig = CliDaemon::start().await;
     let report = rig.json(&["status"]).await;
     assert_eq!(report["alive"], true, "{report}");
@@ -1141,6 +1201,93 @@ async fn status_json_gives_a_reason_only_for_a_daemon_that_is_not_alive() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["alive"], false, "{report}");
     assert_eq!(report["reason"], "no-token", "{report}");
+}
+
+/// `status` for site `test` at `socket`, as JSON or plain.
+async fn status_at(socket: &std::path::Path, json: bool) -> Output {
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"));
+    command
+        .env_remove("COMPLETE")
+        .arg("--socket")
+        .arg(socket)
+        .args(["--site", "test"]);
+    if json {
+        command.arg("--json");
+    }
+    command.arg("status").output().await.unwrap()
+}
+
+/// A socket path that isn't UTF-8 can't be asked, which is said either
+/// way: as JSON it is still the object, the path printed with what isn't
+/// UTF-8 replaced, and exit status 1.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_reports_a_socket_path_that_is_not_utf8_as_json_too() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"not-\xff-utf8"))
+        .join("daemon.sock");
+
+    let output = status_at(&socket, true).await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["alive"], false, "{report}");
+    assert_eq!(report["reason"], "unreachable", "{report}");
+    assert_eq!(
+        report["socket"],
+        socket.to_string_lossy().into_owned(),
+        "{report}"
+    );
+
+    let output = status_at(&socket, false).await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("isn't valid UTF-8"), "{said}");
+}
+
+/// A daemon that announces itself and doesn't say its release isn't a
+/// healthy one: `--json status` names that as the reason and exits 1, and
+/// the plain form fails saying so.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_fails_for_a_live_daemon_whose_release_cannot_be_read() {
+    use tisvlay_protocol::keys;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let daemon = zenoh::open(tisvlay_protocol::bootstrap::peer_config(&socket).unwrap())
+        .await
+        .unwrap();
+    let _alive = daemon
+        .liveliness()
+        .declare_token(keys::daemon_alive("test"))
+        .await
+        .unwrap();
+    let queryable = daemon
+        .declare_queryable(keys::manager_rpc_wild("test"))
+        .await
+        .unwrap();
+    tokio::spawn(async move {
+        while let Ok(query) = queryable.recv_async().await {
+            let key = query.key_expr().clone();
+            let _ = query.reply(key, "not a release").await;
+        }
+    });
+
+    let output = status_at(&socket, true).await;
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["alive"], true, "{report}");
+    assert_eq!(report["release"], Value::Null, "{report}");
+    assert_eq!(report["compatible"], Value::Null, "{report}");
+    assert_eq!(report["reason"], "no-release", "{report}");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+
+    let output = status_at(&socket, false).await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("didn't say its release"), "{said}");
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn reload_reports_service_failures_and_absent_services() {

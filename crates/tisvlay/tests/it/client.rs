@@ -445,7 +445,14 @@ async fn client_before_daemon_connects_when_it_appears() {
 
     let daemon = DaemonClient::connect(&socket, "t").await.unwrap();
     assert!(!daemon.is_available(), "nothing is listening yet");
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // Start the daemon only once the client has found nothing there.
+    tokio::time::timeout(Duration::from_secs(10), daemon.presence_known())
+        .await
+        .expect("the lookup answers for a daemon that isn't there");
+    assert!(
+        !daemon.is_available(),
+        "known as absent means not available"
+    );
 
     let (connector, discovery, _handle) = new_test_parts();
     let _stack = tisvlay_daemon::serve(
@@ -564,7 +571,8 @@ async fn a_dropped_client_closes_its_link() {
     }
 
     drop(daemon);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // A round trip after the drop: the copy still reaches the service.
+    assert!(!copy.reload_config().await.unwrap().changed);
     assert_eq!(stub.peers().await, 1, "a remaining copy keeps the link");
     drop(copy);
     while stub.peers().await != 0 {
@@ -711,9 +719,14 @@ async fn a_failed_release_check_is_retried() {
     let daemon = DaemonClient::connect(&socket, "t").await.unwrap();
     let mut watcher = StateWatcher::new(&daemon, None, None, StateWatcherConfig::default());
     next_matching(&mut watcher, |e| matches!(e, StateEvent::DaemonAppeared)).await;
-    // Outlast the first check, which waits out the matching deadline.
-    tokio::time::sleep(tisvlay_protocol::caller::MATCHING_DEADLINE + Duration::from_millis(500))
-        .await;
+    // A call waits for the check in flight, then asks again itself: once
+    // it has failed, the first check has failed too.
+    assert!(matches!(
+        daemon.reload_config().await,
+        Err(tisvlay::Error::Unavailable {
+            service: tisvlay::Service::Daemon
+        })
+    ));
     assert!(daemon.service_info().is_none());
     let queryable = session
         .declare_queryable(tisvlay_protocol::keys::manager_rpc_wild("t"))
@@ -757,8 +770,18 @@ async fn try_next_drains_without_waiting() {
     let mut config = StateWatcherConfig::default();
     config.fallback_poll_interval = Duration::from_millis(20);
     let mut polling = StateWatcher::new(&daemon, None, None, config);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(matches!(polling.try_next(), Some(StateEvent::FallbackPoll)));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let event = loop {
+        if let Some(event) = polling.try_next() {
+            break event;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no poll was ever queued"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(matches!(event, StateEvent::FallbackPoll));
 }
 
 /// A watcher built after the mismatch is already known still hears of it:

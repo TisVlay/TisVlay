@@ -68,9 +68,14 @@ contents = [
     { src = "packaging/completions/tisvlay.zsh", dst = "/usr/share/zsh/site-functions/_tisvlay" },
     { src = "packaging/completions/tisvlay.fish", dst = "/usr/share/fish/vendor_completions.d/tisvlay.fish" },
     # The tray's translations, compiled by `just i18n-compile` (a package-*
-    # prerequisite): one catalog per language in the tree, and an empty
-    # directory while there is none.
-    { src = "target/share/locale", dst = "/usr/share/locale", type = "tree" },
+    # prerequisite): one entry per catalog, none while no language is in
+    # the tree, each of the form
+    #   { src = "target/share/locale/<lang>/LC_MESSAGES/tisvlay-tray.mo", dst = "/usr/share/locale/<lang>/LC_MESSAGES/tisvlay-tray.mo" },
+    # and i18n-compile fails on a catalog without one. Not a `tree` entry:
+    # nfpm gives each directory of a tree its source's mode with Go's
+    # directory bit set, which the Arch package records as is, so pacman
+    # warns that the permissions of /usr/share/locale differ. A file's
+    # parent directories get 0755.
 ]
 
 [package.metadata.nfpm.scripts]

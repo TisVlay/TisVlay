@@ -250,8 +250,9 @@ pub enum DeviceRequest {
 /// A connector match the world took from the store, for the daemon's
 /// desktop probe: the match a TV's record held when the TV was created
 /// from it, or what a reload's hand edit made of it (`None`: removed).
-/// The probe adopts it as its own standing match. Only what came from the
-/// store flows here, never a match the probe reported.
+/// `None` also says a client cleared the display connector of a TV that
+/// had no setting, which forgets the match. The probe adopts it as its
+/// own standing match. A match the probe reported never flows here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredMatch {
     pub tv: Uuid,

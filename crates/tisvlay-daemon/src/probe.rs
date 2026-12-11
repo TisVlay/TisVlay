@@ -347,8 +347,9 @@ impl Matcher {
     }
 
     /// The match the store holds for a TV: what an earlier run remembered,
-    /// or what a hand edit made of it (`None`: removed, so the TV is
-    /// matched afresh). It becomes the TV's standing match. The world
+    /// or what a hand edit made of it (`None`: removed, as it also is when
+    /// a client clears the display connector, so the TV is matched
+    /// afresh). It becomes the TV's standing match. The world
     /// hands over a match only for a TV with no setting, so one the probe
     /// still knows of is out of date, and its config sample is on the way.
     /// A removed match leaves a setting's alone.
@@ -659,7 +660,8 @@ impl Matcher {
 /// `stored` carries the matches the world takes from the store. The ones
 /// of the TVs the daemon started with are queued before this task is
 /// spawned, so they are in place before the first pass can match those TVs
-/// afresh, and a later one (a reload's) is taken ahead of the keys.
+/// afresh, and a later one (a reload's, or a client forgetting a match) is
+/// taken ahead of the keys.
 ///
 /// Watcher lifecycle rides the match table: a connector gains a watcher
 /// when some TV matches it and loses it when no TV holds it anymore.
@@ -700,7 +702,7 @@ pub(crate) async fn probe_task(
         matcher.remember(tv, connector);
     }
     let mut watchers: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
-    // TVs whose match a reload handed over since the last pass.
+    // TVs whose match the world handed over since the last pass.
     let mut adopted: Vec<Uuid> = Vec::new();
     let mut ticker = tokio::time::interval(displays.probe_period);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -766,8 +768,8 @@ pub(crate) async fn probe_task(
         // matches stand.
         if let Some(scanned) = scan(&displays.sysfs) {
             let mut changes = matcher.pass(&scanned);
-            // The world applied a reload's match itself, but a match the
-            // probe sent just before can land after it there. Saying where
+            // The world applied the match it handed over itself, but a match
+            // the probe sent just before can land after it there. Saying where
             // such a TV stands now leaves the two agreeing.
             for tv in adopted.drain(..) {
                 if !changes.iter().any(|(changed, _)| *changed == tv) {
@@ -1453,6 +1455,45 @@ mod tests {
         assert_eq!(matcher.pass(&tree.scan()), []);
         assert!(matcher.remembers(&a));
         assert_eq!(held(&matcher), [(a, HDMI_1), (b, HDMI_2)]);
+    }
+
+    /// A forgotten match is made again from the displays that are up: a
+    /// TV whose cable moved to another connector follows it, which a
+    /// standing match doesn't, and a twin whose displays are as they were
+    /// gets its own connector back, the other being held. Forgotten while
+    /// its display is off, a TV stays unmatched until one it can take is
+    /// up.
+    #[test]
+    fn a_forgotten_match_is_made_afresh() {
+        let (tree, mut matcher, a, b) = twins();
+        matcher.remember(a, None);
+        assert_eq!(matcher.connector(&a), None);
+        assert_eq!(matcher.pass(&tree.scan()), [(a, Some(HDMI_1.into()))]);
+        assert_eq!(held(&matcher), [(a, HDMI_1), (b, HDMI_2)]);
+        assert!(matcher.remembers(&a));
+
+        tree.disconnect(HDMI_1);
+        tree.connect(HDMI_3, &edid("GSM", TWIN, 0));
+        assert_eq!(
+            matcher.pass(&tree.scan()),
+            [],
+            "a moved cable isn't followed"
+        );
+        matcher.remember(a, None);
+        assert_eq!(matcher.pass(&tree.scan()), [(a, Some(HDMI_3.into()))]);
+        assert_eq!(held(&matcher), [(a, HDMI_3), (b, HDMI_2)]);
+
+        tree.disconnect(HDMI_3);
+        matcher.remember(a, None);
+        assert_eq!(matcher.pass(&tree.scan()), []);
+        assert_eq!(matcher.connector(&a), None);
+        let mut matcher = restarted(&matcher);
+        report(&mut matcher, a);
+        report(&mut matcher, b);
+        assert_eq!(matcher.pass(&tree.scan()), []);
+        assert_eq!(held(&matcher), [(b, HDMI_2)]);
+        tree.connect(HDMI_1, &edid("GSM", TWIN, 0));
+        assert_eq!(matcher.pass(&tree.scan()), [(a, Some(HDMI_1.into()))]);
     }
 
     /// The setting wins over the EDID and corrects a wrong first guess:

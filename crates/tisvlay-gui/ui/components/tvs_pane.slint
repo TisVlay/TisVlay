@@ -15,7 +15,7 @@ import { Icons } from "../globals/icons.slint";
 import { Automation } from "../globals/automation.slint";
 import { Nav } from "../globals/nav.slint";
 import { Profiles, ProfileKind } from "../globals/profiles.slint";
-import { DangerBtn, Chip, ConfirmDialog, SlideText, ContextualHelpButton, Focusable, Group, ListRow, InlineError, OptimisticSlider, CopyBtn, IconBtn, LineEditField, ThemedButton, ThemedSwitch, VendorTile } from "../widgets.slint";
+import { DangerBtn, Chip, ConfirmDialog, SlideText, ContextualHelpButton, Focusable, Group, ListRow, InlineError, OptimisticSlider, CopyBtn, IconBtn, LineEditField, ResetSlot, ThemedButton, ThemedSwitch, VendorTile } from "../widgets.slint";
 import { HelpScrollView, HelpTrigger } from "../globals/help.slint";
 import { Errors } from "../globals/errors.slint";
 import { PairingWizardPane } from "pairing_wizard.slint";
@@ -1308,6 +1308,10 @@ component TvDetail inherits Rectangle {
                 // shows both the setting and the match in effect: the
                 // automatic choice names the connector the daemon matched,
                 // and a set connector the daemon doesn't have says so.
+                // The reset glyph forgets both, the connector set and the
+                // match the daemon remembers, and the daemon matches again:
+                // until it has, the row reads plain Automatic and the glyph
+                // is gone.
                 Group {
                     title: @tr("DISPLAY");
                     init => { Daemon.refresh-displays(); }
@@ -1316,8 +1320,8 @@ component TvDetail inherits Rectangle {
                         id-prefix: root.id-prefix;
                         label: @tr("display connector" => "Connector");
                         key: "display-connector";
-                        help: @tr("The PC display connector this TV is cabled to; the TV follows that display blanking and waking. Automatic matches by the display's reported identity, which can't tell two TVs of the same make apart.");
-                        ThemedSelect {
+                        help: @tr("The PC display connector this TV is cabled to; the TV follows that display blanking and waking. Automatic matches by the display's reported identity, once, and keeps the match; that identity can't tell two TVs of the same make apart. Reset forgets the connector, set or matched, and matches again.");
+                        display-connector-select := ThemedSelect {
                             accessible-label: display-connector-row.label;
                             nav-row: display-connector-row.row-id;
                             accessible-id: root.id-prefix + "display-connector";
@@ -1333,6 +1337,20 @@ component TvDetail inherits Rectangle {
                                     : @tr("display connector" => "{} (not found)", root.tv.connector-name));
                             selected-index(i) => {
                                 Daemon.set-display-connector(root.tv.uuid, Daemon.display-names[i]);
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            ResetSlot {
+                                available: root.tv.display-connector != "" || root.tv.desktop-connector != "";
+                                nav-row: display-connector-row.row-id;
+                                reset-label: @tr("display connector" => "Forget the connector and match again");
+                                reset-id: root.id-prefix + "display-connector-reset";
+                                tip: @tr("display connector" => "Match again");
+                                reset => {
+                                    display-connector-select.focus();
+                                    Daemon.set-display-connector(root.tv.uuid, "");
+                                }
                             }
                         }
                     }

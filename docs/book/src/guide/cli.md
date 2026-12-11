@@ -28,7 +28,7 @@ Everything in the TisVlay app is also available from a terminal with the `tisvla
 ## Seeing what's going on
 
 - `tisvlay list` shows every TV and its current state (connection, power, input, …).
-- `tisvlay status` checks that the service is up and reports its release. With `--json` it prints an object whether or not the service answers (`alive` is `false` when it doesn't) and exits non-zero unless the service is up and compatible, so a health check can read either outcome. When `alive` is `false`, `reason` says why: `no-access` when you aren't allowed to use the service's socket (see [Access](../getting-started/installation.md#access)), `unreachable` when nothing answers there, and `no-token` when something answers but no service has announced itself under that `--site`.
+- `tisvlay status` checks that the service is up and reports its release. With `--json` it prints an object whether or not the service answers (`alive` is `false` when it doesn't) and exits non-zero unless the service is up, says its release and is compatible, so a health check can read either outcome. Whenever `release` is `null`, `reason` says why: `no-access` when you aren't allowed to use the service's socket (see [Access](../getting-started/installation.md#access)), `unreachable` when nothing answers there, and `no-token` when something answers but no service has announced itself under that `--site`, each with `alive` `false`, and `no-release` when the service is up but asking for its release failed.
 - `tisvlay watch` streams every state change (history first, then live). It's the go-to for scripting and for watching automation happen.
 
 ## Reading and changing a TV
@@ -43,7 +43,7 @@ tisvlay mute <id> --toggle    # flip mute, printing what was sent: on
 
 - A read prints what you'd type to set it (`on`/`off`, a number, an input or profile id), so its output can be fed straight back in. With `--json` it prints the bare JSON value.
 - On/off settings accept `on`/`off` (or `true`/`false`, `yes`/`no`, `1`/`0`) and take `--toggle`.
-- Settings that can be unset (the primary input, the display connector, the assigned profiles) take `--clear`. A TV with no assigned profile reads as the default profile's id; an unset primary input or display connector prints nothing.
+- Settings that can be unset (the primary input, the display connector, the assigned profiles) take `--clear`. A TV with no assigned profile reads as the default profile's id; an unset primary input or display connector prints nothing. Clearing the display connector also forgets the connector TisVlay matched the TV to by itself, so the TV is matched again.
 - Commands that change something print nothing when they succeed. A failure exits non-zero with the reason on stderr.
 - A reader that stops early, as in `tisvlay watch | head`, ends the command quietly with status 0.
 - `power` reads `on` only when the TV is connected and awake, so a TV switched off with its remote reads `off`, and `power --toggle` wakes it. A TV whose screen alone is off reads `on`, and `power on` leaves it so; `screen on` lights it.

@@ -68,7 +68,8 @@ pub enum Command {
     /// back in afterward for it to take effect.
     EnableAccess,
     /// Probe the daemon's liveliness token and report its release; fails
-    /// when the daemon is absent or runs a release this CLI can't talk to.
+    /// when the daemon is absent, doesn't say its release, or runs a release
+    /// this CLI can't talk to.
     Status,
     /// Apply hand edits of the state files: the daemon's, the session's
     /// and the tray's (what the GUI's Reload button does).
@@ -222,8 +223,9 @@ pub enum Command {
     ///
     /// The TV mirrors that connector's display blanking and waking
     /// (DPMS). Unset, the daemon matches the TV to a connector by the
-    /// display's reported identity (EDID), which can't tell two TVs of the
-    /// same make apart.
+    /// display's reported identity (EDID), once, and remembers the match;
+    /// the EDID can't tell two TVs of the same make apart. `--clear` also
+    /// forgets that match, so the TV is matched afresh.
     DisplayConnector {
         /// The TV's UUID (`tisvlay list` shows it; tab-completes from the daemon).
         #[arg(value_name = "TV", add = tv_completions())]
@@ -231,7 +233,7 @@ pub enum Command {
         /// The connector, as `tisvlay displays` spells it (`pci-0000:01:00.0/HDMI-A-1`); leave it out to print the one set.
         #[arg(value_parser = NonEmptyStringValueParser::new())]
         connector: Option<String>,
-        /// Unset it, leaving the match to the daemon.
+        /// Unset it and forget the match the daemon remembers, so the daemon matches the TV afresh.
         #[arg(long, conflicts_with = "connector")]
         clear: bool,
     },

@@ -164,8 +164,9 @@ impl Reactor {
     }
 
     /// Attach the desktop probe's outlet: the connector match of each TV
-    /// created from a record that holds one, and what a reload makes of
-    /// one, flow to the probe, which adopts them as its standing matches.
+    /// created from a record that holds one, what a reload makes of one,
+    /// and a match a client had forgotten flow to the probe, which adopts
+    /// them as its standing matches.
     /// Attach it before [`seed`](Self::seed), so the boot's matches are
     /// queued before the probe starts. Without one the world keeps the
     /// matches it loaded and nothing ever changes them.

@@ -972,7 +972,9 @@ impl DaemonClient {
     /// [`Display::connector`] spells it (`pci-0000:01:00.0/HDMI-A-1`), or
     /// clear it with `None`. Set, the TV mirrors that connector's DPMS
     /// state whatever the displays' EDIDs say; cleared, the daemon
-    /// matches by EDID. One no connector has now is accepted and matches
+    /// matches by EDID. Clearing also forgets the match the daemon
+    /// remembers for a TV with no setting, so the TV is matched afresh
+    /// and [`TvInfo::desktop`] names no connector until it is. One no connector has now is accepted and matches
     /// nothing until one does. Rpc, refused with
     /// [`ErrorCode::TvNotFound`], or [`ErrorCode::InvalidField`] for a
     /// value that can't spell a connector.

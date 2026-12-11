@@ -26,7 +26,7 @@ import { Icons } from "../globals/icons.slint";
 import { Automation } from "../globals/automation.slint";
 import { Nav } from "../globals/nav.slint";
 import { Profiles, ProfileKind, ProfileFieldEntry, ProfileRow, ProfileTvRef } from "../globals/profiles.slint";
-import { ConfirmDialog, Chip, ContextualHelpButton, Focusable, IconBtn, LineEditField, LinkText, ListRow, NameInputDialog, ProfileTile, SlideText, ThemedSpinBox, ThemedSwitch } from "../widgets.slint";
+import { ConfirmDialog, Chip, ContextualHelpButton, Focusable, IconBtn, LineEditField, LinkText, ListRow, NameInputDialog, ProfileTile, ResetSlot, SlideText, ThemedSpinBox, ThemedSwitch } from "../widgets.slint";
 import { Help, HelpScrollView, HelpTrigger } from "../globals/help.slint";
 
 // =============================================================================
@@ -650,23 +650,16 @@ component ProfileRowTrailing inherits HorizontalLayout {
     }
 
     // Reset glyph — the right-edge column, aligned under the header's
-    // reset-all. Interactive only for locally-set fields; a fixed 24 px
-    // box whether populated or not so the rhythm stays consistent.
-    Rectangle {
-        width: 24px;
-        height: 24px;
-        if root.entry.is-locally-set: IconBtn {
-            width: 100%;
-            height: 100%;
-            nav-row: root.nav-row;
-            source: Icons.reload;
-            accessible-label: @tr("Reset {} to default", root.entry.label);
-            accessible-id: "profiles-field-" + root.entry.field-name + "-reset";
-            tip: @tr("Reset field");
-            clicked => {
-                root.reset-requested();
-                Profiles.reset-field(root.entry.field-name);
-            }
+    // reset-all. Interactive only for locally-set fields.
+    ResetSlot {
+        available: root.entry.is-locally-set;
+        nav-row: root.nav-row;
+        reset-label: @tr("Reset {} to default", root.entry.label);
+        reset-id: "profiles-field-" + root.entry.field-name + "-reset";
+        tip: @tr("Reset field");
+        reset => {
+            root.reset-requested();
+            Profiles.reset-field(root.entry.field-name);
         }
     }
 }

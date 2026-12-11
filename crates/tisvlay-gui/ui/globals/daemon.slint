@@ -29,7 +29,8 @@ export global Daemon {
     callback set-system-profile(string, string);
     callback set-user-profile(string, string);
     callback set-primary-input(string, string);
-    /// Set a TV's display connector by name; "" clears it.
+    /// Set a TV's display connector by name; "" clears it and forgets
+    /// the match the daemon remembers, so the TV is matched again.
     callback set-display-connector(string, string);
     callback remove-tv(string);
 
