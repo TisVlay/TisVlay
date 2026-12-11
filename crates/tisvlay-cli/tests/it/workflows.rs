@@ -941,10 +941,43 @@ enum Asked {
     Remove(uuid::Uuid),
 }
 
-/// A stand-in daemon that takes a pair or re-pair call and never answers
-/// it, as the CLI sees a daemon whose reply was lost. It reports each
-/// call, acks a cancel when `holds_session` and refuses it as naming no
-/// session otherwise, and refuses a removal as naming no TV.
+/// How a [`SilentDaemon`] answers a cancel or a removal.
+#[derive(Debug, Clone, Copy)]
+enum Answer {
+    /// Acked: there was a session to cancel, or a TV to remove.
+    Ack,
+    /// Refused as naming no session, or no TV.
+    NotFound,
+    /// Refused for another reason: the daemon is shutting down.
+    Refused,
+}
+
+/// How a [`SilentDaemon`] answers the calls other than a pair.
+#[derive(Debug, Clone, Copy)]
+struct Answers {
+    /// Whether a re-pair is refused as naming no TV, rather than left
+    /// unanswered like a pair.
+    refuse_re_pair: bool,
+    cancel: Answer,
+    remove: Answer,
+}
+
+impl Answers {
+    /// A cancel answered `cancel`, a removal refused as naming no TV, and
+    /// a re-pair left unanswered.
+    fn cancel(cancel: Answer) -> Self {
+        Self {
+            refuse_re_pair: false,
+            cancel,
+            remove: Answer::NotFound,
+        }
+    }
+}
+
+/// A stand-in daemon that takes a pair call, and a re-pair unless told to
+/// refuse it, and never answers it, as the CLI sees a daemon whose reply
+/// was lost. It reports each call before answering it, and answers a
+/// cancel and a removal as its [`Answers`] say.
 struct SilentDaemon {
     directory: tempfile::TempDir,
     /// Held open: the queryables go with the session.
@@ -952,8 +985,15 @@ struct SilentDaemon {
     asked: tokio::sync::mpsc::UnboundedReceiver<Asked>,
 }
 
+/// What a command run against a [`SilentDaemon`] left: the calls the
+/// daemon was asked, and the command's stderr.
+struct Failed {
+    asked: Vec<Asked>,
+    stderr: String,
+}
+
 impl SilentDaemon {
-    async fn start(holds_session: bool) -> Self {
+    async fn start(answers: Answers) -> Self {
         use tisvlay_protocol::endpoint::tv;
         use tisvlay_protocol::error::WireError;
 
@@ -990,24 +1030,39 @@ impl SilentDaemon {
                                 let _ = calls.send(Asked::Pair(request.id));
                             }
                             Some(((), manager::Incoming::CancelPair(tv, responder))) => {
-                                if holds_session {
-                                    responder.ok(&rpc::Ack {}).await;
-                                } else {
-                                    responder.err(&WireError::pairing_not_found(tv.id)).await;
-                                }
                                 let _ = calls.send(Asked::Cancel(tv.id));
+                                match answers.cancel {
+                                    Answer::Ack => responder.ok(&rpc::Ack {}).await,
+                                    Answer::NotFound => {
+                                        responder.err(&WireError::pairing_not_found(tv.id)).await;
+                                    }
+                                    Answer::Refused => {
+                                        responder.err(&WireError::daemon_shutting_down()).await;
+                                    }
+                                }
                             }
                             _ => {}
                         }
                     }
                     Ok(query) = tv_calls.recv_async() => {
                         match tv::Incoming::receive("test", query).await {
-                            Some((id, tv::Incoming::RePair((), _responder))) => {
+                            Some((id, tv::Incoming::RePair((), responder))) => {
                                 let _ = calls.send(Asked::RePair(id));
+                                if answers.refuse_re_pair {
+                                    responder.err(&WireError::tv_not_found(id)).await;
+                                }
                             }
                             Some((id, tv::Incoming::Remove((), responder))) => {
-                                responder.err(&WireError::tv_not_found(id)).await;
                                 let _ = calls.send(Asked::Remove(id));
+                                match answers.remove {
+                                    Answer::Ack => responder.ok(&rpc::Ack {}).await,
+                                    Answer::NotFound => {
+                                        responder.err(&WireError::tv_not_found(id)).await;
+                                    }
+                                    Answer::Refused => {
+                                        responder.err(&WireError::daemon_shutting_down()).await;
+                                    }
+                                }
                             }
                             _ => {}
                         }
@@ -1024,8 +1079,9 @@ impl SilentDaemon {
     }
 
     /// Run a command against this daemon to its end, which must be a
-    /// failure, and return everything the daemon was asked meanwhile.
-    async fn fails(&mut self, args: &[&str]) -> Vec<Asked> {
+    /// failure that prints no TV, and return everything the daemon was
+    /// asked meanwhile, with the command's stderr.
+    async fn fails(&mut self, args: &[&str]) -> Failed {
         let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"))
             .env_remove("COMPLETE")
             .env("TOKIO_WORKER_THREADS", "2")
@@ -1047,15 +1103,24 @@ impl SilentDaemon {
         while let Ok(call) = self.asked.try_recv() {
             asked.push(call);
         }
-        asked
+        Failed {
+            asked,
+            stderr: String::from_utf8(output.stderr).unwrap(),
+        }
     }
-}
 
-/// The id the first call, a pair, named for its TV.
-fn paired_as(asked: &[Asked]) -> Option<uuid::Uuid> {
-    match asked.first() {
-        Some(Asked::Pair(id)) => *id,
-        _ => None,
+    /// Run `pair` against this daemon to its failure, checking that it
+    /// paired first, naming the TV's id itself.
+    async fn pair_fails(&mut self) -> (uuid::Uuid, Failed) {
+        let failed = self
+            .fails(&["pair", "Den", "--vendor", "mock", "--params", "{}"])
+            .await;
+        let id = match failed.asked.first() {
+            Some(Asked::Pair(id)) => *id,
+            _ => None,
+        };
+        let id = id.expect("the command pairs first, naming the TV's id itself");
+        (id, failed)
     }
 }
 
@@ -1064,37 +1129,130 @@ fn paired_as(asked: &[Asked]) -> Option<uuid::Uuid> {
 /// command that has exited.
 #[tokio::test(flavor = "multi_thread")]
 async fn pair_with_no_answer_cancels_the_pairing_it_may_have_started() {
-    let mut daemon = SilentDaemon::start(true).await;
-    let asked = daemon
-        .fails(&["pair", "Den", "--vendor", "mock", "--params", "{}"])
-        .await;
-    let id = paired_as(&asked).expect("the command pairs first, naming the TV's id itself");
-    assert_eq!(asked[1..], [Asked::Cancel(id)], "{asked:?}");
+    let mut daemon = SilentDaemon::start(Answers::cancel(Answer::Ack)).await;
+    let (id, failed) = daemon.pair_fails().await;
+    assert_eq!(failed.asked[1..], [Asked::Cancel(id)], "{:?}", failed.asked);
+    assert!(
+        failed
+            .stderr
+            .contains("cancelled the pairing the daemon started"),
+        "{}",
+        failed.stderr
+    );
 }
 
 /// With no session left to cancel, the pairing may have got as far as its
 /// TV, so the command asks for that to be removed.
 #[tokio::test(flavor = "multi_thread")]
 async fn pair_with_no_answer_removes_the_tv_it_may_have_enrolled() {
-    let mut daemon = SilentDaemon::start(false).await;
-    let asked = daemon
-        .fails(&["pair", "Den", "--vendor", "mock", "--params", "{}"])
-        .await;
-    let id = paired_as(&asked).expect("the command pairs first, naming the TV's id itself");
+    let mut daemon = SilentDaemon::start(Answers::cancel(Answer::NotFound)).await;
+    let (id, failed) = daemon.pair_fails().await;
     assert_eq!(
-        asked[1..],
+        failed.asked[1..],
         [Asked::Cancel(id), Asked::Remove(id)],
-        "{asked:?}"
+        "{:?}",
+        failed.asked
+    );
+    assert!(
+        !failed.stderr.contains("removed the TV"),
+        "a removal that found no TV removed nothing: {}",
+        failed.stderr
+    );
+}
+
+/// When the pairing did get as far as its TV, the command removes it and
+/// says so, and still fails: it reported no pairing.
+#[tokio::test(flavor = "multi_thread")]
+async fn pair_with_no_answer_says_it_removed_the_tv_the_pairing_enrolled() {
+    let mut daemon = SilentDaemon::start(Answers {
+        remove: Answer::Ack,
+        ..Answers::cancel(Answer::NotFound)
+    })
+    .await;
+    let (id, failed) = daemon.pair_fails().await;
+    assert_eq!(
+        failed.asked[1..],
+        [Asked::Cancel(id), Asked::Remove(id)],
+        "{:?}",
+        failed.asked
+    );
+    assert!(
+        failed
+            .stderr
+            .contains("removed the TV the pairing enrolled"),
+        "{}",
+        failed.stderr
+    );
+}
+
+/// A removal the daemon refuses is reported with its reason, since the
+/// TV the pairing may have enrolled may still be there.
+#[tokio::test(flavor = "multi_thread")]
+async fn pair_with_no_answer_reports_a_removal_the_daemon_refused() {
+    let mut daemon = SilentDaemon::start(Answers {
+        remove: Answer::Refused,
+        ..Answers::cancel(Answer::NotFound)
+    })
+    .await;
+    let (id, failed) = daemon.pair_fails().await;
+    assert_eq!(
+        failed.asked[1..],
+        [Asked::Cancel(id), Asked::Remove(id)],
+        "{:?}",
+        failed.asked
+    );
+    assert!(
+        failed
+            .stderr
+            .contains("couldn't remove what the pairing may have enrolled"),
+        "{}",
+        failed.stderr
+    );
+}
+
+/// A cancel the daemon refuses for another reason than holding no session
+/// is reported, and doesn't read as there being none: the command asks
+/// for no removal of a TV a session may still be pairing.
+#[tokio::test(flavor = "multi_thread")]
+async fn pair_with_no_answer_reports_a_cancel_the_daemon_refused() {
+    let mut daemon = SilentDaemon::start(Answers::cancel(Answer::Refused)).await;
+    let (id, failed) = daemon.pair_fails().await;
+    assert_eq!(failed.asked[1..], [Asked::Cancel(id)], "{:?}", failed.asked);
+    assert!(
+        failed
+            .stderr
+            .contains("couldn't cancel the pairing the daemon may have started"),
+        "{}",
+        failed.stderr
     );
 }
 
 /// A `repair` with no answer cancels too, and never removes the TV.
 #[tokio::test(flavor = "multi_thread")]
 async fn repair_with_no_answer_cancels_and_keeps_the_tv() {
-    let mut daemon = SilentDaemon::start(false).await;
+    let mut daemon = SilentDaemon::start(Answers::cancel(Answer::NotFound)).await;
     let tv = uuid::Uuid::new_v4();
-    let asked = daemon.fails(&["repair", &tv.to_string()]).await;
-    assert_eq!(asked, [Asked::RePair(tv), Asked::Cancel(tv)]);
+    let failed = daemon.fails(&["repair", &tv.to_string()]).await;
+    assert_eq!(failed.asked, [Asked::RePair(tv), Asked::Cancel(tv)]);
+}
+
+/// A `repair` the daemon refuses started nothing, so the command fails
+/// with the refusal and cancels nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn repair_refused_cancels_nothing() {
+    let mut daemon = SilentDaemon::start(Answers {
+        refuse_re_pair: true,
+        ..Answers::cancel(Answer::Ack)
+    })
+    .await;
+    let tv = uuid::Uuid::new_v4();
+    let failed = daemon.fails(&["repair", &tv.to_string()]).await;
+    assert_eq!(failed.asked, [Asked::RePair(tv)]);
+    assert!(
+        !failed.stderr.contains("cancel"),
+        "nothing is cancelled: {}",
+        failed.stderr
+    );
 }
 
 /// `status` answers for a daemon that is down: `--json` prints its object

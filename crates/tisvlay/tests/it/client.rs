@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::json;
 use tisvlay::{DaemonClient, SessionClient, StateEvent, StateWatcher, StateWatcherConfig};
 use tisvlay_mock::new_test_parts;
+use tisvlay_protocol::error::WireError;
 
 use crate::fake::{FakeService, Family};
 
@@ -1343,4 +1344,186 @@ async fn a_re_pair_call_with_no_answer_ends_the_pairing_it_started() {
             .any(|info| info.uuid == tv),
         "the TV is kept"
     );
+}
+
+/// What a [`SilentDaemon`] was asked.
+#[derive(Debug, PartialEq, Eq)]
+enum Asked {
+    /// A pair call, with the id it named for its TV.
+    Pair(Option<uuid::Uuid>),
+    Cancel(uuid::Uuid),
+    Remove(uuid::Uuid),
+}
+
+/// How a [`SilentDaemon`] refuses a cancel or a removal.
+#[derive(Debug, Clone, Copy)]
+enum Refusal {
+    /// As naming no session, or no TV.
+    NotFound,
+    /// For another reason: the daemon is shutting down.
+    ShuttingDown,
+}
+
+impl Refusal {
+    /// The refusal, given the one that names nothing.
+    fn or(self, not_found: WireError) -> WireError {
+        match self {
+            Self::NotFound => not_found,
+            Self::ShuttingDown => WireError::daemon_shutting_down(),
+        }
+    }
+}
+
+/// A stand-in daemon that takes a pair call and never answers it, as the
+/// client sees a daemon whose reply was lost, and refuses a cancel and a
+/// removal as told. It reports each call before answering it.
+struct SilentDaemon {
+    _dir: tempfile::TempDir,
+    /// Held open: the queryables and the token go with the session.
+    _session: zenoh::Session,
+    _token: zenoh::liveliness::LivelinessToken,
+    asked: tokio::sync::mpsc::UnboundedReceiver<Asked>,
+    client: DaemonClient,
+}
+
+impl SilentDaemon {
+    async fn start(cancel: Refusal, remove: Refusal) -> Self {
+        use tisvlay_protocol::endpoint::{manager, tv};
+
+        let dir = tisvlay_test::socket_tempdir();
+        let socket = dir.path().join("sys.sock");
+        let session = zenoh::open(tisvlay_protocol::bootstrap::peer_config(&socket).unwrap())
+            .await
+            .unwrap();
+        let manager_calls = session
+            .declare_queryable(manager::Incoming::wild(crate::fake::SITE))
+            .await
+            .unwrap();
+        let tv_calls = session
+            .declare_queryable(tv::Incoming::wild(crate::fake::SITE))
+            .await
+            .unwrap();
+        let token = session
+            .liveliness()
+            .declare_token(tisvlay_protocol::keys::daemon_alive(crate::fake::SITE))
+            .await
+            .unwrap();
+        let (calls, asked) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    Ok(query) = manager_calls.recv_async() => {
+                        match manager::Incoming::receive(crate::fake::SITE, query).await {
+                            Some(((), manager::Incoming::Info((), responder))) => {
+                                let info = tisvlay_protocol::rpc::ServiceInfo {
+                                    version: tisvlay_protocol::VERSION.into(),
+                                    state_path: String::new(),
+                                    sleep: None,
+                                    keys: Vec::new(),
+                                };
+                                responder.ok(&info).await;
+                            }
+                            // Dropped unanswered: the call ends with no reply.
+                            Some(((), manager::Incoming::Pair(request, _responder))) => {
+                                let _ = calls.send(Asked::Pair(request.id));
+                            }
+                            Some(((), manager::Incoming::CancelPair(tv, responder))) => {
+                                let _ = calls.send(Asked::Cancel(tv.id));
+                                responder
+                                    .err(&cancel.or(WireError::pairing_not_found(tv.id)))
+                                    .await;
+                            }
+                            _ => {}
+                        }
+                    }
+                    Ok(query) = tv_calls.recv_async() => {
+                        if let Some((id, tv::Incoming::Remove((), responder))) =
+                            tv::Incoming::receive(crate::fake::SITE, query).await
+                        {
+                            let _ = calls.send(Asked::Remove(id));
+                            responder.err(&remove.or(WireError::tv_not_found(id))).await;
+                        }
+                    }
+                    else => return,
+                }
+            }
+        });
+        let client = DaemonClient::connect(&socket, crate::fake::SITE)
+            .await
+            .unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client.is_available() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the stand-in never became available"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Self {
+            _dir: dir,
+            _session: session,
+            _token: token,
+            asked,
+            client,
+        }
+    }
+
+    /// Make a pair call, which must fail as a timeout, the call's own
+    /// error whatever the cleanup after it met. Returns the id it named
+    /// for its TV, and every call made after the pair.
+    async fn pair_times_out(&mut self) -> (uuid::Uuid, Vec<Asked>) {
+        let error = self
+            .client
+            .pair_tv("Den", "mock", config(json!({})), true)
+            .await
+            .expect_err("the pair call is never answered");
+        assert!(
+            matches!(
+                error,
+                tisvlay::Error::Timeout {
+                    service: tisvlay::Service::Daemon
+                }
+            ),
+            "{error:?}"
+        );
+        let mut asked = Vec::new();
+        while let Ok(call) = self.asked.try_recv() {
+            asked.push(call);
+        }
+        let id = match asked.first() {
+            Some(Asked::Pair(id)) => *id,
+            _ => None,
+        };
+        let id = id.expect("the client pairs first, naming the TV's id itself");
+        (id, asked.split_off(1))
+    }
+}
+
+/// A pair call with no answer whose pairing left nothing behind, no
+/// session to cancel and no TV to remove, asks for both and still fails
+/// as the timeout it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pair_call_with_no_answer_and_nothing_left_behind_fails_as_a_timeout() {
+    let mut daemon = SilentDaemon::start(Refusal::NotFound, Refusal::NotFound).await;
+    let (id, after) = daemon.pair_times_out().await;
+    assert_eq!(after, [Asked::Cancel(id), Asked::Remove(id)]);
+}
+
+/// A removal the daemon refuses leaves the call failing as the timeout it
+/// was, not as the removal's refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pair_call_with_no_answer_whose_removal_is_refused_fails_as_a_timeout() {
+    let mut daemon = SilentDaemon::start(Refusal::NotFound, Refusal::ShuttingDown).await;
+    let (id, after) = daemon.pair_times_out().await;
+    assert_eq!(after, [Asked::Cancel(id), Asked::Remove(id)]);
+}
+
+/// A cancel the daemon refuses for another reason than holding no session
+/// doesn't read as there being none: the client asks for no removal of a
+/// TV a session may still be pairing, and fails as the timeout it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pair_call_with_no_answer_whose_cancel_is_refused_removes_nothing() {
+    let mut daemon = SilentDaemon::start(Refusal::ShuttingDown, Refusal::NotFound).await;
+    let (id, after) = daemon.pair_times_out().await;
+    assert_eq!(after, [Asked::Cancel(id)]);
 }
