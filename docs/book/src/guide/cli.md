@@ -28,7 +28,7 @@ Everything in the TisVlay app is also available from a terminal with the `tisvla
 ## Seeing what's going on
 
 - `tisvlay list` shows every TV and its current state (connection, power, input, …).
-- `tisvlay status` checks that the service is up and reports its release. With `--json` it prints an object whether or not the service answers (`alive` is `false` when it doesn't) and exits non-zero unless the service is up and compatible, so a health check can read either outcome. When `alive` is `false`, `reason` says why: `no-access` when you aren't allowed to use the service's socket (see [Access](../getting-started/installation.md#access)), `unreachable` when nothing answers there, and `no-token` when something answers but no service has announced itself under that `--site`.
+- `tisvlay status` checks that the service is up and reports its release. With `--json` it prints an object whether or not the service answers (`alive` is `false` when it doesn't) and exits non-zero unless the service is up, says its release and is compatible, so a health check can read either outcome. Whenever `release` is `null`, `reason` says why: `no-access` when you aren't allowed to use the service's socket (see [Access](../getting-started/installation.md#access)), `unreachable` when nothing answers there, and `no-token` when something answers but no service has announced itself under that `--site`, each with `alive` `false`, and `no-release` when the service is up but asking for its release failed.
 - `tisvlay watch` streams every state change (history first, then live). It's the go-to for scripting and for watching automation happen.
 
 ## Reading and changing a TV

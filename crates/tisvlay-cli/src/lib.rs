@@ -68,7 +68,8 @@ pub enum Command {
     /// back in afterward for it to take effect.
     EnableAccess,
     /// Probe the daemon's liveliness token and report its release; fails
-    /// when the daemon is absent or runs a release this CLI can't talk to.
+    /// when the daemon is absent, doesn't say its release, or runs a release
+    /// this CLI can't talk to.
     Status,
     /// Apply hand edits of the state files: the daemon's, the session's
     /// and the tray's (what the GUI's Reload button does).

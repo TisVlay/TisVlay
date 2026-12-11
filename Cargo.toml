@@ -58,8 +58,11 @@ repository = "https://github.com/TisVlay/TisVlay"
 publish = false
 
 [workspace.dependencies]
-# Async runtime
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
+# Async runtime. The floor is the first release that caps an interval's
+# period: the SDK's fallback poll hands its configured interval straight
+# to `tokio::time::interval`, and an uncapped one too long to add to the
+# clock panics the poll task at its first tick.
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
 
 # WebSocket
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
