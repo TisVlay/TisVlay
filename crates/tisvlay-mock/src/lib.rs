@@ -80,9 +80,10 @@ pub const VENDOR_NAME: &str = "Mock (testing)";
 /// there's no way to accidentally drive test hooks from production.
 pub fn new_test_parts() -> (MockConnector, MockDiscovery, MockHandle) {
     let state = Arc::new(Mutex::new(MockState::new()));
-    let connector = MockConnector::from_state(Arc::clone(&state));
+    let (held, answerer) = tokio::sync::watch::channel(());
+    let connector = MockConnector::from_state(Arc::clone(&state), answerer);
     let discovery = MockDiscovery::new(Arc::clone(&state));
-    let handle = MockHandle::new(state);
+    let handle = MockHandle::new(state, held);
     (connector, discovery, handle)
 }
 
@@ -93,10 +94,11 @@ pub fn new_test_parts() -> (MockConnector, MockDiscovery, MockHandle) {
 /// handle, so production code cannot drive test hooks. Discovery
 /// always returns an empty list; users who want to use the mock
 /// backend in a real deployment add TVs via their config file and
-/// rely on the pairing shorthand.
+/// rely on the pairing shorthand. With no handle there is nobody to
+/// answer a `manual` pairing prompt, so one ends at once as timed out.
 pub fn new_production_parts() -> (MockConnector, MockDiscovery) {
     let state = Arc::new(Mutex::new(MockState::new()));
-    let connector = MockConnector::from_state(Arc::clone(&state));
+    let connector = MockConnector::from_state(Arc::clone(&state), connector::no_answerer());
     let discovery = MockDiscovery::new(state);
     (connector, discovery)
 }

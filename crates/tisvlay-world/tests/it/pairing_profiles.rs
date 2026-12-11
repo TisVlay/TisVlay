@@ -323,14 +323,93 @@ async fn re_pair_timeout_fails_and_keeps_the_tv() {
     assert_eq!(seen.iter().find_map(|e| reply_err_code(e, 52)), None);
 }
 
+/// The daemon puts no deadline on a pairing: a prompt nobody answers stays
+/// up until the backend ends the attempt itself, and the session ends with
+/// it. The mock's unanswered prompt lasts as long as its handle is held.
+#[tokio::test]
+async fn pair_ends_when_the_backend_ends_an_unanswered_prompt() {
+    let (mut effects, client, handle) = spawn_reactor();
+    let id = Uuid::new_v4();
+    let progress_key = format!("tisvlay/test/pairing/{id}/progress");
+
+    client.command(Command::Pair {
+        id,
+        attempt: Uuid::new_v4(),
+        name: "Unanswered".into(),
+        vendor: "mock".into(),
+        config: pairing_config("mock://pair-unanswered", "manual"),
+        managed: true,
+        reply: Some(Reply::new(60)),
+    });
+    collect_until(&mut effects, |e| {
+        progress_on(e, &progress_key, "awaiting_tv").is_some()
+    })
+    .await;
+
+    // The session is live and waiting: a second pair for the TV is refused.
+    client.command(Command::Pair {
+        id,
+        attempt: Uuid::new_v4(),
+        name: "Unanswered".into(),
+        vendor: "mock".into(),
+        config: pairing_config("mock://pair-unanswered", "manual"),
+        managed: true,
+        reply: Some(Reply::new(61)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 61)).await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 61)),
+        Some(tisvlay_protocol::error::ErrorCode::PairingExists),
+        "the unanswered session still holds the TV's pairing"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|e| progress_on(e, &progress_key, "failed").is_some()),
+        "nothing on the daemon's side ends the wait"
+    );
+
+    drop(handle);
+    let seen = collect_until(&mut effects, |e| {
+        progress_on(e, &progress_key, "failed").is_some()
+    })
+    .await;
+    let failed = seen
+        .iter()
+        .find_map(|e| progress_on(e, &progress_key, "failed"))
+        .unwrap();
+    assert_eq!(failed["code"], "pairing.timeout");
+
+    // No session is left to cancel, and no TV was created.
+    client.command(Command::CancelPair {
+        id,
+        reply: Some(Reply::new(62)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 62)).await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 62)),
+        Some(tisvlay_protocol::error::ErrorCode::PairingNotFound)
+    );
+    client.command(Command::SetVolume {
+        id,
+        level: 1,
+        reply: Some(Reply::new(63)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 63)).await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 63)),
+        Some(tisvlay_protocol::error::ErrorCode::TvNotFound)
+    );
+}
+
 #[tokio::test]
 async fn cancel_pair_terminates_manual_session() {
     let (mut effects, client, _handle) = spawn_reactor();
     let id = Uuid::new_v4();
     let progress_key = format!("tisvlay/test/pairing/{id}/progress");
 
-    // "manual" mode waits indefinitely for an outcome — cancel is the only
-    // way out.
+    // "manual" mode has no outcome of its own: while the handle is held,
+    // a cancel is what ends it.
     client.command(Command::Pair {
         id,
         attempt: Uuid::new_v4(),

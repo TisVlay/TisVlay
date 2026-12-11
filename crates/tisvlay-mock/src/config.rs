@@ -69,7 +69,8 @@ pub struct MockVendorConfig {
     /// - `"manual"` (default): no outcome of its own. A session takes
     ///   the one a `MockHandle::simulate_user_*` call seeded before
     ///   `start_pairing()`; with none, it waits to be cancelled, or
-    ///   completes on a submitted input
+    ///   completes on a submitted input, and ends as timed out once no
+    ///   handle is held (at once where there never was one)
     /// - `"accept"`: auto-accept on `start_pairing()`
     /// - `"reject"`: auto-reject on `start_pairing()`
     /// - `"timeout"`: simulate a timeout on `start_pairing()`

@@ -54,7 +54,8 @@ pub(crate) enum PairingOutcome {
 pub enum PairingShorthand {
     /// No outcome of its own: a session takes the one a test seeded
     /// through the handle before it started, and with none waits to be
-    /// cancelled. (Default if the config key is absent.)
+    /// cancelled for as long as a handle is held, ending as timed out
+    /// when the last one drops. (Default if the config key is absent.)
     #[default]
     Manual,
     /// Auto-accept pairing when `start_pairing()` is called.
