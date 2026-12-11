@@ -202,9 +202,9 @@ async fn pair_reject_publishes_typed_failure_and_no_tv() {
     );
 }
 
-/// A pairing the vendor session ends as timed out fails with the timeout's
-/// own code and leaves no session and no TV behind, so the same TV pairs
-/// on the next try.
+/// The session ends when the backend ends the attempt: a pairing the vendor
+/// session ends as timed out fails with the timeout's own code and leaves
+/// no session and no TV behind, so the same TV pairs on the next try.
 #[tokio::test]
 async fn pair_timeout_publishes_typed_failure_and_leaves_nothing_behind() {
     let (mut effects, client, _handle) = spawn_reactor();
@@ -323,14 +323,18 @@ async fn re_pair_timeout_fails_and_keeps_the_tv() {
     assert_eq!(seen.iter().find_map(|e| reply_err_code(e, 52)), None);
 }
 
+/// The mock's "manual" mode, with no outcome seeded, keeps its prompt up
+/// until a client cancels, which is what the pairing wizard's waiting
+/// screen needs on a dev stack with no TV. The daemon puts no deadline on
+/// it: the session holds the TV's pairing until the cancel ends it.
 #[tokio::test]
 async fn cancel_pair_terminates_manual_session() {
-    let (mut effects, client, _handle) = spawn_reactor();
+    // A daemon holds no handle, so nothing seeds an outcome.
+    let (mut effects, client, handle) = spawn_reactor();
+    drop(handle);
     let id = Uuid::new_v4();
     let progress_key = format!("tisvlay/test/pairing/{id}/progress");
 
-    // "manual" mode waits indefinitely for an outcome — cancel is the only
-    // way out.
     client.command(Command::Pair {
         id,
         attempt: Uuid::new_v4(),
@@ -344,6 +348,29 @@ async fn cancel_pair_terminates_manual_session() {
         progress_on(e, &progress_key, "awaiting_tv").is_some()
     })
     .await;
+
+    // The session is live and waiting: a second pair for the TV is refused.
+    client.command(Command::Pair {
+        id,
+        attempt: Uuid::new_v4(),
+        name: "Cancelled".into(),
+        vendor: "mock".into(),
+        config: pairing_config("mock://pair3", "manual"),
+        managed: true,
+        reply: Some(Reply::new(15)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 15)).await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 15)),
+        Some(tisvlay_protocol::error::ErrorCode::PairingExists),
+        "the waiting session still holds the TV's pairing"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|e| progress_on(e, &progress_key, "failed").is_some()),
+        "nothing but a cancel ends the wait"
+    );
 
     client.command(Command::CancelPair {
         id,
