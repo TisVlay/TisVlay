@@ -498,6 +498,83 @@ async fn an_acked_cancel_fails_a_re_pair_the_tv_accepted_anyway() {
     );
 }
 
+/// A pairing whose TV was added another way while it ran, under the id the
+/// pairing named, hands what the TV gave it to no one: the TV that was
+/// added stays as it was, takes commands, and gets no second identity, and
+/// the session ends. The config arrives as the reactor delivers a vendor
+/// session's once its TV accepts.
+#[tokio::test]
+async fn a_pairing_whose_tv_was_added_meanwhile_enrolls_nothing() {
+    let (mut effects, client, _handle, logs) = spawn_reactor_capturing_logs();
+    let id = Uuid::new_v4();
+    let progress_key = format!("tisvlay/test/pairing/{id}/progress");
+    client.command(Command::Pair {
+        id,
+        attempt: Uuid::new_v4(),
+        name: "Paired".into(),
+        vendor: "mock".into(),
+        config: pairing_config("mock://pairing-outrun", "manual"),
+        managed: true,
+        reply: Some(Reply::new(70)),
+    });
+    collect_until(&mut effects, |e| {
+        progress_on(e, &progress_key, "awaiting_tv").is_some()
+    })
+    .await;
+    client.command(Command::AddTv {
+        record: Box::new(tv_record(
+            id,
+            "Added",
+            mock_config("mock://added-meanwhile"),
+        )),
+        reply: Some(Reply::new(71)),
+    });
+    let seen = collect_until(&mut effects, |e| link_connected(e, true)).await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 71)),
+        None,
+        "the add is taken while the pairing runs"
+    );
+
+    client.send(InEvent::PairingUpdate {
+        id,
+        update: tisvlay_world::PairingUpdate::ConfigReady(pairing_config(
+            "mock://pairing-outrun",
+            "manual",
+        )),
+    });
+    // Behind the config: its reply comes once the config has been handled.
+    client.command(Command::SetVolume {
+        id,
+        level: 1,
+        reply: Some(Reply::new(72)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 72)).await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 72)),
+        None,
+        "the added TV takes commands"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|e| is_publish_on(e, "/meta/identity").is_some_and(|p| p["name"] == "Paired")),
+        "no TV is enrolled from the pairing: {seen:#?}"
+    );
+    assert!(logs.contain("pairing outcome had no home, dropped"));
+
+    client.command(Command::CancelPair {
+        id,
+        reply: Some(Reply::new(73)),
+    });
+    let seen = collect_until(&mut effects, |e| reply_to(e, 73)).await;
+    assert_eq!(
+        seen.iter().find_map(|e| reply_err_code(e, 73)),
+        Some(tisvlay_protocol::error::ErrorCode::PairingNotFound),
+        "the session ended"
+    );
+}
+
 /// A connected TV whose pairing prompt waits for an answer, for a re-pair.
 async fn add_manually_paired_tv(
     effects: &mut tokio::sync::mpsc::UnboundedReceiver<WireEffect>,
