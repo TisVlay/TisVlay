@@ -761,12 +761,24 @@ pub(super) fn apply_pairing_updates(
             }
             PairingUpdate::ConfigReady(config) => {
                 if let Ok(session) = pairing.refs.get(entity) {
-                    match (&session.enroll, tv_index.get(id)) {
+                    match (session.cancel_requested, &session.enroll, tv_index.get(id)) {
+                        // A cancel was acked while the vendor session was
+                        // past stopping, and still holds: nothing is
+                        // enrolled or refreshed from what it handed over.
+                        (true, _, _) => publish_pairing_progress(
+                            &mut outbox,
+                            &site,
+                            id,
+                            &payload::PairingProgress::from_state(
+                                session.attempt,
+                                &PairingState::failed(tisvlay_core::PairingError::cancelled()),
+                            ),
+                        ),
                         // Fresh pairing: spawn the TV, terminal gated on
                         // its first dial. Not persisted (and no store
                         // write) until that dial verifies — a rollback
                         // must leave no trace.
-                        (Some(enroll), None) => {
+                        (false, Some(enroll), None) => {
                             let record = TvRecord {
                                 id: *id,
                                 name: enroll.name.clone(),
@@ -789,7 +801,7 @@ pub(super) fn apply_pairing_updates(
                         // flight on the old credentials. The terminal is
                         // likewise gated on the reconnect, but a failure
                         // keeps the (pre-existing) TV.
-                        (None, Some(tv_entity)) => {
+                        (false, None, Some(tv_entity)) => {
                             if let Ok(mut vendor) = writes.vendor.get_mut(tv_entity) {
                                 vendor.config = config.clone();
                             }
@@ -800,7 +812,7 @@ pub(super) fn apply_pairing_updates(
                             });
                             redial_on_new_config(&mut e);
                         }
-                        _ => tracing::warn!(%id, "pairing outcome had no home, dropped"),
+                        (false, ..) => tracing::warn!(%id, "pairing outcome had no home, dropped"),
                     }
                 }
                 commands.entity(entity).despawn();

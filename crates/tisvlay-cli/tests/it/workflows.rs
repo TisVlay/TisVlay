@@ -931,6 +931,172 @@ async fn ctrl_c_just_after_a_pairing_completed_still_prints_the_tv() {
     );
 }
 
+/// What a [`SilentDaemon`] was asked.
+#[derive(Debug, PartialEq, Eq)]
+enum Asked {
+    /// A pair call, with the id it named for its TV.
+    Pair(Option<uuid::Uuid>),
+    RePair(uuid::Uuid),
+    Cancel(uuid::Uuid),
+    Remove(uuid::Uuid),
+}
+
+/// A stand-in daemon that takes a pair or re-pair call and never answers
+/// it, as the CLI sees a daemon whose reply was lost. It reports each
+/// call, acks a cancel when `holds_session` and refuses it as naming no
+/// session otherwise, and refuses a removal as naming no TV.
+struct SilentDaemon {
+    directory: tempfile::TempDir,
+    /// Held open: the queryables go with the session.
+    _session: zenoh::Session,
+    asked: tokio::sync::mpsc::UnboundedReceiver<Asked>,
+}
+
+impl SilentDaemon {
+    async fn start(holds_session: bool) -> Self {
+        use tisvlay_protocol::endpoint::tv;
+        use tisvlay_protocol::error::WireError;
+
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        let session = zenoh::open(tisvlay_protocol::bootstrap::peer_config(&socket).unwrap())
+            .await
+            .unwrap();
+        let manager_calls = session
+            .declare_queryable(manager::Incoming::wild("test"))
+            .await
+            .unwrap();
+        let tv_calls = session
+            .declare_queryable(tv::Incoming::wild("test"))
+            .await
+            .unwrap();
+        let (calls, asked) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    Ok(query) = manager_calls.recv_async() => {
+                        match manager::Incoming::receive("test", query).await {
+                            Some(((), manager::Incoming::Info((), responder))) => {
+                                let info = rpc::ServiceInfo {
+                                    version: tisvlay_protocol::VERSION.into(),
+                                    state_path: String::new(),
+                                    sleep: None,
+                                    keys: Vec::new(),
+                                };
+                                responder.ok(&info).await;
+                            }
+                            // Dropped unanswered: the call ends with no reply.
+                            Some(((), manager::Incoming::Pair(request, _responder))) => {
+                                let _ = calls.send(Asked::Pair(request.id));
+                            }
+                            Some(((), manager::Incoming::CancelPair(tv, responder))) => {
+                                if holds_session {
+                                    responder.ok(&rpc::Ack {}).await;
+                                } else {
+                                    responder.err(&WireError::pairing_not_found(tv.id)).await;
+                                }
+                                let _ = calls.send(Asked::Cancel(tv.id));
+                            }
+                            _ => {}
+                        }
+                    }
+                    Ok(query) = tv_calls.recv_async() => {
+                        match tv::Incoming::receive("test", query).await {
+                            Some((id, tv::Incoming::RePair((), _responder))) => {
+                                let _ = calls.send(Asked::RePair(id));
+                            }
+                            Some((id, tv::Incoming::Remove((), responder))) => {
+                                responder.err(&WireError::tv_not_found(id)).await;
+                                let _ = calls.send(Asked::Remove(id));
+                            }
+                            _ => {}
+                        }
+                    }
+                    else => return,
+                }
+            }
+        });
+        Self {
+            directory,
+            _session: session,
+            asked,
+        }
+    }
+
+    /// Run a command against this daemon to its end, which must be a
+    /// failure, and return everything the daemon was asked meanwhile.
+    async fn fails(&mut self, args: &[&str]) -> Vec<Asked> {
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_tisvlay"))
+            .env_remove("COMPLETE")
+            .env("TOKIO_WORKER_THREADS", "2")
+            .arg("--socket")
+            .arg(self.directory.path().join("daemon.sock"))
+            .arg("--user-socket")
+            .arg(self.directory.path().join("session.sock"))
+            .args(["--site", "test"])
+            .args(args)
+            .kill_on_drop(true)
+            .output();
+        let output = tokio::time::timeout(Duration::from_secs(30), output)
+            .await
+            .expect("the command never gave up on its unanswered call")
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(output.stdout, b"", "no TV is printed");
+        let mut asked = Vec::new();
+        while let Ok(call) = self.asked.try_recv() {
+            asked.push(call);
+        }
+        asked
+    }
+}
+
+/// The id the first call, a pair, named for its TV.
+fn paired_as(asked: &[Asked]) -> Option<uuid::Uuid> {
+    match asked.first() {
+        Some(Asked::Pair(id)) => *id,
+        _ => None,
+    }
+}
+
+/// A `pair` whose call the daemon never answers fails, and cancels the
+/// session the daemon may hold for it, so no prompt is left up for a
+/// command that has exited.
+#[tokio::test(flavor = "multi_thread")]
+async fn pair_with_no_answer_cancels_the_pairing_it_may_have_started() {
+    let mut daemon = SilentDaemon::start(true).await;
+    let asked = daemon
+        .fails(&["pair", "Den", "--vendor", "mock", "--params", "{}"])
+        .await;
+    let id = paired_as(&asked).expect("the command pairs first, naming the TV's id itself");
+    assert_eq!(asked[1..], [Asked::Cancel(id)], "{asked:?}");
+}
+
+/// With no session left to cancel, the pairing may have got as far as its
+/// TV, so the command asks for that to be removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn pair_with_no_answer_removes_the_tv_it_may_have_enrolled() {
+    let mut daemon = SilentDaemon::start(false).await;
+    let asked = daemon
+        .fails(&["pair", "Den", "--vendor", "mock", "--params", "{}"])
+        .await;
+    let id = paired_as(&asked).expect("the command pairs first, naming the TV's id itself");
+    assert_eq!(
+        asked[1..],
+        [Asked::Cancel(id), Asked::Remove(id)],
+        "{asked:?}"
+    );
+}
+
+/// A `repair` with no answer cancels too, and never removes the TV.
+#[tokio::test(flavor = "multi_thread")]
+async fn repair_with_no_answer_cancels_and_keeps_the_tv() {
+    let mut daemon = SilentDaemon::start(false).await;
+    let tv = uuid::Uuid::new_v4();
+    let asked = daemon.fails(&["repair", &tv.to_string()]).await;
+    assert_eq!(asked, [Asked::RePair(tv), Asked::Cancel(tv)]);
+}
+
 /// `status` answers for a daemon that is down: `--json` prints its object
 /// with nothing on stderr, and the plain form says the daemon is
 /// unreachable. Both exit unsuccessfully.

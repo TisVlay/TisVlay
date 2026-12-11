@@ -566,6 +566,12 @@ impl DaemonClient {
     /// [`ErrorCode::InvalidField`] (a required field missing or blank,
     /// see [`Error::invalid_field`]), [`ErrorCode::BadRequest`],
     /// [`ErrorCode::UnknownVendor`] or [`ErrorCode::PairingExists`].
+    ///
+    /// A call that ends in [`Error::Timeout`] started no pairing the
+    /// caller could follow, so it fails the one the daemon may have
+    /// started anyway: its session is cancelled, and a TV it had already
+    /// enrolled is removed. That takes the daemon answering by then; one
+    /// that still doesn't is left as it is.
     pub async fn pair_tv(
         &self,
         name: &str,
@@ -573,22 +579,59 @@ impl DaemonClient {
         config: serde_json::Map<String, Value>,
         managed: bool,
     ) -> Result<PairStarted> {
+        // Minted here, so a pairing whose reply never came can be named.
+        let id = Uuid::new_v4();
         let request = rpc::AddTv {
-            id: None,
+            id: Some(id),
             name: name.into(),
             vendor: vendor.into(),
             managed,
             config,
         };
-        self.call::<manager::Pair>(&(), &request).await
+        let outcome = self.call::<manager::Pair>(&(), &request).await;
+        if matches!(outcome, Err(Error::Timeout { .. })) && !self.end_unanswered_pairing(id).await {
+            // No session holds the id: the pairing never started, or it
+            // went as far as its TV, which nobody was told of.
+            match self.remove_tv(id).await {
+                Ok(()) => debug!(%id, "removed the TV an unanswered pair call enrolled"),
+                Err(error) if error.rpc_code() == Some(ErrorCode::TvNotFound) => {}
+                Err(error) => {
+                    warn!(%id, %error, "couldn't remove what an unanswered pair call may have enrolled");
+                }
+            }
+        }
+        outcome
     }
 
     /// Start a re-pair; returns the attempt id its progress samples carry.
     /// Rpc, refused with [`ErrorCode::TvNotFound`] or
     /// [`ErrorCode::PairingExists`] (one is already running for the TV).
+    ///
+    /// A call that ends in [`Error::Timeout`] cancels the session the
+    /// daemon may have started anyway, as [`Self::pair_tv`] does; the TV
+    /// stays.
     pub async fn re_pair(&self, tv: Uuid) -> Result<Uuid> {
-        let started = self.call::<tv::RePair>(&tv, &()).await?;
-        Ok(started.attempt)
+        let outcome = self.call::<tv::RePair>(&tv, &()).await;
+        if matches!(outcome, Err(Error::Timeout { .. })) {
+            self.end_unanswered_pairing(tv).await;
+        }
+        Ok(outcome?.attempt)
+    }
+
+    /// Cancel the pairing session a call with no answer may have started
+    /// for `tv`. `false` when the daemon holds no session for it.
+    async fn end_unanswered_pairing(&self, tv: Uuid) -> bool {
+        match self.cancel_pair(tv).await {
+            Ok(()) => {
+                debug!(%tv, "cancelled the pairing an unanswered call started");
+                true
+            }
+            Err(error) if error.rpc_code() == Some(ErrorCode::PairingNotFound) => false,
+            Err(error) => {
+                warn!(%tv, %error, "couldn't cancel the pairing an unanswered call may have started");
+                true
+            }
+        }
     }
 
     /// Ask the daemon to cancel the pairing session running for `tv` (a

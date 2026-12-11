@@ -240,7 +240,10 @@ impl TvConnector for MockConnector {
                 None => {
                     // No outcome pre-seeded. Wait for a cancel command;
                     // tests that want manual control should set an outcome
-                    // before the pairing session starts.
+                    // before the pairing session starts. The wait has no
+                    // bound of the mock's own, which puts this mode outside
+                    // `start_pairing`'s contract: it is the seam for trying
+                    // a client's waiting screen and its cancel by hand.
                     tokio::select! {
                         cmd = command_rx.recv() => {
                             match cmd {
