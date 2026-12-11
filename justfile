@@ -283,12 +283,13 @@ i18n-update: i18n-extract
 
 # Where the compiled catalogs go: `share/locale` beside the build's
 # profile directories, which is where a binary under `target/` looks for
-# them (its prefix's `share/locale`), and what nfpm ships as
-# /usr/share/locale.
+# them (its prefix's `share/locale`), and where nfpm ships each catalog
+# from to /usr/share/locale.
 _locale_dir := "target/share/locale"
 
 # Starts from nothing each time, so a language that left the tree leaves
-# the directory too; a catalog that doesn't pass `msgfmt --check` fails it.
+# the directory too; a catalog that doesn't pass `msgfmt --check` fails it,
+# and so does one the packages' nfpm `contents` has no entry for.
 #
 # Compile the tray's .po files into the catalogs a dev tray and the packages read
 [group('check')]
@@ -299,9 +300,13 @@ i18n-compile:
     mkdir -p "{{ _locale_dir }}"
     for po in {{ tray_lang_dir }}/*/LC_MESSAGES/tisvlay-tray.po; do
         [ -f "$po" ] || continue
-        messages="{{ _locale_dir }}/$(basename "$(dirname "$(dirname "$po")")")/LC_MESSAGES"
+        lang=$(basename "$(dirname "$(dirname "$po")")")
+        messages="{{ _locale_dir }}/$lang/LC_MESSAGES"
         mkdir -p "$messages"
         msgfmt --check -o "$messages/tisvlay-tray.mo" "$po"
+        dst="/usr/share/locale/$lang/LC_MESSAGES/tisvlay-tray.mo"
+        grep -qF "dst = \"$dst\"" crates/tisvlay-cli/Cargo.toml \
+            || { echo "$po: add its catalog's entry for $dst to the nfpm contents in crates/tisvlay-cli/Cargo.toml" >&2; exit 1; }
     done
 
 # --- Documentation site (mdBook → Read the Docs) ------------------------
