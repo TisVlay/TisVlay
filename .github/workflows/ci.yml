@@ -115,7 +115,7 @@ jobs:
             desktop-file-utils
 
       - name: File checks
-        uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
+        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
         env:
           # zizmor's online audits (such as a pinned SHA that doesn't match
           # its version comment) read the GitHub API.
@@ -186,7 +186,7 @@ jobs:
       # i18n-check is skipped everywhere in CI: the templates come from the
       # dev shell's xgettext, and the runner's can't read Rust.
       - name: Lint
-        uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
+        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
         with:
           extra-args: >-
             --all-files
@@ -305,7 +305,7 @@ jobs:
             libfontconfig1-dev
 
       - name: Setup
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: |
             cargo-hack
@@ -341,7 +341,7 @@ jobs:
         run: rustup show
 
       - name: Setup
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: |
             lychee@0.24.2
@@ -398,7 +398,7 @@ jobs:
         run: rustup show
 
       - name: Setup
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: |
             cargo-about@0.9.1
