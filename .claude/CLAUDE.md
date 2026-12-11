@@ -16,7 +16,7 @@ Architecture (since v0.3.0): a **bevy_ecs world** holds all daemon state machine
 ## What's Next
 
 - **Cutting a release:** [packaging/README.md](../packaging/README.md) § Release checklist. The bump runs locally (`just release-bump` on a branch, merged as `chore(release): X.Y.Z`), then a `v*` tag builds the signed packages, and approving `publish-crates` publishes the three `publish = true` crates (core, protocol and the `tisvlay` SDK) through crates.io trusted publishing. The release-PR workflow runs only when started by hand: its PRs wouldn't trigger CI without a GitHub App token.
-- **Follow-ups:** docs/ideas/switchover-followups.md (IPC performance harness), docs/ideas/automation-followups.md (an in-place wake nothing answers, the notification's longer blips), docs/ideas/screencast-detection-coverage.md (no desktop-agnostic signal exists; options for GNOME and others).
+- **Follow-ups:** docs/ideas/switchover-followups.md (IPC performance harness), docs/ideas/automation-followups.md (an in-place wake nothing answers, the notification's longer blips), docs/ideas/screencast-detection-coverage.md (no desktop-agnostic signal exists; options for GNOME and others), docs/ideas/connector-followups.md (the two-TV hardware check owed, a wrong first guess kept, a moved cable), docs/ideas/translation-followups.md (the window's installed catalogs, `i18n-check` in CI).
 
 ## Current Project Structure
 
@@ -51,7 +51,8 @@ tisvlay/
 │   ├── tisvlay-daemon/            # System daemon lib: world + zenoh bridge,
 │   │   └── src/                  # store (TOML persistence), seed config, discovery,
 │   │                             # per-connector dpms watchers, logind, netlink, arp,
-│   │                             # probe (EDID matcher driving the watcher set)
+│   │                             # probe (matches TVs to connectors by EDID or a TV's
+│   │                             # `display_connector` setting, driving the watcher set)
 │   ├── tisvlay-session/           # Per-user session service: gateway (client link to
 │   │                             # system socket + router owning user/**), user profiles,
 │   │                             # logind lock/unlock, wayland and Mutter idle
@@ -78,9 +79,13 @@ tisvlay/
 │                                 # workflows, dependabot.yml
 ├── packaging/
 │   ├── nix/                      # package.nix, module.nix (services.tisvlay), test.nix (VM);
-│   │                             # the root default.nix is a flake-compat shim over flake.nix
-│   ├── systemd/                  # tisvlay-daemon.service (system), session/tray/greeter
-│   │                             # (user units), org.tisvlay.Gui.service (GUI activation)
+│   │                             # the root default.nix is a flake-compat shim over flake.nix;
+│   │                             # pulse8-cec.nix (the USB adapter's driver, patched),
+│   │                             # shots-tray.nix (the guide's tray pictures), slint-runtime.nix,
+│   │                             # the pinned slint-viewer and cargo-about
+│   ├── systemd/                  # tisvlay-daemon.service and tisvlay-wakeup.service (system),
+│   │                             # session/tray/greeter and greeter-gdm (user units),
+│   │                             # org.tisvlay.Gui.service (GUI activation)
 │   ├── freedesktop/              # org.tisvlay.Gui.desktop
 │   ├── licensing/                # cargo-about config + NOTICE, deny.toml
 │   ├── completions/, polkit/,    # shell completions (generated), the sleep rule, the TV remote's
@@ -101,6 +106,7 @@ tisvlay/
 │   ├── research/                 # dated surveys (IR); not maintained, re-check before use
 │   ├── firewall.md, testing.md, diagnostics.md, discovery.md,
 │   │   licensing.md, i18n.md
+│   ├── gui/, screenshots/        # the window's theme, key navigation and help; the README's pictures
 │   └── kde/, configs/            # KDE notes; example seed and tray configs
 └── .claude/CLAUDE.md             # This file
 ```
@@ -125,6 +131,7 @@ tisvlay/
 | Netlink | `rtnetlink`, `netlink-packet-route`, `netlink-packet-core` |
 | HDMI-CEC | `linux-cec` (LGPL; crates.io) |
 | EDID | `edidkit` |
+| Translation | `gettext-rs` (`gettext-system`: glibc's own gettext) |
 
 ## Known Quirks
 
@@ -169,7 +176,7 @@ Deployment model:
 
 ### Running the Stack (dev)
 
-The contributing guide's Setup has the basic `*-start` recipes, `just cli` and `just stop-all`. Beyond those, the dev-run targets share socket and site knobs (the justfile's dev section): `DPMS_CONNECTOR=…`, `EPHEMERAL=true` and `SSDP_PORT=…` for the daemon, `GUI_MCP=false`/`GUI_LIVE=false` to drop the GUI's Slint MCP server or live preview (both on by default), `RELEASE=true` for the shipped profile, and `just greeter-start`, which needs a Wayland compositor.
+The contributing guide's Setup has the basic `*-start` recipes, `just cli` and `just stop-all`. Beyond those, the dev-run targets share socket and site knobs (the justfile's dev section): `DPMS_CONNECTOR=…` (a connector watched for every TV; a TV's own `display-connector` setting is preferred), `EPHEMERAL=true` and `SSDP_PORT=…` for the daemon, `GUI_MCP=false`/`GUI_LIVE=false` to drop the GUI's Slint MCP server or live preview (both on by default), `RELEASE=true` for the shipped profile, and `just greeter-start`, which needs a Wayland compositor.
 
 `just tray-stage <state>` runs a daemon, a session service and a tray of their own under `target/tray-stage` with a mock TV whose automation is in that state (or `no-daemon`), to look at the tray's icon on a panel. The guide's pictures are made by commands: `just docs-screenshots` (the window, off screen) and `just docs-tray-shots` (the tray, from a Plasma session in a virtual machine); see docs/book/README.md § Screenshots.
 
@@ -188,6 +195,8 @@ tisvlay volume <uuid> 40             # set; `tisvlay volume <uuid>` reads it bac
 tisvlay mute <uuid> --toggle
 tisvlay automation <uuid>           # automated | paused | unreachable | unresponsive | unmanaged
 tisvlay config <uuid> '{"name":"Renamed"}'
+tisvlay displays                     # the PC's connectors, as `display-connector` spells them
+tisvlay display-connector <uuid> pci-0000:01:00.0/HDMI-A-1   # bare form reads it; --clear unsets
 tisvlay profile system list          # system profiles (editable default included)
 tisvlay --user-socket … profile user list   # client flags go before the verb
 ```
@@ -202,7 +211,7 @@ All project commands live in the `justfile` at the repo root — it is the singl
 
 ## Internationalization (i18n)
 
-The window (`tisvlay-gui`: Slint `@tr()` + Rust `gettext()`) and the tray (`tisvlay-tray`: its crate-local `gettext()`) are wired for gettext translation, each with its own domain and template. What to translate and the workflow: [docs/i18n.md](../docs/i18n.md). After adding or changing a user-facing string in either, run `just i18n-extract` and commit the refreshed `.pot` diff; `just i18n-check` (a prek hook) fails on a stale one. Format strings use `gettext("Foo: {0}").replace("{0}", &v.to_string())`, never `format!`, which `xgettext` can't extract from; a sentence is one whole message per case.
+The window (`tisvlay-gui`: Slint `@tr()` + Rust `gettext()`) and the tray (`tisvlay-tray`: its crate-local `gettext()`) are wired for gettext translation, each with its own domain and template. What to translate and the workflow: [docs/i18n.md](../docs/i18n.md). After adding or changing a user-facing string in either, run `just i18n-extract` and commit the refreshed `.pot` diff; `just i18n-check` (a prek hook) fails on a stale one. `just i18n-update` merges the templates into `.po` files and `just i18n-compile` builds the tray's catalogs (`tray-start` and `tray-stage` run it); the window's catalogs aren't installed yet. Format strings use `gettext("Foo: {0}").replace("{0}", &v.to_string())`, never `format!`, which `xgettext` can't extract from; a sentence is one whole message per case.
 
 ## Contributing
 
