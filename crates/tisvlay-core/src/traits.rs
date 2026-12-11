@@ -656,6 +656,10 @@ pub trait TvConnector: Send + Sync {
     /// The daemon puts no deadline on a session and only passes a
     /// client's cancel along, so a session that can wait forever holds
     /// the TV's pairing for as long as the daemon runs.
+    ///
+    /// The contract covers backends that talk to a real device. The mock
+    /// backend's `manual` mode is outside it: a hand-testing seam for a
+    /// client's waiting screen and its cancel, it waits for the cancel.
     fn start_pairing(&self, vendor_config: &VendorConfig) -> Result<PairingSession>;
 
     /// Build vendor config from pairing results for persistence.
