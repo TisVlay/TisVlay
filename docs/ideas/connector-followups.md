@@ -11,6 +11,7 @@ Everything here was tested against the mock backend and a fake sysfs tree. Nothi
 3. **Across a restart.** With one TV still off, restart the daemon. Both matches read as before from the start, before either TV reports, and the store file isn't rewritten.
 4. **With the setting.** Set `display_connector` on both TVs and repeat 2 and 3.
 5. **The window.** The DISPLAY group's Connector select, closed and open, automatic, set, and set to a connector the PC doesn't have. It has only been rendered off screen, and the guide's TV-page pictures end above the group, so none shows it.
+6. **Forgetting a match.** With both matched, move one TV's cable to a free connector: its match stays on the old one. Press the reset glyph on its Connector row (or `tisvlay display-connector <tv> --clear`): the row reads plain Automatic for a moment, then names the new connector, the store holds the new match, and the other TV's match is untouched. Repeat with the moved TV off: the row stays on plain Automatic, with no glyph, until the TV is on. The glyph, its tip and its place in the row have only been rendered off screen.
 
 Also unseen on hardware: a card renumbered between boots (two GPUs, or a dock) followed by its spelling, and a dock's connector going away and coming back under a setting.
 
@@ -20,11 +21,7 @@ With one of two same-make TVs in standby but reporting, and only the other's dis
 
 ## A moved cable isn't followed
 
-A match persists across `disconnected` and across restarts, so a TV re-cabled to another connector keeps its old match unless its display carries the TV's serial. Letting a TV whose display reads `disconnected` take another unclaimed display would follow the cable, and would bring the original fault back whenever a third display of the same make is attached.
-
-## No action forgets a match
-
-In the window, Automatic chosen while it is already chosen does nothing. To have a TV matched afresh, set a connector and choose Automatic again, or remove `matched_connector` from the record and reload. Automatic could always forget and match again, which makes re-picking the current choice do something, or the row could gain a button of its own.
+A match persists across `disconnected` and across restarts, so a TV re-cabled to another connector keeps its old match unless its display carries the TV's serial, until the user clears the connector (the Connector row's reset, or `display-connector --clear`), which forgets the match. Letting a TV whose display reads `disconnected` take another unclaimed display would follow the cable, and would bring the original fault back whenever a third display of the same make is attached.
 
 ## The display list isn't live
 
@@ -60,6 +57,9 @@ The spelling names the card's nearest parent device, so for a USB adapter it kee
 
 ## Smaller choices
 
+- Picking Automatic while it is the choice sends the same clear the row's reset does, so it forgets the match too. The select could skip a pick equal to the current one.
+- `update-config` with a null `display_connector` only removes a setting, where the rpc and the CLI's `--clear` also forget a remembered match. The patch could forget too, at the cost of a null meaning more than "unset" there.
+- Forgetting one of two crossed twins gives it the same connector back, the other being held: the setting is what uncrosses them. Forgetting could take a list of TVs, or the window could offer to match every TV of a make again.
 - Two TVs may name one connector, and both mirror it. The second could be refused at set time.
 - The window's Connector button shows the connector's own name alone (`HDMI-A-1`), so with two cards that each have one of that name the button doesn't say which; the open list does.
 - `tisvlay displays` prints the value and what is connected, and the label only with `--json`.

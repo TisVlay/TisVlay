@@ -309,18 +309,36 @@ pub(crate) fn set_primary_input(
     Ok(Ack {})
 }
 
+/// Set a TV's display connector setting, or clear it. Clearing also
+/// forgets the match in effect, whether the setting made it or the probe
+/// did and the record remembers it, so the probe matches the TV afresh:
+/// the identity carries no connector until it has.
 pub(crate) fn set_display_connector(
     In((id, connector)): In<(Uuid, Option<String>)>,
+    mut commands: Commands,
     index: Res<TvIndex>,
-    mut metas: Query<&mut State<payload::Meta>>,
+    mut tvs: Query<(&mut State<payload::Meta>, &mut State<payload::Identity>)>,
+    mut outbox: ResMut<Outbox>,
 ) -> Result<Ack, WireError> {
     let entity = tv_entity(&index, id)?;
     if let Some(name) = &connector {
         check_display_connector("display_connector", name)?;
     }
-    if let Ok(mut meta) = metas.get_mut(entity)
-        && meta.display_connector != connector
-    {
+    let Ok((mut meta, mut identity)) = tvs.get_mut(entity) else {
+        return Ok(Ack {});
+    };
+    if connector.is_none() {
+        // The probe ends a setting's match itself, on the config sample.
+        // A match of its own it drops only when told to.
+        if meta.display_connector.is_none() {
+            outbox.0.push(Effect::StoredMatch(StoredMatch {
+                tv: id,
+                connector: None,
+            }));
+        }
+        set_connector_match(&mut commands.entity(entity), &mut identity, None, false);
+    }
+    if meta.display_connector != connector {
         meta.display_connector = connector;
     }
     Ok(Ack {})

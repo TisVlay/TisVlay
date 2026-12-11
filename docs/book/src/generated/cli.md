@@ -387,7 +387,7 @@ Set a TV's primary input (the one automation restores and compares against), or 
 
 Set the PC display connector a TV is cabled to, or print it.
 
-The TV mirrors that connector's display blanking and waking (DPMS). Unset, the daemon matches the TV to a connector by the display's reported identity (EDID), which can't tell two TVs of the same make apart.
+The TV mirrors that connector's display blanking and waking (DPMS). Unset, the daemon matches the TV to a connector by the display's reported identity (EDID), once, and remembers the match; the EDID can't tell two TVs of the same make apart. `--clear` also forgets that match, so the TV is matched afresh.
 
 **Usage:** `tisvlay display-connector [OPTIONS] <TV> [CONNECTOR]`
 
@@ -398,7 +398,7 @@ The TV mirrors that connector's display blanking and waking (DPMS). Unset, the d
 
 ###### **Options:**
 
-* `--clear` — Unset it, leaving the match to the daemon
+* `--clear` — Unset it and forget the match the daemon remembers, so the daemon matches the TV afresh
 
 
 

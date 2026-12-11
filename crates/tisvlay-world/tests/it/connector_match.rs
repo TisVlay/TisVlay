@@ -312,3 +312,82 @@ async fn a_setting_replaces_the_remembered_match_at_once() {
         Some(ErrorCode::BadRequest)
     );
 }
+
+/// Clearing the setting forgets the match in effect, whoever made it: a
+/// TV with no setting loses the match its record remembers, in the same
+/// write, and the probe is told to drop it. A TV with a setting loses the
+/// setting's match with the setting, which the probe ends itself. Either
+/// way the identity carries no connector until the probe matches again,
+/// and that match is remembered as any other.
+#[tokio::test]
+async fn clearing_the_setting_forgets_the_match() {
+    let tv = Uuid::new_v4();
+    let mut record = tv_record(tv, "Den", mock_config("mock://den"));
+    record.matched_connector = Some(HDMI_1.into());
+    let mut w = boot(vec![record]);
+    collect_until(&mut w.effects, |e| link_connected(e, true)).await;
+    w.stored_matches();
+
+    let clear = |w: &World, reply: u64| {
+        w.client.command(Command::SetDisplayConnector {
+            id: tv,
+            connector: None,
+            reply: Some(Reply::new(reply)),
+        });
+    };
+    clear(&w, 10);
+    let mut seen = collect_until(&mut w.effects, |e| reply_to(e, 10)).await;
+    seen.extend(
+        collect_until(&mut w.effects, |e| {
+            is_publish_on(e, "/meta/identity").is_some()
+        })
+        .await,
+    );
+    assert_eq!(identity_connector(&seen, tv), Some(serde_json::Value::Null));
+    let snapshots = w.settled(11).await;
+    assert_eq!(snapshots.len(), 1, "{snapshots:#?}");
+    assert_eq!(snapshots[0].tv[0].matched_connector, None);
+    assert_eq!(
+        w.stored_matches(),
+        [StoredMatch {
+            tv,
+            connector: None
+        }]
+    );
+
+    w.matched(tv, Some(HDMI_2), true);
+    assert_eq!(
+        w.settled(12).await[0].tv[0].matched_connector.as_deref(),
+        Some(HDMI_2)
+    );
+
+    // Under a setting the match is the setting's, and nothing is stored
+    // for the probe to drop.
+    w.client.command(Command::SetDisplayConnector {
+        id: tv,
+        connector: Some(HDMI_1.into()),
+        reply: Some(Reply::new(13)),
+    });
+    collect_until(&mut w.effects, |e| reply_to(e, 13)).await;
+    w.matched(tv, Some(HDMI_1), false);
+    w.settled(14).await;
+    clear(&w, 15);
+    let mut seen = collect_until(&mut w.effects, |e| reply_to(e, 15)).await;
+    seen.extend(
+        collect_until(&mut w.effects, |e| {
+            is_publish_on(e, "/meta/identity").is_some()
+        })
+        .await,
+    );
+    assert_eq!(identity_connector(&seen, tv), Some(serde_json::Value::Null));
+    let snapshots = w.settled(16).await;
+    let last = snapshots.last().expect("the cleared setting is written");
+    assert_eq!(last.tv[0].display_connector, None);
+    assert_eq!(last.tv[0].matched_connector, None);
+    assert!(w.stored_matches().is_empty());
+
+    // With neither, clearing changes nothing in the store.
+    clear(&w, 17);
+    collect_until(&mut w.effects, |e| reply_to(e, 17)).await;
+    assert!(w.settled(18).await.is_empty());
+}
