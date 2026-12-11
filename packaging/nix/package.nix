@@ -43,6 +43,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
         ../../Cargo.lock
         ../../.cargo
         ../../crates
+        # The tray's sample settings file, which its tests hold to the
+        # defaults.
+        ../../docs/configs/tray.toml
         ../../packaging/licensing
         ../../packaging/systemd
       ]
