@@ -267,38 +267,39 @@ async fn daemon_mirror_recovers_a_put_lost_within_a_lifetime() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn daemon_mirror_shows_a_tv_only_with_its_identity() {
-    let mut rig = daemon_rig().await;
+    // The keys go out before the client connects, so the `info` reply its
+    // lifetime gets lists them all, and hydration waits for each.
+    let sockets = sockets();
+    let mut fake = FakeService::start(&sockets.service, Family::Daemon, VERSION).await;
     let (partial, whole) = (Uuid::from_u128(1), Uuid::from_u128(2));
     let power = payload::Power {
         state: tisvlay_core::PowerState::Active,
         is_on: true,
         is_screen_on: true,
     };
-    rig.fake
-        .put(
-            &keys::tv_path(SITE, &partial, payload::Power::PATH),
-            &serde_json::to_value(&power).unwrap(),
-        )
-        .await;
+    fake.put(
+        &keys::tv_path(SITE, &partial, payload::Power::PATH),
+        &serde_json::to_value(&power).unwrap(),
+    )
+    .await;
     let identity = payload::Identity::new("Den", "mock");
-    rig.fake
-        .put(
-            &keys::tv_path(SITE, &whole, payload::Identity::PATH),
-            &serde_json::to_value(&identity).unwrap(),
-        )
-        .await;
-    rig.fake
-        .put(
-            &keys::tv_path(SITE, &whole, payload::Meta::PATH),
-            &serde_json::to_value(payload::Meta::new(true)).unwrap(),
-        )
-        .await;
-    let client = &rig.client;
+    fake.put(
+        &keys::tv_path(SITE, &whole, payload::Identity::PATH),
+        &serde_json::to_value(&identity).unwrap(),
+    )
+    .await;
+    fake.put(
+        &keys::tv_path(SITE, &whole, payload::Meta::PATH),
+        &serde_json::to_value(payload::Meta::new(true)).unwrap(),
+    )
+    .await;
+    let client = DaemonClient::connect(sockets.relay.front(), SITE)
+        .await
+        .unwrap();
     eventually("the whole TV never hydrated", async || {
-        client.list_tvs().unwrap().iter().any(|tv| tv.uuid == whole)
+        client.is_hydrated() && client.list_tvs().unwrap().iter().any(|tv| tv.uuid == whole)
     })
     .await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
     let tvs = client.list_tvs().unwrap();
     assert!(
         tvs.iter().all(|tv| tv.uuid != partial),
@@ -778,7 +779,12 @@ async fn the_session_forgets_a_tv_removed_while_its_link_was_down() {
 
     rig.relay.cut();
     rig.daemon.remove_tv(doomed).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The session's fleet empties when it loses the daemon, and the armed
+    // set with it.
+    eventually("the session never lost its system link", async || {
+        armed_set().await.is_empty()
+    })
+    .await;
     rig.relay.restore();
     rig.session.stream_set("laptop", false).await.unwrap();
     rig.session.stream_set("laptop", true).await.unwrap();
