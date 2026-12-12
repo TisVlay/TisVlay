@@ -1114,9 +1114,9 @@ pub fn run() -> Result<()> {
 /// Resolve the window's icons against the desktop's icon theme and set
 /// them on the window: the sidebar's, the action glyphs', the marks for a
 /// TV's automation and the clipboard's. Apart from the window's start so
-/// that what draws the window without starting it (the screenshots' tool)
-/// loads the same.
-pub(crate) fn load_icons(app: &AppWindow) {
+/// that what draws the window without starting it (the screenshots' tool,
+/// the tests) loads the same.
+pub fn load_icons(app: &AppWindow) {
     // Resolve sidebar icons against the user's freedesktop icon
     // theme. Mirrors the tray's approach: by-name lookup with theme
     // cascade + hicolor fallback, so the sidebar feels native on
@@ -1224,6 +1224,10 @@ pub(crate) fn load_icons(app: &AppWindow) {
         "network-disconnect",
         "network-wired-disconnected",
     ]));
+    // Back from a detail to its list, where a pane shows one column.
+    // `go-previous` is the freedesktop name; `draw-arrow-back` is
+    // Breeze's own arrow.
+    icons.set_back(load_symbolic_icon(&["go-previous", "draw-arrow-back"]));
     app.global::<Clipboard>()
         .set_copy_icon(load_symbolic_icon(&["edit-copy"]));
 }

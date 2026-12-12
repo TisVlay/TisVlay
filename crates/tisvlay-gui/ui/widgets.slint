@@ -2375,6 +2375,20 @@ export component IconBtn inherits Focusable {
     }
 }
 
+// The way back to a pane's list from the detail it opened, where the
+// pane shows one column (docs/gui/remote-navigation.md): a button the
+// size of the detail's tile, in its place. It goes where Escape and Left
+// go from the detail, for a pointer or a touch, which have neither.
+export component BackBtn inherits IconBtn {
+    source: Icons.back;
+    framed: true;
+    width: Design.size-tile-md;
+    height: Design.size-tile-md;
+    clicked => {
+        Nav.request-column(1);
+    }
+}
+
 // =============================================================================
 // ResetSlot — a row's trailing reset glyph.
 // =============================================================================

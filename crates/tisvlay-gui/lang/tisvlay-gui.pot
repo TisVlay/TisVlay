@@ -933,6 +933,11 @@ msgstr ""
 
 #: crates/tisvlay-gui/ui/components/profiles_pane.slint
 msgctxt "ProfileDetailHeader"
+msgid "Back to the profiles"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/profiles_pane.slint
+msgctxt "ProfileDetailHeader"
 msgid "{}, default profile"
 msgstr ""
 
@@ -1304,6 +1309,11 @@ msgstr ""
 #: crates/tisvlay-gui/ui/components/tvs_pane.slint
 msgctxt "TvList"
 msgid "No TVs configured"
+msgstr ""
+
+#: crates/tisvlay-gui/ui/components/tvs_pane.slint
+msgctxt "TvDetailHeader"
+msgid "Back to the TVs"
 msgstr ""
 
 #: crates/tisvlay-gui/ui/components/tvs_pane.slint

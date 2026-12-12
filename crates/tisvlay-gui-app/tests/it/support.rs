@@ -2,6 +2,7 @@
 //! and a key driver for the testing backend (docs/testing.md, "GUI
 //! testing").
 
+use std::ops::ControlFlow;
 use std::time::Duration;
 
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
@@ -35,6 +36,82 @@ fn query_by_id(app: &AppWindow, id: &str) -> ElementQuery {
     ElementQuery::from_root(app)
         .match_descendants()
         .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
+}
+
+/// The panes, one of which the window shows beside its sidebar.
+const PANES: [&str; 4] = ["TvsPane", "ProfilesPane", "SettingsPane", "AboutPane"];
+
+/// What the pane shown draws where it can't be seen or read whole: a
+/// focusable or a text past the window's left or right edge, in one walk
+/// of what is shown, and a control's text past the control's own edges,
+/// as a label squeezed out of its button is. Each by its element and the
+/// last `accessible-id` the walk passed. The pane alone, as it is what a
+/// narrower window narrows: the sidebar keeps its width whatever the
+/// window's.
+///
+/// The walk, as every query, passes over what isn't shown, so a window
+/// checked with it is made tall enough that nothing scrolls.
+pub(crate) fn overruns(app: &AppWindow, width: f32) -> Vec<String> {
+    let pane = ElementQuery::from_root(app)
+        .match_descendants()
+        .match_predicate(|element| {
+            element
+                .type_name()
+                .is_some_and(|kind| PANES.contains(&kind.as_str()))
+        })
+        .find_first()
+        .expect("the window shows a pane");
+    let mut named = String::new();
+    let mut controls = Vec::new();
+    let mut out = Vec::new();
+    pane.visit_descendants(|element: ElementHandle| {
+        if let Some(id) = element.accessible_id().filter(|id| !id.is_empty()) {
+            named = id.to_string();
+        }
+        let kind = element.type_name().unwrap_or_default();
+        let (left, right) = edges(&element);
+        if matches!(kind.as_str(), "Text" | "FocusScope" | "TextInput")
+            && (left < -0.5 || right > width + 0.5)
+        {
+            let element = element.id().unwrap_or_default();
+            out.push(format!(
+                "{kind} {element} after {named} spans {left} to {right}"
+            ));
+        }
+        if element
+            .bases()
+            .is_some_and(|mut bases| bases.any(|base| base == "Focusable"))
+        {
+            controls.push((element, named.clone()));
+        }
+        ControlFlow::<()>::Continue(())
+    });
+    for (control, named) in controls {
+        let (from, to) = edges(&control);
+        // A `SlideText`'s label is as wide as its text, and slides
+        // through the clip around it to show what doesn't fit.
+        for text in control
+            .query_descendants()
+            .match_type_name("Text")
+            .match_predicate(|text| text.id().is_none_or(|id| id != "SlideText::label"))
+            .find_all()
+        {
+            let (left, right) = edges(&text);
+            if left < from - 0.5 || right > to + 0.5 {
+                let kind = control.type_name().unwrap_or_default();
+                out.push(format!(
+                    "a text of {kind} {named} spans {left} to {right}, past its {from} to {to}"
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// An element's left and right edges in the window.
+pub(crate) fn edges(element: &ElementHandle) -> (f32, f32) {
+    let left = element.absolute_position().x;
+    (left, left + element.size().width)
 }
 
 /// Press and release one key on the app's window, then [`settle`].

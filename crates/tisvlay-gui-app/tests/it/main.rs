@@ -4,6 +4,7 @@
 mod about_pane;
 mod contextual_help;
 mod navigation;
+mod one_column;
 mod profile_editor;
 mod reload_banner;
 mod support;

@@ -73,6 +73,8 @@ Under Plasma Bigscreen, a gamepad's D-pad, Cross and Circle are the arrows, OK a
 
 **Couch mode.** On a TV across the room the window opens maximized and scaled up, and the keys are arranged for a remote: a text field, slider or number waits for OK before it takes the arrows, so moving between rows never changes a value by accident (OK or Back finishes), Tab and Shift+Tab step between the pages, and Back on the sidebar closes the window. It turns on by itself under Plasma Bigscreen, the TV shell it recognizes. To use it on an ordinary desktop driving a TV, or to keep it off, set **Settings → COUCH MODE → Couch mode** to **On** or **Off** (**Follow the session** is the default), and adjust **Scale**, a percentage on top of your display's own scale: larger for a farther couch or a smaller screen. Changes apply at once and are kept for the next launch.
 
+When the window is too narrow for a list and its page side by side, as on a small TV at a large scale or in a window tiled to a narrow part of the screen, the **TVs** and **Profiles** pages show one at a time, as a phone does: OK or a click on a TV or a profile opens its page in place of the list, and Back, **←** from the start of a row, or the arrow in place of its picture takes you back to the list.
+
 ## Tray applet (`tisvlay-tray`)
 
 The tray applet starts with your graphical session. Click its icon for a menu with one submenu per TV, and a **Settings** entry that opens the window.
