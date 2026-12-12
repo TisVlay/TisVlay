@@ -33,6 +33,7 @@ Items that aren't bugs but represent fragility, suboptimal patterns, or deferred
 - [Slint compiler/runtime gotchas hit building the GUI (all worked around)](slint-gotchas.md)
 - [`ThemedSwitch` writes its own value, so a switch can stop following its setting (found in CtrlAssist's copy; five uses here unchecked)](themed-switch-own-value.md)
 - [A level control holds the level it asked for when the TV settles on another (a clamped write; unobserved)](control-holds-a-level-the-tv-adjusted.md)
+- [What a click on the tray's icon does was read, not clicked (the window's left click on Plasma, a double click on GNOME's AppIndicator extension)](tray-clicks-unobserved.md)
 
 ## Packaging & deployment
 

@@ -119,11 +119,12 @@ pub struct TvTray {
     /// until one has, neither the icon nor the title, the tooltip or
     /// the menu says it is away.
     pub heard: bool,
-    /// Coalescer for the Settings menu item — set when an `OpenGui`
-    /// is enqueued, cleared by the processor once the Activate call
-    /// returns. Drops further clicks while one is in flight so a
-    /// click burst can't queue multiple Activates that each respawn
-    /// a fresh GUI via D-Bus session auto-activation.
+    /// Coalescer for asking for the window, from the menu's Settings or
+    /// a click on the icon — set when an `OpenGui` is enqueued, cleared
+    /// by the processor once the Activate call returns. Drops further
+    /// clicks while one is in flight so a click burst can't queue
+    /// multiple Activates that each respawn a fresh GUI via D-Bus
+    /// session auto-activation.
     pub open_gui_pending: Arc<AtomicBool>,
 }
 
@@ -227,9 +228,6 @@ impl TvTray {
 }
 
 impl Tray for TvTray {
-    // Left-click opens the menu, not just right-click.
-    const MENU_ON_ACTIVATE: bool = true;
-
     fn id(&self) -> String {
         "tisvlay".into()
     }
@@ -405,6 +403,16 @@ impl Tray for TvTray {
         }
     }
 
+    /// A left click on the icon opens the settings window, as the menu's
+    /// Settings does; the menu is the right click's. Which click asks for
+    /// this is the host's to say, and Plasma's asks on the left one. A
+    /// host that tells a click from a double click, as GNOME's
+    /// AppIndicator extension does, asks on the double click, and opens
+    /// the menu on a single one once its wait for a second is over.
+    fn activate(&mut self, _x: i32, _y: i32) {
+        self.open_settings();
+    }
+
     fn secondary_activate(&mut self, _x: i32, _y: i32) {
         // Middle-click moves the wheel from the TV it drives to the next
         // live TV that can drive the effective target, around to the
@@ -466,36 +474,18 @@ impl Tray for TvTray {
         if !items.is_empty() {
             items.push(MenuItem::Separator);
         }
-        items.push({
-            // Settings coalesces instead of using the plain command
-            // helper: rapid clicks while an OpenGui is in flight are
-            // dropped at the source, so the mpsc never holds more
-            // than one pending Activate (a burst landing while the
-            // GUI is closing would otherwise respawn a window per
-            // click). See `open_gui_pending`.
-            let tx = self.cmd_tx.clone();
-            let pending = Arc::clone(&self.open_gui_pending);
+        items.push(
             StandardItem {
                 label: gettext("Settings"),
                 icon_name: themed(
                     &["settings-configure", "configure", "preferences-system"],
                     Variant::Symbolic,
                 ),
-                activate: Box::new(move |_tray: &mut Self| {
-                    if pending.swap(true, Ordering::Relaxed) {
-                        debug!("Settings click dropped — previous OpenGui still in flight");
-                        return;
-                    }
-                    if tx.send(TrayCommand::OpenGui).is_err() {
-                        // Channel closed (tray shutting down); clear so
-                        // the locked state can't leak.
-                        pending.store(false, Ordering::Relaxed);
-                    }
-                }),
+                activate: Box::new(|tray: &mut Self| tray.open_settings()),
                 ..Default::default()
             }
-            .into()
-        });
+            .into(),
+        );
         // Quit is dev-only: in production the tray is a systemd user
         // service, stopped via `systemctl --user`, not from the menu.
         #[cfg(debug_assertions)]
@@ -513,6 +503,23 @@ impl Tray for TvTray {
 }
 
 impl TvTray {
+    /// Ask for the settings window, for the menu's Settings and a click
+    /// on the icon alike. A click while an asking is in flight is dropped
+    /// here, so the mpsc never holds more than one pending Activate (a
+    /// burst landing while the GUI is closing would otherwise respawn a
+    /// window per click). See `open_gui_pending`.
+    fn open_settings(&self) {
+        if self.open_gui_pending.swap(true, Ordering::Relaxed) {
+            debug!("window click dropped — previous OpenGui still in flight");
+            return;
+        }
+        if self.cmd_tx.send(TrayCommand::OpenGui).is_err() {
+            // Channel closed (tray shutting down); clear so the locked
+            // state can't leak.
+            self.open_gui_pending.store(false, Ordering::Relaxed);
+        }
+    }
+
     fn tv_submenu(&self, id: Uuid, tv: &TvView) -> MenuItem<Self> {
         // Key on powered-on, not merely connected: a CEC TV reachable in
         // standby is connected-but-off and must offer wake, not power-off.
@@ -1199,6 +1206,39 @@ mod tests {
             .expect("Settings is always present");
         (closed_settings.activate)(&mut closed_tray);
         assert!(!closed_pending.load(Ordering::Relaxed));
+    }
+
+    /// A left click on the icon asks for the window as the menu's
+    /// Settings does, and shares its coalescing: while one asking is in
+    /// flight, a click on either is dropped.
+    #[test]
+    fn a_left_click_on_the_icon_asks_for_the_window_as_settings_does() {
+        // The click reaches the tray: the toolkit serves a host the call
+        // for it only where the left click isn't given to the menu.
+        const { assert!(!<TvTray as Tray>::MENU_ON_ACTIVATE) };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let pending = Arc::new(AtomicBool::new(false));
+        let mut tray = TvTray::new(tx, Arc::clone(&pending));
+        let mut menu = tray.menu();
+
+        Tray::activate(&mut tray, 0, 0);
+        assert!(pending.load(Ordering::Relaxed));
+        assert!(matches!(rx.try_recv(), Ok(TrayCommand::OpenGui)));
+        activate_item(&mut tray, &mut menu, "Settings");
+        assert!(
+            rx.try_recv().is_err(),
+            "Settings is dropped while the click's asking is in flight"
+        );
+
+        // The processor clears the flag once the window has answered.
+        pending.store(false, Ordering::Relaxed);
+        activate_item(&mut tray, &mut menu, "Settings");
+        assert!(matches!(rx.try_recv(), Ok(TrayCommand::OpenGui)));
+        Tray::activate(&mut tray, 0, 0);
+        assert!(
+            rx.try_recv().is_err(),
+            "a click is dropped while Settings' asking is in flight"
+        );
     }
 
     #[test]
