@@ -19,6 +19,10 @@ export global Toast {
 }
 
 export component ToastView inherits Rectangle {
+    /// The widest the toast is drawn: the window's width less its
+    /// margins.
+    in property <length> room;
+
     visible: Toast.message != "";
 
     // Toasts surface short success messages dynamically; a polite live
@@ -31,9 +35,10 @@ export component ToastView inherits Rectangle {
     // Window-level children inherit the Window's full size unless
     // bound explicitly, so size to the inner Text's preferred
     // dimensions plus padding rather than relying on
-    // horizontal-stretch (which only applies inside a layout).
-    width: msg.preferred-width + 32px;
-    height: msg.preferred-height + 16px;
+    // horizontal-stretch (which only applies inside a layout). A message
+    // wider than the window and its margins wraps instead.
+    width: min(msg.preferred-width + 32px, root.room);
+    height: msg.height + 16px;
 
     // Solid surface base so the toast doesn't reveal whatever the
     // panes below are showing through. `accent-soft` (the same
@@ -57,8 +62,11 @@ export component ToastView inherits Rectangle {
     msg := Text {
         x: 16px;
         y: 8px;
+        width: root.width - 32px;
         text: Toast.message;
         color: Theme.text;
         font-size: Design.font-body;
+        wrap: word-wrap;
+        horizontal-alignment: center;
     }
 }

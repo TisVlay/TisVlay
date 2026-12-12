@@ -31,19 +31,28 @@ component StepperItem {
     in property <string> label;
     in property <int> current;
 
+    /// Whether the label shows: the stepper drops the other steps'
+    /// labels where they don't all fit.
+    in property <bool> labeled: true;
+    /// The width the item takes with its label shown, whether or not
+    /// it is.
+    out property <length> natural: root.dot + Design.gap-stack + label.preferred-width;
+
+    property <length> dot: 22px;
+
     property <bool> done: step < current;
     property <bool> active: step == current;
 
     HorizontalLayout {
-        spacing: Design.gap-stack;
+        spacing: root.labeled ? Design.gap-stack : 0;
         alignment: start;
 
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 22px;
-                height: 22px;
-                border-radius: 11px;
+                width: root.dot;
+                height: root.dot;
+                border-radius: root.dot / 2;
                 background: done || active ? Theme.accent : Theme.surface;
                 border-color: done || active ? Theme.accent : Theme.border-strong;
                 border-width: Design.border-thin;
@@ -60,13 +69,18 @@ component StepperItem {
             }
         }
 
+        // Its preferred width is the text's whether shown or not, which
+        // `natural` reads; a label too long even alone elides.
         VerticalLayout {
             alignment: center;
-            Text {
+            label := Text {
+                visible: root.labeled;
+                max-width: root.labeled ? self.preferred-width : 0;
                 text: root.label;
                 color: active ? Theme.text : (done ? Theme.text-dim : Theme.text-faint);
                 font-size: Design.font-helper;
                 font-weight: active ? 600 : 500;
+                overflow: elide;
             }
         }
     }
@@ -78,20 +92,32 @@ component Stepper inherits Rectangle {
     height: 56px;
     background: Theme.surface;
 
+    // Where the four labels don't fit beside their circles, only the
+    // current step's shows: measured from the labels' own widths, so
+    // whatever their language.
+    property <length> pad: 20px;
+    property <length> gap: 12px;
+    property <bool> compact: root.width
+        < 2 * root.pad + 6 * root.gap + s1.natural + s2.natural + s3.natural + s4.natural;
+
     Rectangle {
         y: parent.height - 1px;
         height: 1px;
         background: Theme.border;
     }
 
+    // Placed, so that the stepper's least width isn't its row's: which
+    // labels show follows the width the stepper is given.
     HorizontalLayout {
+        x: 0;
+        y: 0;
         width: 100%;
         height: 100%;
-        padding-left: 20px;
-        padding-right: 20px;
-        spacing: 12px;
+        padding-left: root.pad;
+        padding-right: root.pad;
+        spacing: root.gap;
 
-        StepperItem { step: 1; label: @tr("Discover"); current: root.current; }
+        s1 := StepperItem { step: 1; label: @tr("Discover"); current: root.current; labeled: !root.compact || root.current == 1; }
         Rectangle {
             horizontal-stretch: 1;
             VerticalLayout {
@@ -102,7 +128,7 @@ component Stepper inherits Rectangle {
                 }
             }
         }
-        StepperItem { step: 2; label: @tr("Configure"); current: root.current; }
+        s2 := StepperItem { step: 2; label: @tr("Configure"); current: root.current; labeled: !root.compact || root.current == 2; }
         Rectangle {
             horizontal-stretch: 1;
             VerticalLayout {
@@ -113,7 +139,7 @@ component Stepper inherits Rectangle {
                 }
             }
         }
-        StepperItem { step: 3; label: @tr("Pair"); current: root.current; }
+        s3 := StepperItem { step: 3; label: @tr("Pair"); current: root.current; labeled: !root.compact || root.current == 3; }
         Rectangle {
             horizontal-stretch: 1;
             VerticalLayout {
@@ -124,7 +150,7 @@ component Stepper inherits Rectangle {
                 }
             }
         }
-        StepperItem { step: 4; label: @tr("Done"); current: root.current; }
+        s4 := StepperItem { step: 4; label: @tr("Done"); current: root.current; labeled: !root.compact || root.current == 4; }
     }
 }
 
@@ -352,6 +378,7 @@ component StepDiscover {
                 font-size: 16px;
                 font-weight: 600;
                 vertical-alignment: center;
+                wrap: word-wrap;
             }
         }
 
@@ -492,8 +519,18 @@ component StepDiscover {
                     font-weight: 600;
                 }
 
-                HorizontalLayout {
-                    spacing: 12px;
+                // Where the three don't fit side by side, Continue and
+                // then the address go below the vendor, keeping to the
+                // right: laid out from the right (`row-reverse`, the
+                // button first by `layout-order`), the lines stacked
+                // from the bottom (`wrap-reverse`), as the About pane's
+                // header is. The keys go in the order written.
+                FlexboxLayout {
+                    spacing-horizontal: 12px;
+                    spacing-vertical: Design.gap-block;
+                    alignment: stretch;
+                    flex-direction: row-reverse;
+                    flex-wrap: wrap-reverse;
 
                     // Vendor — combobox when ≥ 2 backends are
                     // registered, static chip when only one. Built from
@@ -502,6 +539,7 @@ component StepDiscover {
                     // running daemon — no hardcoded list.
                     VerticalLayout {
                         horizontal-stretch: 1;
+                        layout-order: 2;
                         spacing: Design.gap-form;
                         Text {
                             text: @tr("Vendor");
@@ -539,6 +577,7 @@ component StepDiscover {
                         }
                         if root.supported-vendors.length > 1: ThemedSelect {
                             accessible-label: @tr("Vendor");
+                            accessible-id: "wizard-manual-vendor";
                             nav-row: root.manual-row;
                             model: root.supported-vendor-names;
                             // Clamp: the vendor set can shrink under a stale
@@ -552,6 +591,7 @@ component StepDiscover {
 
                     VerticalLayout {
                         horizontal-stretch: 2;
+                        layout-order: 1;
                         spacing: Design.gap-form;
                         Text {
                             // The selected vendor's primary descriptor —
@@ -567,6 +607,7 @@ component StepDiscover {
                             font-weight: 500;
                         }
                         address-field := LineEditField {
+                            accessible-id: "wizard-manual-address";
                             accessible-label: root.supported-vendors.length > root.manual-vendor-index ? root.supported-vendors[root.manual-vendor-index].primary-label : @tr("Address");
                             nav-row: root.manual-row;
                             placeholder-text:
@@ -581,8 +622,11 @@ component StepDiscover {
 
                     VerticalLayout {
                         alignment: end;
+                        horizontal-stretch: 0;
+                        layout-order: 0;
                         ThemedButton {
                             nav-row: root.manual-row;
+                            accessible-id: "wizard-manual-continue";
                             text: root.manual-lookup-streaming
                                 ? @tr("Looking up…")
                                 : @tr("Continue");
@@ -647,6 +691,7 @@ component StepConfigure {
                 text: @tr("Set how TisVlay should refer to and automate this device.");
                 color: Theme.text-dim;
                 font-size: Design.font-meta;
+                wrap: word-wrap;
             }
         }
 
@@ -669,6 +714,7 @@ component StepConfigure {
                 text: @tr("Shown in the TVs pane, tray menu, and CLI.");
                 color: Theme.text-faint;
                 font-size: Design.font-mini;
+                wrap: word-wrap;
             }
         }
 
@@ -746,6 +792,7 @@ component StepConfigure {
                 text: @tr("Drives boot/shutdown/sleep behavior. You can change this later.");
                 color: Theme.text-faint;
                 font-size: Design.font-mini;
+                wrap: word-wrap;
             }
         }
 
@@ -884,12 +931,14 @@ component StepPair {
                 spacing: Design.gap-stack;
                 ThemedButton {
                     nav-row: root.actions-row;
+                    accessible-id: "wizard-retry-button";
                     text: @tr("Retry pairing");
                     primary: true;
                     clicked => { root.retry(); }
                 }
                 if root.can-go-back: ThemedButton {
                     nav-row: root.actions-row;
+                    accessible-id: "wizard-back-to-discovery-button";
                     text: @tr("Back to discovery");
                     clicked => { root.back-to-discovery(); }
                 }
@@ -964,6 +1013,8 @@ component StepDone {
                         color: Theme.text;
                         font-size: Design.font-section;
                         font-weight: 600;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
                     }
                 }
                 HorizontalLayout {

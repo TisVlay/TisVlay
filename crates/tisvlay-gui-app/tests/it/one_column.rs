@@ -5,16 +5,22 @@
 //! keys, a pointer and a resize between the two, in couch mode's least
 //! window and in a desktop window tiled narrower than its own least; the
 //! wizard, a dialog and a click-through met from one column; and the
-//! panes with no list, at the same narrow windows.
+//! panes with no list, every step of the wizard, the dialogs and a toast
+//! at the same narrow windows.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
+use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use slint::platform::{Key, PointerEventButton};
 use slint::{ComponentHandle, Model as _, ModelRc, SharedString, VecModel};
 use tisvlay_gui::keys::bind_key_router;
 use tisvlay_gui::nav::wire_history;
 use tisvlay_gui::{
-    AboutComponentRow, AppWindow, Couch, Daemon, Help, Icons, Nav, PairingWizard, Pane,
-    ProfileFieldEntry, ProfileKind, ProfileRow, ProfileTvRef, Profiles, ServiceHealth, Tray,
-    TrayNotificationSettings, TvViewModel, VendorInfoRow,
+    AboutComponentRow, AppWindow, Couch, Daemon, EditPane, Help, Icons, Nav, PairingFieldRow,
+    PairingWizard, Pane, ProfileFieldEntry, ProfileKind, ProfileRow, ProfileTvRef, Profiles,
+    ServiceHealth, Toast, Tray, TrayNotificationSettings, TvViewModel, VendorInfoRow, VendorOption,
+    WizardDiscoveredTv,
 };
 
 use crate::support::{edges, find_by_accessible_id, overruns, press, press_alt, settle};
@@ -42,6 +48,9 @@ const TALL: f32 = 1600.0;
 fn narrowest(couch: bool) -> f32 {
     if couch { LEAST } else { TILED }
 }
+
+/// Each mode at its narrowest window, couch mode first.
+const NARROW: [(bool, f32); 2] = [(true, LEAST), (false, TILED)];
 
 fn row(uuid: &str) -> String {
     format!("tvs-row-{uuid}")
@@ -903,4 +912,511 @@ fn the_panes_with_no_list_fit_a_narrow_window() {
             );
         }
     }
+}
+
+fn found(id: &str, name: &str, address: &str, source: &str, warning: bool) -> WizardDiscoveredTv {
+    WizardDiscoveredTv {
+        id: id.into(),
+        name: name.into(),
+        vendor: if source == "CEC" { "cec" } else { "lg" }.into(),
+        brand: "lg".into(),
+        address: address.into(),
+        hw_model: "OLED42C3PUA".into(),
+        source_label: source.into(),
+        access_warning: warning,
+    }
+}
+
+fn vendor(id: &str, name: &str, label: &str, placeholder: &str) -> VendorOption {
+    let is_ip = label == "IP";
+    VendorOption {
+        id: id.into(),
+        name: name.into(),
+        supports_ipv4: is_ip,
+        supports_ipv6: is_ip,
+        primary_label: label.into(),
+        primary_placeholder: placeholder.into(),
+        primary_is_ip: is_ip,
+    }
+}
+
+fn pairing_field(name: &str, label: &str, helper: &str, value: &str) -> PairingFieldRow {
+    PairingFieldRow {
+        name: name.into(),
+        label: label.into(),
+        helper: helper.into(),
+        field_type: name.into(),
+        required: name == "ip",
+        value: value.into(),
+        state: "valid".into(),
+        autofilled: true,
+        ..PairingFieldRow::default()
+    }
+}
+
+/// The wizard as the services fill it on its first step: three TVs
+/// found and still listening, one of them out of the daemon's reach and
+/// one at a long IPv6 address, three backends to add one by hand, and
+/// the form an LG TV fills in, none picked yet.
+fn fill_wizard(app: &AppWindow) {
+    let wizard = app.global::<PairingWizard>();
+    wizard.set_discovered(ModelRc::new(VecModel::from(vec![
+        found("cec-0", "OLED42C3PU", "/dev/cec0", "CEC", true),
+        found(
+            "lg-1",
+            "[LG] webOS TV OLED55G3PUA",
+            "192.168.1.115",
+            "SSDP",
+            false,
+        ),
+        found(
+            "lg-2",
+            "[LG] webOS TV OLED42C3PUA",
+            "fd00:1234:5678:9abc:def0:1234:5678:9abc",
+            "SSDP",
+            false,
+        ),
+    ])));
+    wizard.set_supported_vendors(ModelRc::new(VecModel::from(vec![
+        vendor("cec", "HDMI CEC", "CEC device", "/dev/cec0"),
+        vendor("lg", "LG WebOS", "IP", "192.168.1.50"),
+        vendor("mock", "Mock (testing)", "Address", "mock://living_room"),
+    ])));
+    wizard.set_supported_vendor_names(strings(&["HDMI CEC", "LG WebOS", "Mock (testing)"]));
+    wizard.set_manual_vendor_index(1);
+    wizard.set_selected_index(-1);
+    wizard.set_step(1);
+    wizard.set_discovery_streaming(true);
+    wizard.set_tv_name("[LG] webOS TV OLED55G3PUA".into());
+    wizard.set_selected_vendor("lg".into());
+    wizard.set_selected_vendor_name("LG WebOS".into());
+    wizard.set_selected_address("192.168.1.115".into());
+    wizard.set_selected_hw_model("OLED55G3PUA".into());
+    wizard.set_schema_fields(ModelRc::new(VecModel::from(vec![
+        pairing_field(
+            "ip",
+            "IP",
+            "LAN address of the TV's WebOS interface.",
+            "192.168.1.115",
+        ),
+        pairing_field(
+            "mac",
+            "MAC",
+            "Wake-on-LAN address, for powering the TV on.",
+            "CA:FE:C0:FF:EE:00",
+        ),
+    ])));
+    wizard.set_schema_valid(true);
+}
+
+/// What a state of the wizard sets on top of `fill_wizard`'s.
+type ShowState = fn(&PairingWizard);
+
+/// Every state of every step of the wizard the services can show: what
+/// discovery found, found nothing or failed at, an address typed in and
+/// being looked up, the form loaded or not, the handshake's phases, a
+/// failure while pairing and while re-pairing, and the result, with the
+/// MAC the TV reported differing from the one entered, and saved.
+const WIZARD_STATES: [(&str, ShowState); 16] = [
+    ("TVs found", |_| {}),
+    ("one picked", |w| w.set_selected_index(1)),
+    ("nothing found", |w| {
+        w.set_discovered(ModelRc::default());
+        w.set_discovery_streaming(false);
+    }),
+    ("discovery failed", |w| {
+        w.set_discovered(ModelRc::default());
+        w.set_discovery_streaming(false);
+        w.set_discovery_error("discovery failed: the daemon's SSDP socket couldn't bind".into());
+    }),
+    ("an address looked up", |w| {
+        w.set_manual_ip("fd00:1234:5678:9abc:def0:1234:5678:9abc".into());
+        w.set_manual_lookup_streaming(true);
+    }),
+    ("the form", |w| w.set_step(2)),
+    ("no form", |w| {
+        w.set_step(2);
+        w.set_schema_fields(ModelRc::default());
+        w.set_schema_valid(false);
+        w.set_schema_error("the daemon didn't answer the vendor schema request".into());
+        w.set_selected_address("fd00:1234:5678:9abc:def0:1234:5678:9abc".into());
+    }),
+    ("connecting", |w| w.set_step(3)),
+    ("the prompt", |w| {
+        w.set_step(3);
+        w.set_pair_phase("awaiting_tv".into());
+    }),
+    ("input on the TV", |w| {
+        w.set_step(3);
+        w.set_pair_phase("awaiting_input".into());
+    }),
+    ("failed", |w| {
+        w.set_step(3);
+        w.set_pair_phase("failed".into());
+        w.set_pair_message(
+            "The TisVlay daemon doesn't have permission to use /dev/cec0. Add its user to the \
+             group that owns the device, or install the udev rule granting access."
+                .into(),
+        );
+    }),
+    ("failed re-pairing", |w| {
+        w.set_re_pair(true);
+        w.set_step(3);
+        w.set_pair_phase("failed".into());
+    }),
+    ("paired", |w| {
+        w.set_step(3);
+        w.set_pair_phase("complete".into());
+    }),
+    ("done", |w| w.set_step(4)),
+    ("a MAC that differs", |w| {
+        w.set_step(4);
+        w.set_selected_address("fd00:1234:5678:9abc:def0:1234:5678:9abc".into());
+        w.set_mac_notice("differs".into());
+        w.set_mac_reported("CA:FE:C0:FF:EE:01".into());
+        w.set_mac_configured("CA:FE:C0:FF:EE:00".into());
+        w.set_mac_error("MAC lookup failed".into());
+    }),
+    ("the MAC saved", |w| {
+        w.set_step(4);
+        w.set_mac_notice("saved".into());
+        w.set_mac_reported("CA:FE:C0:FF:EE:01".into());
+    }),
+];
+
+/// Back to the first step as `fill_wizard` left it.
+fn reset_wizard(app: &AppWindow) {
+    let wizard = app.global::<PairingWizard>();
+    wizard.set_discovery_error(SharedString::default());
+    wizard.set_schema_error(SharedString::default());
+    wizard.set_manual_ip(SharedString::default());
+    wizard.set_pair_phase(SharedString::default());
+    wizard.set_pair_message(SharedString::default());
+    wizard.set_mac_notice(SharedString::default());
+    wizard.set_mac_error(SharedString::default());
+    wizard.set_manual_lookup_streaming(false);
+    wizard.set_re_pair(false);
+    fill_wizard(app);
+}
+
+/// The texts the wizard's stepper shows, in order.
+fn stepper_labels(app: &AppWindow) -> Vec<String> {
+    let stepper = ElementQuery::from_root(app)
+        .match_descendants()
+        .match_type_name("Stepper")
+        .find_first()
+        .expect("the wizard shows its stepper");
+    stepper
+        .query_descendants()
+        .match_type_name("Text")
+        .find_all()
+        .iter()
+        .filter_map(ElementHandle::accessible_label)
+        .map(|label| label.to_string())
+        .filter(|label| label.parse::<u8>().is_err())
+        .collect()
+}
+
+/// Every state of every step of the pairing wizard fits couch mode's
+/// least window and a desktop window tiled narrower than its least:
+/// nothing past the window's edge, no label past its button.
+#[test]
+fn every_step_of_the_wizard_fits_a_narrow_window() {
+    let app = app(true, LEAST);
+    let wizard = app.global::<PairingWizard>();
+    wizard.set_active(true);
+    let mut wrong = Vec::new();
+    for (couch, width) in NARROW {
+        app.global::<Couch>().set_active(couch);
+        resize(&app, width);
+        for (state, show) in WIZARD_STATES {
+            reset_wizard(&app);
+            show(&wizard);
+            settle();
+            assert!(shown(&app, "wizard-next-button"), "{state}");
+            for spans in overruns(&app, width) {
+                wrong.push(format!("{state}, couch {couch} at {width}: {spans}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The stepper names every step where the four names fit beside their
+/// numbers, as on a desktop's least window, and where they don't, as in
+/// couch mode's least, only the current step's.
+#[test]
+fn the_stepper_names_the_current_step_where_it_can_t_name_all_four() {
+    let app = app(true, LEAST);
+    let wizard = app.global::<PairingWizard>();
+    fill_wizard(&app);
+    wizard.set_active(true);
+    let all = ["Discover", "Configure", "Pair", "Done"];
+    for (step, name) in (1..).zip(all) {
+        wizard.set_step(step);
+        resize(&app, DESK);
+        assert_eq!(stepper_labels(&app), all, "at {DESK}, on {name}");
+        resize(&app, LEAST);
+        assert_eq!(stepper_labels(&app), [name], "at {LEAST}");
+    }
+}
+
+/// Where a dialog's card is drawn, if past the pane's edges: the left
+/// one, which the sidebar meets, or the window's right.
+fn cards_past_the_pane(app: &AppWindow, width: f32) -> Vec<String> {
+    let pane = ElementQuery::from_root(app)
+        .match_descendants()
+        .match_predicate(|e| {
+            e.type_name()
+                .is_some_and(|kind| kind == "TvsPane" || kind == "ProfilesPane")
+        })
+        .find_first()
+        .expect("the window shows a pane");
+    let from = pane.absolute_position().x;
+    ElementQuery::from_root(app)
+        .match_descendants()
+        .match_predicate(|e| e.id().is_some_and(|id| id.ends_with("Dialog::card")))
+        .find_all()
+        .iter()
+        .map(|card| (card.id().unwrap_or_default(), edges(card)))
+        .filter(|(_, (left, right))| *left < from - 0.5 || *right > width + 0.5)
+        .map(|(card, (left, right))| {
+            format!("{card} spans {left} to {right}, past {from} to {width}")
+        })
+        .collect()
+}
+
+/// The TVs pane's dialogs, Remove TV, Re-pair and Discard changes, and
+/// the Profiles pane's name dialog fit couch mode's least window and a
+/// desktop window tiled narrower than its least: the card within the
+/// pane, its message wrapping, nothing past the window's edge.
+#[test]
+fn the_dialogs_fit_a_narrow_window() {
+    let app = app(true, LEAST);
+    let nav = app.global::<Nav>();
+    let mut wrong = Vec::new();
+    let mut check = |app: &AppWindow, what: &str, width: f32| {
+        assert!(shown(app, "dialog-cancel"), "{what} at {width}");
+        for spans in overruns(app, width)
+            .into_iter()
+            .chain(cards_past_the_pane(app, width))
+        {
+            wrong.push(format!("{what} at {width}: {spans}"));
+        }
+    };
+    for (couch, width) in NARROW {
+        app.global::<Couch>().set_active(couch);
+        resize(&app, width);
+        app.set_active_pane(Pane::Tvs);
+        app.set_selected_tv_index(0);
+        settle();
+        app.invoke_focus_active_sidebar_item();
+        press(&app, Key::RightArrow);
+        press(&app, Key::Return);
+        for (what, button) in [
+            ("Re-pair", "re-pair-button"),
+            ("Remove TV", "remove-button"),
+        ] {
+            let opener = detail(OFFICE, button);
+            down_to(&app, &opener, 30);
+            press(&app, Key::Return);
+            check(&app, what, width);
+            press(&app, Key::Escape);
+            assert!(
+                nav.get_focus_id() == opener,
+                "{what}'s button has focus again"
+            );
+        }
+        app.global::<EditPane>().set_leaving(true);
+        settle();
+        check(&app, "Discard changes", width);
+        press(&app, Key::Escape);
+
+        app.set_active_pane(Pane::Profiles);
+        settle();
+        nav.invoke_request_column(1);
+        settle();
+        click(&app, "profiles-add-system");
+        check(&app, "New profile", width);
+        press(&app, Key::Escape);
+        app.set_active_pane(Pane::Tvs);
+        settle();
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A toast wider than the window wraps within it, its margins kept;
+/// one that fits keeps to its own line and its own width.
+#[test]
+fn a_toast_wraps_within_a_narrow_window() {
+    let app = app(true, LEAST);
+    let toast = app.global::<Toast>();
+    let drawn = |app: &AppWindow| {
+        let view = ElementQuery::from_root(app)
+            .match_descendants()
+            .match_type_name("ToastView")
+            .find_first()
+            .expect("a toast with a message shows");
+        let text = view
+            .query_descendants()
+            .match_type_name("Text")
+            .find_first()
+            .expect("the toast shows its message");
+        (view, text)
+    };
+    let long = "Create profile failed: the session service didn't answer: no queryable \
+                matched the profile's key on its socket";
+    for (couch, width) in [(true, LEAST), (false, TILED), (false, DESK)] {
+        app.global::<Couch>().set_active(couch);
+        resize(&app, width);
+        toast.set_message("Copied to clipboard.".into());
+        settle();
+        let (view, text) = drawn(&app);
+        let line = text.size().height;
+        assert!(view.size().width < width / 2.0, "a short toast at {width}");
+
+        toast.set_message(long.into());
+        settle();
+        let (view, text) = drawn(&app);
+        let (left, right) = edges(&view);
+        assert!(
+            left > 0.0 && right < width,
+            "the toast at {width} spans {left} to {right}"
+        );
+        let (from, to) = edges(&text);
+        assert!(
+            from >= left && to <= right,
+            "its text at {width} spans {from} to {to}"
+        );
+        assert!(text.size().height > line, "the message wraps at {width}");
+        let bottom = |e: &ElementHandle| e.absolute_position().y + e.size().height;
+        assert!(
+            bottom(&text) <= bottom(&view),
+            "its last line inside it at {width}"
+        );
+    }
+}
+
+/// Is the control with `id` drawn whole within the window?
+fn within(app: &AppWindow, id: &str, width: f32) -> bool {
+    find_by_accessible_id(app, id).is_some_and(|control| {
+        let (left, right) = edges(&control);
+        left >= 0.0 && right <= width
+    })
+}
+
+/// The pairing wizard by keys in couch mode's least window, opened from
+/// the TVs' "+": its discovered rows, the manual entry's three stops,
+/// the footer, the configure step, a failed handshake's two buttons
+/// and the last step's Close, each focused where it is drawn whole, with
+/// nothing past the window's edge on the way.
+#[test]
+fn the_wizard_is_walked_by_keys_in_a_narrow_window() {
+    let app = app(true, LEAST);
+    let nav = app.global::<Nav>();
+    let wizard = app.global::<PairingWizard>();
+    fill_wizard(&app);
+    wizard.set_manual_ip("192.168.1.60".into());
+    let weak = app.as_weak();
+    wizard.on_selected_changed(move |i| {
+        if let Some(app) = weak.upgrade() {
+            app.global::<PairingWizard>().set_selected_index(i);
+        }
+    });
+    // Next steps on; Pair fails the handshake, as a TV that refuses does.
+    let weak = app.as_weak();
+    wizard.on_step_next(move || {
+        if let Some(app) = weak.upgrade() {
+            let wizard = app.global::<PairingWizard>();
+            wizard.set_step(wizard.get_step() + 1);
+            if wizard.get_step() == 3 {
+                wizard.set_pair_phase("failed".into());
+            }
+        }
+    });
+    let weak = app.as_weak();
+    wizard.on_step_back(move || {
+        if let Some(app) = weak.upgrade() {
+            let wizard = app.global::<PairingWizard>();
+            wizard.set_step(wizard.get_step() - 1);
+        }
+    });
+    let retried = Rc::new(Cell::new(0));
+    let sink = retried.clone();
+    wizard.on_retry_pair(move || sink.set(sink.get() + 1));
+    let weak = app.as_weak();
+    wizard.on_finish(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<PairingWizard>().set_active(false);
+        }
+    });
+    let lands = |id: &str| {
+        assert_eq!(nav.get_focus_id(), id);
+        assert!(within(&app, id, LEAST), "{id} is drawn whole");
+        assert_eq!(overruns(&app, LEAST), Vec::<String>::new(), "on {id}");
+    };
+
+    app.invoke_focus_active_sidebar_item();
+    press(&app, Key::RightArrow);
+    press(&app, Key::UpArrow);
+    assert_eq!(nav.get_focus_id(), "tvs-pair-button");
+    press(&app, Key::Return);
+    settle();
+    assert!(wizard.get_active());
+
+    // The discovered rows, then on down to the manual entry, along it,
+    // and down to the footer.
+    for row in ["wizard-row-cec-0", "wizard-row-lg-1", "wizard-row-lg-2"] {
+        lands(row);
+        press(&app, Key::DownArrow);
+    }
+    lands("wizard-manual-vendor");
+    press(&app, Key::RightArrow);
+    lands("wizard-manual-address");
+    press(&app, Key::RightArrow);
+    lands("wizard-manual-continue");
+    press(&app, Key::LeftArrow);
+    lands("wizard-manual-address");
+    press(&app, Key::DownArrow);
+    lands("wizard-cancel-button");
+    press(&app, Key::RightArrow);
+    lands("wizard-next-button");
+    assert_eq!(
+        wizard.get_selected_index(),
+        2,
+        "the last row focused is picked"
+    );
+
+    // Configure: Next is Pair, Back beside it.
+    press(&app, Key::Return);
+    assert_eq!(wizard.get_step(), 2);
+    lands("wizard-next-button");
+    press(&app, Key::LeftArrow);
+    lands("wizard-back-button");
+    press(&app, Key::RightArrow);
+    press(&app, Key::Return);
+
+    // The handshake failed: Next is out, a column request lands on
+    // Cancel, and the failure's two buttons are the row above.
+    assert_eq!(wizard.get_step(), 3);
+    nav.invoke_request_column(2);
+    settle();
+    lands("wizard-cancel-button");
+    press(&app, Key::UpArrow);
+    lands("wizard-retry-button");
+    press(&app, Key::RightArrow);
+    lands("wizard-back-to-discovery-button");
+    press(&app, Key::LeftArrow);
+    press(&app, Key::Return);
+    assert_eq!(retried.get(), 1, "Return on Retry retries");
+
+    // Paired: Close finishes, and the list takes over.
+    wizard.set_step(4);
+    nav.invoke_request_column(2);
+    settle();
+    lands("wizard-next-button");
+    press(&app, Key::Return);
+    settle();
+    assert!(!wizard.get_active());
+    assert!(shown(&app, &row(OFFICE)));
 }

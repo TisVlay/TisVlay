@@ -1208,7 +1208,12 @@ export component LineEditField inherits Rectangle {
                 // Clipped to nothing, the input couldn't take focus.
                 min-width: 1px;
 
-                if root.text == "" && !field.has-focus: Text {
+                // Hidden rather than gone once typed into or focused, so
+                // that the field measures the same whatever it shows: a
+                // layout around it doesn't move as it's used, and a line
+                // that wraps it doesn't take it for nothing.
+                Text {
+                    visible: root.text == "" && !field.has-focus;
                     width: 100%;
                     height: 100%;
                     vertical-alignment: center;
@@ -2431,11 +2436,11 @@ export component ResetSlot inherits Rectangle {
 // ConfirmDialog — generic OK/Cancel modal scrim.
 // =============================================================================
 //
-// 380-wide card centered on the pane with a translucent scrim
-// behind. The content height grows with the message so long
-// "this profile is used by …" lists don't clip. Clicking the scrim
-// or Cancel dismisses; Confirm fires `confirmed()` and the caller
-// closes by clearing whatever state was driving `open`.
+// 380-wide card (narrower in a narrow pane) centered on the pane
+// with a translucent scrim behind. The content height grows with the
+// message so long "this profile is used by …" lists don't clip.
+// Clicking the scrim or Cancel dismisses; Confirm fires `confirmed()`
+// and the caller closes by clearing whatever state was driving `open`.
 
 export component ConfirmDialog inherits Rectangle {
     in property <bool> open: false;
@@ -2541,12 +2546,14 @@ export component ConfirmDialog inherits Rectangle {
             clicked => { root.cancelled(); }
         }
 
-        Rectangle {
+        card := Rectangle {
             background: Theme.surface;
             border-radius: Design.radius-card;
             border-color: Theme.border;
             border-width: Design.border-thin;
-            width: 380px;
+            // A pane narrower than the card and its margins narrows it,
+            // the message wrapping instead.
+            width: min(380px, parent.width - 2 * Design.pad-pane);
             // Grow with content; `max()` enforces the 170px floor so
             // short messages keep the same visual weight as before.
             height: max(170px, card-layout.preferred-height);
@@ -2700,12 +2707,13 @@ export component NameInputDialog inherits Rectangle {
             clicked => { root.cancelled(); }
         }
 
-        Rectangle {
+        card := Rectangle {
             background: Theme.surface;
             border-radius: Design.radius-card;
             border-color: Theme.border;
             border-width: Design.border-thin;
-            width: 380px;
+            // Narrows in a narrow pane, as `ConfirmDialog`'s card does.
+            width: min(380px, parent.width - 2 * Design.pad-pane);
             height: max(220px, card-layout.preferred-height);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
