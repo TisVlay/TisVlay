@@ -391,6 +391,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    #[tracing_test::traced_test]
     async fn private_bus_claim_properties_activation_and_handoff() {
         let bus = tisvlay_test::dbus::PrivateBus::isolated();
         let (claim, activation) =
@@ -469,6 +470,21 @@ pub(crate) mod tests {
             ""
         );
         replacement.close().await.unwrap();
+        assert!(logs_contain("bus name claimed"));
+        assert!(logs_contain("proxying Activate"));
+    }
+
+    /// A connection that has closed can't claim the name, and says which.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_closed_connection_fails_the_claim_naming_the_name() {
+        let bus = tisvlay_test::dbus::PrivateBus::isolated();
+        let connection = bus.connect().await.unwrap();
+        let closed = connection.clone();
+        connection.close().await.unwrap();
+        let Err(error) = claim_on_connection(closed, None).await else {
+            panic!("a closed connection claimed the name")
+        };
+        assert!(format!("{error:#}").contains(APP_ID), "{error:#}");
     }
 
     /// A released name is free for the next launch while handles to the

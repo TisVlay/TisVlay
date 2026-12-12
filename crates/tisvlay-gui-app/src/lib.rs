@@ -74,7 +74,7 @@ use tisvlay::{
     DaemonClient, NotificationCategory, NotificationSettingsPatch, SessionClient, TrayClient,
 };
 use tisvlay_core::DEFAULT_SYSTEM_PROFILE_UUID;
-use tisvlay_runtime::client::{Coalescer, ReconcilerMap};
+use tisvlay_runtime::client::{APP_ID, Coalescer, ReconcilerMap};
 use tokio::sync::{Notify, RwLock, mpsc};
 use tracing::{debug, info, warn};
 
@@ -625,8 +625,7 @@ pub fn run() -> Result<()> {
     // user re-launches without going through our D-Bus Activate
     // handler. Must be called before the AppWindow is shown: winit
     // reads the app id when it builds the first window.
-    slint::set_xdg_app_id(tisvlay_runtime::client::APP_ID)
-        .context("Failed to set Wayland app_id")?;
+    slint::set_xdg_app_id(APP_ID).context("Failed to set Wayland app_id")?;
 
     let app = AppWindow::new()?;
 
