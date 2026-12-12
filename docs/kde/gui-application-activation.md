@@ -6,8 +6,8 @@
 
 When a user launches the GUI from any entry point:
 
-1. KIO's `DBusActivationRunner` (`kio/src/gui/dbusactivationrunner.cpp`) opens a D-Bus call to `org.freedesktop.Application.Activate` on `org.tisvlay.Gui`.
-2. If the GUI isn't running, `dbus-daemon` auto-spawns it via the `.service` file at `share/dbus-1/services/org.tisvlay.Gui.service` and queues the call.
+1. KIO's `DBusActivationRunner` (`kio/src/gui/dbusactivationrunner.cpp`) opens a D-Bus call to `org.freedesktop.Application.Activate` on `io.github.tisvlay.TisVlay`, the app ID.
+2. If the GUI isn't running, `dbus-daemon` auto-spawns it via the `.service` file at `share/dbus-1/services/io.github.tisvlay.TisVlay.service` and queues the call.
 3. The GUI process claims the bus name, registers its `Application` interface, and responds to the queued call.
 4. The `Activate` handler dispatches on window-existence state: cold-spawn (apply the activation token at window creation) or re-activation (pulse the taskbar).
 
@@ -68,7 +68,7 @@ This is compositor configuration, not a Slint or winit setting. The `request_use
 ## `gdbus` smoke-test caveat
 
 ```sh
-gdbus call --session --dest org.tisvlay.Gui --object-path /org/tisvlay/Gui \
+gdbus call --session --dest io.github.tisvlay.TisVlay --object-path /io/github/tisvlay/TisVlay \
     --method org.freedesktop.Application.Activate '{}'
 ```
 

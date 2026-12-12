@@ -46,6 +46,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
         # The tray's sample settings file, which its tests hold to the
         # defaults.
         ../../docs/configs/tray.toml
+        # The metainfo the package installs.
+        ../../packaging/freedesktop/io.github.tisvlay.TisVlay.metainfo.xml
         ../../packaging/licensing
         ../../packaging/systemd
       ]
@@ -92,7 +94,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   # the file or inlining a string in module.nix — `.desktop`
   # entries are application metadata, not system policy, and
   # this is the universal convention. Mirrors the static
-  # packaging/freedesktop/org.tisvlay.Gui.desktop used verbatim
+  # packaging/freedesktop/io.github.tisvlay.TisVlay.desktop used verbatim
   # by nfpm .deb / .rpm builds; the two are kept in sync by
   # hand (drift visible at code-review time).
   #
@@ -102,7 +104,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   # for relative Exec entries.
   desktopItems = [
     (makeDesktopItem {
-      name = "org.tisvlay.Gui";
+      name = "io.github.tisvlay.TisVlay";
       desktopName = "TisVlay";
       genericName = "TV Display Control";
       comment = "Control connected TVs from the desktop";
@@ -123,7 +125,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
         "control"
       ];
       startupNotify = true;
-      startupWMClass = "org.tisvlay.Gui";
+      startupWMClass = "io.github.tisvlay.TisVlay";
       dbusActivatable = true;
       # Emits SingleMainWindow=true per spec 1.5. The helper also
       # writes Version=1.5 automatically, so neither needs an
@@ -176,10 +178,14 @@ rustPlatform.buildRustPackage (finalAttrs: {
   postInstall = ''
     install -Dm0644 packaging/licensing/NOTICE -t $out/share/doc/tisvlay/
     install -Dm0644 packaging/licensing/THIRD-PARTY-LICENSES.html -t $out/share/doc/tisvlay/
-    install -Dm0644 packaging/systemd/org.tisvlay.Gui.service -t $out/share/dbus-1/services/
+    install -Dm0644 packaging/systemd/io.github.tisvlay.TisVlay.service -t $out/share/dbus-1/services/
 
-    substituteInPlace $out/share/dbus-1/services/org.tisvlay.Gui.service \
+    substituteInPlace $out/share/dbus-1/services/io.github.tisvlay.TisVlay.service \
       --replace-fail 'Exec=/usr/bin/tisvlay-gui' "Exec=$out/bin/tisvlay-gui"
+
+    # What a software center shows of the window, as the other packages
+    # install it.
+    install -Dm0644 packaging/freedesktop/io.github.tisvlay.TisVlay.metainfo.xml -t $out/share/metainfo/
 
     # Shell completions. Regenerated here from the just-installed binary
     # rather than reading the nfpm-side packaging/completions/ (gitignored,

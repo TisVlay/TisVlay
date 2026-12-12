@@ -232,6 +232,8 @@
                 # desktop-file-validate checks the settings window's desktop
                 # entry (`just desktop-entry`).
                 desktop-file-utils
+                # appstreamcli checks its metainfo (`just metainfo`).
+                appstream
                 # Pins a newly added action to its commit SHA, with the
                 # release in a comment (docs/build.md § Workflows).
                 pinact

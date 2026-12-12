@@ -613,16 +613,22 @@ async fn open_gui(pending: Arc<std::sync::atomic::AtomicBool>) {
 /// surfaceless, so it has no useful `xdg-activation-v1` token to pass;
 /// the GUI handles the raise/attention UX itself.
 async fn activate_gui() -> Result<()> {
-    use std::collections::HashMap;
-    use zbus::zvariant::Value as ZValue;
-
     let conn = zbus::Connection::session()
         .await
         .context("connect to session bus")?;
+    activate_gui_on(&conn).await
+}
+
+/// [`activate_gui`] on a bus already connected to: the window is asked
+/// for by its app ID.
+async fn activate_gui_on(conn: &zbus::Connection) -> Result<()> {
+    use std::collections::HashMap;
+    use zbus::zvariant::Value as ZValue;
+
     let proxy = zbus::Proxy::new(
-        &conn,
-        "org.tisvlay.Gui",
-        "/org/tisvlay/Gui",
+        conn,
+        tisvlay_runtime::client::APP_ID,
+        tisvlay_runtime::client::APP_OBJECT_PATH,
         "org.freedesktop.Application",
     )
     .await
@@ -1608,5 +1614,42 @@ mod orchestration_tests {
             ]
         );
         restarted.run_until(std::future::ready(())).await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod activation_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use zbus::zvariant::OwnedValue;
+
+    /// What the window serves for activation, counting the calls.
+    struct Window(mpsc::UnboundedSender<()>);
+
+    #[zbus::interface(name = "org.freedesktop.Application")]
+    impl Window {
+        fn activate(&self, _platform_data: HashMap<String, OwnedValue>) {
+            self.0.send(()).unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn settings_asks_for_the_window_by_its_app_id() {
+        let bus = tisvlay_test::dbus::PrivateBus::isolated();
+        let window = bus.connect().await.unwrap();
+        let (activated, mut activations) = mpsc::unbounded_channel();
+        window
+            .object_server()
+            .at(tisvlay_runtime::client::APP_OBJECT_PATH, Window(activated))
+            .await
+            .unwrap();
+        window
+            .request_name(tisvlay_runtime::client::APP_ID)
+            .await
+            .unwrap();
+
+        let tray = bus.connect().await.unwrap();
+        activate_gui_on(&tray).await.unwrap();
+        activations.try_recv().expect("the window was activated");
     }
 }

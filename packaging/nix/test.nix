@@ -3,7 +3,8 @@
 # Exercises the module end-to-end: imports it, enables the service,
 # and verifies the system daemon reaches `active (running)`, exposes
 # its zenoh socket with the group-gated permissions, and answers the
-# CLI's liveliness/vendor probes, on the package it's given.
+# CLI's liveliness/vendor probes, on the package it's given; and that
+# the package puts the window's files where a desktop looks for them.
 #
 # User services (`tisvlay-session`, `tisvlay-tray`) are not auto-started
 # because their `wantedBy = graphical-session.target` requires a real
@@ -126,6 +127,20 @@ pkgs.testers.runNixOSTest {
         "systemctl --global list-unit-files tisvlay-tray.service "
         "| grep -q tisvlay-tray"
     )
+
+    # The window's desktop entry, the bus's service file for it and its
+    # metainfo are in the system profile under the app ID, where a
+    # launcher, the session bus and a software center look.
+    share = "/run/current-system/sw/share"
+    app_id = "io.github.tisvlay.TisVlay"
+    entry = machine.succeed(f"cat {share}/applications/{app_id}.desktop")
+    assert "DBusActivatable=true" in entry, entry
+    assert f"StartupWMClass={app_id}" in entry, entry
+    service = machine.succeed(f"cat {share}/dbus-1/services/{app_id}.service")
+    assert f"Name={app_id}" in service, service
+    assert "/bin/tisvlay-gui" in service and "/usr/bin" not in service, service
+    metainfo = machine.succeed(f"cat {share}/metainfo/{app_id}.metainfo.xml")
+    assert f'<launchable type="desktop-id">{app_id}.desktop</launchable>' in metainfo, metainfo
 
     # The polkit rule letting the daemon's user put the machine to sleep
     # (a system profile's on_tv_power_off) is installed, for that user.
