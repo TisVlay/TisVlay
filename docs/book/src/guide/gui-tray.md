@@ -77,7 +77,7 @@ When the window is too narrow for a list and its page side by side, as on a smal
 
 ## Tray applet (`tisvlay-tray`)
 
-The tray applet starts with your graphical session. Click its icon for a menu with one submenu per TV, and a **Settings** entry that opens the window.
+The tray applet starts with your graphical session. **Right-click** its icon for a menu with one submenu per TV, and a **Settings** entry that opens the window. A **left click** on the icon opens the window too, or brings it to the front, as KDE Plasma's tray has the two. With GNOME's AppIndicator extension, which hasn't been tried, it should take a double click to open the window: a single left click opens the menu there, after the moment the desktop waits for a second click.
 
 The icon is a display with a mark at its lower right for [how your TVs' automation stands](./automation.md#how-a-tvs-automation-stands), the one that most wants a look across all of them: a green play when all is well, down to a red warning sign. With no managed TV it's the display alone, and a red error sign means the service isn't running or is on another release. Each TV's own menu entry has the same mark by itself, dimmed while that TV is off, and a TV that isn't simply automated says why at the top of its submenu.
 
