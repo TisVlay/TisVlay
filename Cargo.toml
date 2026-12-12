@@ -6,6 +6,7 @@ members = [
     "crates/tisvlay-lg",
     "crates/tisvlay-mock",
     "crates/tisvlay-cec",
+    "crates/tisvlay-ir",
     "crates/tisvlay-test",
     "crates/tisvlay-protocol",
     "crates/tisvlay-world",
