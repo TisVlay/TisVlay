@@ -36,7 +36,7 @@ Which controls appear depends on what the TV supports; an HDMI-CEC TV, for examp
 
 ## 4. Use the tray icon
 
-TisVlay also adds a tray icon. Click it for a menu with one submenu per TV (power, input, backlight, screen, volume, mute), and a **Settings** entry that opens the app. Hover over the icon for a summary of each TV, or scroll over it to adjust volume or backlight.
+TisVlay also adds a tray icon. Right-click it for a menu with one submenu per TV (power, input, backlight, screen, volume, mute), and a **Settings** entry that opens the app. On KDE Plasma a left click on the icon opens the app directly. Hover over the icon for a summary of each TV, or scroll over it to adjust volume or backlight.
 
 ![The tray menu open on the Office TV](../docs/screenshots/system_tray_menu.png)
 

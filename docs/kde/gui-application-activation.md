@@ -1,6 +1,6 @@
 # GUI application activation on KDE Plasma 6 Wayland
 
-`tisvlay-gui` integrates with desktop launchers (app menu, KRunner, `.desktop` entry, the tray's "Settings" button) via the freedesktop `org.freedesktop.Application` D-Bus interface. This doc captures the non-obvious behaviors the handshake relies on — things that were discovered through live testing on KDE Plasma 6 Wayland and aren't apparent from reading the spec alone.
+`tisvlay-gui` integrates with desktop launchers (app menu, KRunner, `.desktop` entry, the tray's icon and its "Settings" entry) via the freedesktop `org.freedesktop.Application` D-Bus interface. This doc captures the non-obvious behaviors the handshake relies on — things that were discovered through live testing on KDE Plasma 6 Wayland and aren't apparent from reading the spec alone.
 
 ## Activation flow overview
 
@@ -16,6 +16,17 @@ Implementation is split across:
 - [`crates/tisvlay-gui-app/src/dbus.rs`](../../crates/tisvlay-gui-app/src/dbus.rs) — `try_claim_and_serve` (bus claim + interface registration), `ApplicationService::raise` (Activate dispatch).
 - [`crates/tisvlay-gui-app/src/lib.rs`](../../crates/tisvlay-gui-app/src/lib.rs) — `BackendSelector::with_winit_window_attributes_hook` consumes the cold-spawn token at `AppWindow::new()` time.
 - [`crates/tisvlay-tray/src/lib.rs`](../../crates/tisvlay-tray/src/lib.rs) — `activate_gui` calls the GUI's `Application.Activate` with empty `platform_data` (the tray is surfaceless, see below).
+
+## The tray's icon and its Settings entry
+
+The tray asks for the window on two clicks: its menu's **Settings** entry, and the host's `Activate` on its icon. Both go through `TvTray::open_settings` ([`crates/tisvlay-tray/src/tray.rs`](../../crates/tisvlay-tray/src/tray.rs)), which drops a click while an asking is in flight, and then `activate_gui`. ksni serves the host an `Activate` method only for a tray that leaves its `MENU_ON_ACTIVATE` off: with it on, ksni serves the item without the method and sets `ItemIsMenu`, which gives the left click to the menu.
+
+Which click calls `Activate` is each host's to say:
+
+- **KDE Plasma's system tray** calls it on a left click, and opens the menu instead only if the call fails; a right click asks for the menu (`ContextMenu`) and a middle click calls `SecondaryActivate` (`applets/systemtray/package/contents/ui/items/StatusNotifierItem.qml`).
+- **GNOME's AppIndicator extension** looks for an `Activate` method by introspection (`appIndicator.js`). Where there is one, a single left click waits out the desktop's double-click time and then opens the menu, a double click calls `Activate`, and a right click opens the menu at once (`indicatorStatusIcon.js`). So there the window takes a double click.
+
+Neither has been clicked on a real panel: [a concern](../concerns/tray-clicks-unobserved.md) holds what is unobserved.
 
 ## Register-before-claim ordering invariant
 
@@ -74,7 +85,7 @@ gdbus call --session --dest org.tisvlay.Gui --object-path /org/tisvlay/Gui \
 
 This is fine for verifying the **spawn** path under D-Bus auto-activation: kill any running instance, run the command, watch a fresh GUI window appear.
 
-It is **not** a valid smoke test for the **raise-existing-window** path. `gdbus` from a non-Wayland-surface shell can't obtain a token, so even when the call succeeds the window may not pulse under default KWin FSP (and won't raise at all). For end-to-end "raise an existing window" verification, click the tray's "Settings" button or use the app menu / KRunner entry — those go through the GUI's own `request_user_attention` path which doesn't need a launcher-supplied token.
+It is **not** a valid smoke test for the **raise-existing-window** path. `gdbus` from a non-Wayland-surface shell can't obtain a token, so even when the call succeeds the window may not pulse under default KWin FSP (and won't raise at all). For end-to-end "raise an existing window" verification, click the tray's icon or its "Settings" entry, or use the app menu / KRunner entry — those go through the GUI's own `request_user_attention` path which doesn't need a launcher-supplied token.
 
 ## Open questions
 

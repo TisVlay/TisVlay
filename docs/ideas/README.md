@@ -58,7 +58,7 @@ Deferred-work index. Each entry is a self-contained spec with rationale, path fo
 - [Optional help on the shared `Group` widget (from CtrlAssist)](gui-group-help.md)
 - [The tray's scroll wheel counted in notches (from CtrlAssist)](tray-scroll-wheel-notches.md)
 - [Ids of their own for a detail's hidden copy (from CtrlAssist)](gui-hidden-copy-focus-ids.md)
-- [Smaller things CtrlAssist does differently (window without a session bus, tray left click, os-release, focused VM checks, tray notifications)](from-ctrlassist-smaller.md)
+- [Smaller things CtrlAssist does differently (window without a session bus, os-release, focused VM checks, tray notifications)](from-ctrlassist-smaller.md)
 - [Contextual-help pencil/info double-affordance density](contextual-help-followups.md)
 - [Row navigation in the detail panes (how TV and game menus generalize directional navigation, behind the GUI's row model; the deferred inline row editor and hint strip)](gui-spatial-navigation.md)
 

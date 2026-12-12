@@ -596,7 +596,7 @@ async fn execute(
     }
 }
 
-/// Open the window for a click on Settings. The menu's callback set
+/// Open the window for a click on Settings or on the icon. The tray set
 /// `pending` before it sent the command, and drops further clicks while
 /// it is set: cleared once the Activate has returned, so that the next
 /// click is taken, and so that one activation is in flight at most.
