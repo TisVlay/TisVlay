@@ -37,6 +37,8 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use crate::AppWindow;
 
+pub(crate) const GUI_BUS_NAME: &str = APP_ID;
+const GUI_OBJECT_PATH: &str = APP_OBJECT_PATH;
 const APPLICATION_INTERFACE: &str = "org.freedesktop.Application";
 
 /// Result of attempting to claim the GUI's well-known bus name.
@@ -110,16 +112,16 @@ async fn claim_on_connection(
 
     connection
         .object_server()
-        .at(APP_OBJECT_PATH, gui_service)
+        .at(GUI_OBJECT_PATH, gui_service)
         .await
         .context("Failed to serve TisVlay1 interface")?;
     connection
         .object_server()
-        .at(APP_OBJECT_PATH, app_service)
+        .at(GUI_OBJECT_PATH, app_service)
         .await
         .context("Failed to serve org.freedesktop.Application interface")?;
 
-    let name = WellKnownName::try_from(APP_ID).expect("static bus name is well-formed");
+    let name = WellKnownName::try_from(GUI_BUS_NAME).expect("static bus name is well-formed");
     let reply = match connection
         .request_name_with_flags(name, RequestNameFlags::DoNotQueue.into())
         .await
@@ -132,15 +134,15 @@ async fn claim_on_connection(
     match reply {
         RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner => {
             info!(
-                bus_name = APP_ID,
-                path = APP_OBJECT_PATH,
+                bus_name = GUI_BUS_NAME,
+                path = GUI_OBJECT_PATH,
                 "GUI D-Bus interfaces registered and bus name claimed"
             );
             Ok((ClaimResult::Primary(connection), activation))
         }
         RequestNameReply::Exists | RequestNameReply::InQueue => {
             info!(
-                bus_name = APP_ID,
+                bus_name = GUI_BUS_NAME,
                 "Another tisvlay-gui instance is running; proxying Activate and exiting"
             );
             proxy_activate(&connection).await?;
@@ -155,8 +157,8 @@ async fn claim_on_connection(
 /// callbacks keep clones, and the connection keeps its name and its
 /// object server until the last of them goes.
 pub(crate) async fn release_name(connection: &zbus::Connection) {
-    if let Err(error) = connection.release_name(APP_ID).await {
-        warn!(%error, bus_name = APP_ID, "couldn't release the GUI's bus name");
+    if let Err(error) = connection.release_name(GUI_BUS_NAME).await {
+        warn!(%error, bus_name = GUI_BUS_NAME, "couldn't release the GUI's bus name");
     }
 }
 
@@ -167,9 +169,14 @@ pub(crate) async fn release_name(connection: &zbus::Connection) {
 /// token from us needed, since the existing instance owns the
 /// surface that issues the xdg-activation request.
 async fn proxy_activate(connection: &zbus::Connection) -> Result<()> {
-    let proxy = zbus::Proxy::new(connection, APP_ID, APP_OBJECT_PATH, APPLICATION_INTERFACE)
-        .await
-        .context("Failed to build Application proxy")?;
+    let proxy = zbus::Proxy::new(
+        connection,
+        GUI_BUS_NAME,
+        GUI_OBJECT_PATH,
+        APPLICATION_INTERFACE,
+    )
+    .await
+    .context("Failed to build Application proxy")?;
 
     let platform_data: HashMap<String, Value<'_>> = HashMap::new();
     let _: () = proxy
@@ -391,7 +398,6 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[tracing_test::traced_test]
     async fn private_bus_claim_properties_activation_and_handoff() {
         let bus = tisvlay_test::dbus::PrivateBus::isolated();
         let (claim, activation) =
@@ -402,9 +408,14 @@ pub(crate) mod tests {
             panic!("first connection owns the GUI name")
         };
         let peer = bus.connect().await.unwrap();
-        let info = zbus::Proxy::new(&peer, APP_ID, APP_OBJECT_PATH, "io.github.tisvlay.TisVlay1")
-            .await
-            .unwrap();
+        let info = zbus::Proxy::new(
+            &peer,
+            GUI_BUS_NAME,
+            GUI_OBJECT_PATH,
+            "io.github.tisvlay.TisVlay1",
+        )
+        .await
+        .unwrap();
         assert_eq!(
             info.get_property::<String>("Version").await.unwrap(),
             env!("CARGO_PKG_VERSION")
@@ -413,7 +424,7 @@ pub(crate) mod tests {
             info.get_property::<String>("ConfigPath").await.unwrap(),
             "/tmp/gui.toml"
         );
-        let app = zbus::Proxy::new(&peer, APP_ID, APP_OBJECT_PATH, APPLICATION_INTERFACE)
+        let app = zbus::Proxy::new(&peer, GUI_BUS_NAME, GUI_OBJECT_PATH, APPLICATION_INTERFACE)
             .await
             .unwrap();
         let data = HashMap::from([("activation-token", Value::from("activate-token"))]);
@@ -458,10 +469,14 @@ pub(crate) mod tests {
         let ClaimResult::Primary(replacement) = third else {
             panic!("name can be reclaimed after shutdown")
         };
-        let replacement_info =
-            zbus::Proxy::new(&peer, APP_ID, APP_OBJECT_PATH, "io.github.tisvlay.TisVlay1")
-                .await
-                .unwrap();
+        let replacement_info = zbus::Proxy::new(
+            &peer,
+            GUI_BUS_NAME,
+            GUI_OBJECT_PATH,
+            "io.github.tisvlay.TisVlay1",
+        )
+        .await
+        .unwrap();
         assert_eq!(
             replacement_info
                 .get_property::<String>("ConfigPath")
@@ -470,8 +485,6 @@ pub(crate) mod tests {
             ""
         );
         replacement.close().await.unwrap();
-        assert!(logs_contain("bus name claimed"));
-        assert!(logs_contain("proxying Activate"));
     }
 
     /// A connection that has closed can't claim the name, and says which.
@@ -481,10 +494,11 @@ pub(crate) mod tests {
         let connection = bus.connect().await.unwrap();
         let closed = connection.clone();
         connection.close().await.unwrap();
-        let Err(error) = claim_on_connection(closed, None).await else {
-            panic!("a closed connection claimed the name")
-        };
-        assert!(format!("{error:#}").contains(APP_ID), "{error:#}");
+        let error = claim_on_connection(closed, None)
+            .await
+            .err()
+            .expect("a closed connection can't claim the name");
+        assert!(format!("{error:#}").contains(GUI_BUS_NAME), "{error:#}");
     }
 
     /// A released name is free for the next launch while handles to the

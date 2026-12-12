@@ -6805,7 +6805,6 @@ dependencies = [
  "tisvlay-tray",
  "tokio",
  "tracing",
- "tracing-test",
  "uuid",
  "webbrowser",
  "wl-clipboard-rs",
