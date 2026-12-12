@@ -736,19 +736,32 @@ component StepConfigure {
                         label: root.selected-vendor-name == "" ? "—" : root.selected-vendor-name;
                     }
                 }
+                // Wrap (not elide) so the full v6 address stays
+                // visible — wizard step 2 is where the user confirms
+                // what they're pairing. The model goes to the next line
+                // where the two don't fit on one, and the address, a
+                // single word, breaks between its characters only where
+                // it is wider than the line alone.
                 VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 1;
-                    Text {
-                        text: root.selected-address
-                            + (root.selected-hw-model != "" ? (" · " + root.selected-hw-model) : "");
-                        color: Theme.text-dim;
-                        font-size: Design.font-helper;
-                        font-family: Theme.mono-font;
-                        // Wrap (not elide) so the full v6 address
-                        // stays visible — wizard step 2 is where the
-                        // user confirms what they're pairing.
-                        wrap: word-wrap;
+                    FlexboxLayout {
+                        alignment: start;
+                        flex-wrap: wrap;
+                        Text {
+                            text: root.selected-address;
+                            color: Theme.text-dim;
+                            font-size: Design.font-helper;
+                            font-family: Theme.mono-font;
+                            wrap: char-wrap;
+                        }
+                        if root.selected-hw-model != "": Text {
+                            text: " · " + root.selected-hw-model;
+                            color: Theme.text-dim;
+                            font-size: Design.font-helper;
+                            font-family: Theme.mono-font;
+                            wrap: word-wrap;
+                        }
                     }
                 }
             }
