@@ -1009,6 +1009,7 @@ export component AppWindow inherits Window {
     ToastView {
         x: (root.width - self.width) / 2;
         y: 24px;
+        room: root.width - 2 * Design.pad-pane;
     }
 
     // Contextual-help bubble overlay. Rendered last (top-most) and at

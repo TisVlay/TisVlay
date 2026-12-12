@@ -1575,6 +1575,7 @@ component TvDetail inherits Rectangle {
                             alignment: center;
                             ThemedButton {
                                 nav-row: root.re-pair-row;
+                                accessible-id: root.id-prefix + "re-pair-button";
                                 text: @tr("Re-pair");
                                 clicked => { root.request-re-pair(); }
                             }
