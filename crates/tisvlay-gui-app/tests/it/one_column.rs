@@ -885,7 +885,7 @@ fn the_panes_with_no_list_fit_a_narrow_window() {
         component(
             "tisvlay-gui",
             "GUI",
-            "(org.tisvlay.Gui)",
+            "(io.github.tisvlay.TisVlay)",
             "/home/someone/.config/tisvlay/gui.toml",
         ),
         component("tisvlay", "CLI", "", ""),

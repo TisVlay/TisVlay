@@ -330,7 +330,7 @@ pub(crate) fn make_about_components(
                 "tisvlay-daemon" => tisvlay_protocol::keys::daemon_alive(site),
                 "tisvlay-session" => tisvlay_protocol::keys::user_alive_session(site),
                 "tisvlay-tray" => tisvlay_protocol::keys::user_alive_tray(site),
-                "tisvlay-gui" => crate::dbus::GUI_BUS_NAME.to_string(),
+                "tisvlay-gui" => tisvlay_runtime::client::APP_ID.to_string(),
                 _ => String::new(),
             };
             let cells = match *name {
