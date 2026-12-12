@@ -299,7 +299,7 @@ fn shown(app: &AppWindow, id: &str) -> bool {
 
 fn click(app: &AppWindow, id: &str) {
     find_by_accessible_id(app, id)
-        .unwrap_or_else(|| unreachable!("no `{id}` is showing"))
+        .expect("the control clicked is showing")
         .mock_single_click(PointerEventButton::Left);
     settle();
 }
@@ -370,17 +370,20 @@ fn nothing_is_drawn_outside_a_narrow_window_on_either_side_of_the_switch() {
         app.invoke_focus_active_sidebar_item();
         press(&app, Key::RightArrow);
         let tvs_at = threshold(&app, &detail(OFFICE, "power"));
-        for (index, uuid) in [OFFICE, OFFICE_CEC].into_iter().enumerate() {
+        for (index, (uuid, name)) in [(OFFICE, "Office"), (OFFICE_CEC, "Office (CEC)")]
+            .into_iter()
+            .enumerate()
+        {
             for width in [narrowest, tvs_at - 1.0, tvs_at] {
                 resize(&app, width);
                 nav.invoke_request_column(1);
                 app.set_selected_tv_index(i32::try_from(index).expect("a short list"));
                 settle();
-                check(&app, &format!("couch {couch}, {uuid}'s list"), width);
+                check(&app, &format!("couch {couch}, {name}'s list"), width);
                 nav.invoke_request_column(2);
                 settle();
-                assert!(shown(&app, &detail(uuid, "power")), "{uuid} at {width}");
-                check(&app, &format!("couch {couch}, {uuid}'s detail"), width);
+                assert!(shown(&app, &detail(uuid, "power")), "{name} at {width}");
+                check(&app, &format!("couch {couch}, {name}'s detail"), width);
             }
         }
 
@@ -390,17 +393,20 @@ fn nothing_is_drawn_outside_a_narrow_window_on_either_side_of_the_switch() {
         app.invoke_focus_active_sidebar_item();
         press(&app, Key::RightArrow);
         let profiles_at = threshold(&app, "profiles-duplicate-button");
-        for (kind, uuid) in [(ProfileKind::System, WORK), (ProfileKind::User, QUIET)] {
+        for (kind, uuid, name) in [
+            (ProfileKind::System, WORK, "Work"),
+            (ProfileKind::User, QUIET, "Quiet"),
+        ] {
             for width in [narrowest, profiles_at - 1.0, profiles_at] {
                 resize(&app, width);
                 nav.invoke_request_column(1);
                 select_profile(&app, kind, uuid);
                 settle();
-                check(&app, &format!("couch {couch}, {uuid}'s list"), width);
+                check(&app, &format!("couch {couch}, {name}'s list"), width);
                 nav.invoke_request_column(2);
                 settle();
-                assert!(shown(&app, "profiles-fields-help"), "{uuid} at {width}");
-                check(&app, &format!("couch {couch}, {uuid}'s detail"), width);
+                assert!(shown(&app, "profiles-fields-help"), "{name} at {width}");
+                check(&app, &format!("couch {couch}, {name}'s detail"), width);
             }
         }
         switches.push((tvs_at, profiles_at));
@@ -435,27 +441,30 @@ fn a_desktop_window_shows_one_column_only_where_tiled_narrower_than_its_least() 
         resize(&app, width);
         app.set_active_pane(Pane::Tvs);
         settle();
-        for (index, uuid) in [OFFICE, OFFICE_CEC].into_iter().enumerate() {
+        for (index, (uuid, name)) in [(OFFICE, "Office"), (OFFICE_CEC, "Office (CEC)")]
+            .into_iter()
+            .enumerate()
+        {
             app.set_selected_tv_index(i32::try_from(index).expect("a short list"));
             settle();
             assert!(
                 shown(&app, &row(uuid)) && shown(&app, &detail(uuid, "power")),
-                "{uuid} at {width}"
+                "{name} at {width}"
             );
         }
         app.set_active_pane(Pane::Profiles);
         settle();
-        for (kind, uuid) in [
-            (ProfileKind::System, SYSTEM_DEFAULT),
-            (ProfileKind::System, WORK),
-            (ProfileKind::User, USER_DEFAULT),
-            (ProfileKind::User, QUIET),
+        for (kind, uuid, name) in [
+            (ProfileKind::System, SYSTEM_DEFAULT, "the system default"),
+            (ProfileKind::System, WORK, "Work"),
+            (ProfileKind::User, USER_DEFAULT, "the user default"),
+            (ProfileKind::User, QUIET, "Quiet"),
         ] {
             select_profile(&app, kind, uuid);
             settle();
             assert!(
                 shown(&app, &profile_row(uuid)) && shown(&app, "profiles-duplicate-button"),
-                "{uuid} at {width}"
+                "{name} at {width}"
             );
         }
     }
