@@ -143,13 +143,18 @@ component ComponentRow {
                         font-size: Design.font-body;
                         font-weight: 600;
                         vertical-alignment: center;
+                        horizontal-stretch: 0;
                     }
+                    // Where the row is short of room, the address gives
+                    // it up first, and alone.
                     if entry.bus_address != "": Text {
                         text: entry.bus_address;
                         color: Theme.text-dim;
                         font-size: Design.font-helper;
                         font-family: Theme.mono-font;
                         vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
                     }
                     if entry.bus_address != "": IconBtn {
                         source: Icons.folder-open;
@@ -255,10 +260,19 @@ export component AboutPane inherits Rectangle {
             // per-row chips. (Slint's border doesn't inset content,
             // so no `+ border-thin` adjustment is needed — the
             // Groups' 1px border sits flush with the card's outer
-            // edge.)
-            HorizontalLayout {
-                spacing: Design.gap-pane;
+            // edge.) Where the two don't fit side by side, the column
+            // wraps below the brand and keeps to the right: laid out
+            // from the right (`row-reverse`, the column first by
+            // `layout-order`), its lines stacked from the bottom
+            // (`wrap-reverse`), so the brand's is the one on top. The
+            // keys go in the order written, the brand first.
+            FlexboxLayout {
+                spacing-horizontal: Design.gap-pane;
+                spacing-vertical: Design.gap-stack;
                 padding-right: Design.pad-card;
+                alignment: stretch;
+                flex-direction: row-reverse;
+                flex-wrap: wrap-reverse;
 
                 // Brand area is the click target for "View source".
                 // The whole region — logo + text — gets a hand
@@ -266,6 +280,7 @@ export component AboutPane inherits Rectangle {
                 // the affordance reads even before the cursor change
                 // registers.
                 brand := Focusable {
+                    layout-order: 1;
                     nav-row: root.header-row-1;
                     horizontal-stretch: 1;
                     border-radius: Design.radius-card;
@@ -344,6 +359,7 @@ export component AboutPane inherits Rectangle {
                 VerticalLayout {
                     alignment: start;
                     horizontal-stretch: 0;
+                    layout-order: 0;
                     spacing: Design.gap-stack;
                     HorizontalLayout {
                         alignment: end;
@@ -408,9 +424,15 @@ export component AboutPane inherits Rectangle {
                 // click is a URL-open affordance from the user's
                 // perspective (it opens HTML in their browser), so
                 // per KDE HIG / Plan 4 the pointer-cursor +
-                // URL-affordance visual treatment is correct.
-                HorizontalLayout {
-                    spacing: Design.gap-row;
+                // URL-affordance visual treatment is correct. The link
+                // wraps below the notice where the two don't fit side by
+                // side, keeping to the right, laid out as the header is.
+                FlexboxLayout {
+                    spacing-horizontal: Design.gap-row;
+                    spacing-vertical: Design.gap-stack;
+                    alignment: stretch;
+                    flex-direction: row-reverse;
+                    flex-wrap: wrap-reverse;
                     Text {
                         // Year range and project name; intentionally not translated.
                         text: "Apache-2.0 · © 2026 TisVlay contributors";
@@ -418,14 +440,19 @@ export component AboutPane inherits Rectangle {
                         font-size: Design.font-helper;
                         wrap: word-wrap;
                         vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        layout-order: 1;
                     }
-                    Rectangle { horizontal-stretch: 1; }
-                    UriBtn {
-                        text: @tr("View third-party notices");
-                        tip: @tr("Open third-party notices");
-                        icon: Icons.open-link;
-                        accessible-id: "about-notices-button";
-                        clicked => { root.view-notices-clicked(); }
+                    HorizontalLayout {
+                        horizontal-stretch: 0;
+                        layout-order: 0;
+                        UriBtn {
+                            text: @tr("View third-party notices");
+                            tip: @tr("Open third-party notices");
+                            icon: Icons.open-link;
+                            accessible-id: "about-notices-button";
+                            clicked => { root.view-notices-clicked(); }
+                        }
                     }
                 }
 

@@ -26,7 +26,7 @@ import { Icons } from "../globals/icons.slint";
 import { Automation } from "../globals/automation.slint";
 import { Nav } from "../globals/nav.slint";
 import { Profiles, ProfileKind, ProfileFieldEntry, ProfileRow, ProfileTvRef } from "../globals/profiles.slint";
-import { ConfirmDialog, Chip, ContextualHelpButton, Focusable, IconBtn, LineEditField, LinkText, ListRow, NameInputDialog, ProfileTile, ResetSlot, SlideText, ThemedSpinBox, ThemedSwitch } from "../widgets.slint";
+import { BackBtn, ConfirmDialog, Chip, ContextualHelpButton, Focusable, IconBtn, LineEditField, LinkText, ListRow, NameInputDialog, ProfileTile, ResetSlot, SlideText, ThemedSpinBox, ThemedSwitch } from "../widgets.slint";
 import { Help, HelpScrollView, HelpTrigger } from "../globals/help.slint";
 
 // =============================================================================
@@ -327,7 +327,6 @@ component ProfileList inherits Rectangle {
             && (kind == ProfileKind.system || Profiles.system.length == 0)
     }
 
-    width: Design.width-master;
     background: Theme.surface-alt;
 
     // Left separator — divides the column (and its header band) from
@@ -706,8 +705,18 @@ component ProfileFieldRowEnum inherits ProfileFieldRow {
             padding-bottom: Design.gap-stack;
             spacing: Design.gap-row;
 
+            // The label column keeps its width while the row has room,
+            // and where it hasn't (a narrow window shows the detail in
+            // one column) narrows to the TVs pane's, after the control
+            // has narrowed to its least: the label wraps instead. The
+            // three row kinds' columns are alike, a control's at least
+            // `width-input-min`, so they narrow alike and the controls
+            // stay at one x.
             VerticalLayout {
-                width: Design.width-label-col-profile;
+                preferred-width: Design.width-label-col-profile;
+                max-width: Design.width-label-col-profile;
+                min-width: Design.width-label-col;
+                horizontal-stretch: 0;
                 alignment: center;
                 Text {
                     text: root.entry.label;
@@ -716,7 +725,7 @@ component ProfileFieldRowEnum inherits ProfileFieldRow {
                     font-weight: 500;
                     // Wrap rather than clip when a label exceeds the
                     // column width (long fields, localization
-                    // expansion). The fixed column still keeps every
+                    // expansion). The column still keeps every
                     // ComboBox / ThemedSpinBox aligned at the same x; only
                     // the affected row grows taller.
                     wrap: word-wrap;
@@ -767,8 +776,12 @@ component ProfileFieldRowNumber inherits ProfileFieldRow {
             padding-bottom: Design.gap-stack;
             spacing: Design.gap-row;
 
+            // As the enum row's: narrows where the row is short.
             VerticalLayout {
-                width: Design.width-label-col-profile;
+                preferred-width: Design.width-label-col-profile;
+                max-width: Design.width-label-col-profile;
+                min-width: Design.width-label-col;
+                horizontal-stretch: 0;
                 // Center the label against the input — same as the enum
                 // row. There's no helper line to top-align to here.
                 alignment: center;
@@ -779,7 +792,7 @@ component ProfileFieldRowNumber inherits ProfileFieldRow {
                     font-weight: 500;
                     // Wrap rather than clip when a label exceeds the
                     // column width (long fields, localization
-                    // expansion). The fixed column still keeps every
+                    // expansion). The column still keeps every
                     // ComboBox / ThemedSpinBox aligned at the same x; only
                     // the affected row grows taller.
                     wrap: word-wrap;
@@ -844,8 +857,12 @@ component ProfileFieldRowBool inherits ProfileFieldRow {
             padding-bottom: Design.gap-stack;
             spacing: Design.gap-row;
 
+            // As the enum row's: narrows where the row is short.
             VerticalLayout {
-                width: Design.width-label-col-profile;
+                preferred-width: Design.width-label-col-profile;
+                max-width: Design.width-label-col-profile;
+                min-width: Design.width-label-col;
+                horizontal-stretch: 0;
                 alignment: center;
                 Text {
                     text: root.entry.label;
@@ -856,8 +873,11 @@ component ProfileFieldRowBool inherits ProfileFieldRow {
                 }
             }
 
+            // As wide at least as the other rows' controls, so the label
+            // beside it narrows as theirs do.
             VerticalLayout {
                 horizontal-stretch: 1;
+                min-width: Design.width-input-min;
                 alignment: center;
                 bool-control := ThemedSwitch {
                     nav-row: root.row-id;
@@ -904,6 +924,9 @@ component ProfileDetailHeader inherits Rectangle {
     /// The profile's id: with `kind`, which profile this header shows.
     in property <string> uuid;
     in property <[ProfileTvRef]> referenced-by;
+    /// The pane shows one column: the way back to the list takes the
+    /// tile's place.
+    in property <bool> back;
     // Two rows for the arrows: the title row's buttons (or the rename
     // field with its two), and the Used-by links.
     property <int> title-row;
@@ -1020,13 +1043,27 @@ component ProfileDetailHeader inherits Rectangle {
         padding-bottom: Design.gap-row;
         spacing: Design.gap-row;
 
-        // Col 1: identity tile.
+        // Col 1: identity tile, or in one column the way back to the
+        // list in its place, the first stop of the title row, as a TV's
+        // header has it.
         VerticalLayout {
             width: Design.size-tile-md;
             alignment: center;
-            ProfileTile {
-                kind: root.kind;
-                tile-size: Design.size-tile-md;
+            Rectangle {
+                height: Design.size-tile-md;
+                ProfileTile {
+                    visible: !root.back;
+                    kind: root.kind;
+                    tile-size: Design.size-tile-md;
+                }
+                BackBtn {
+                    visible: root.back;
+                    focusable: root.back;
+                    nav-row: root.title-row;
+                    accessible-label: @tr("Back to the profiles");
+                    tip: @tr("Back to the profiles");
+                    accessible-id: "profiles-back";
+                }
             }
         }
 
@@ -1253,6 +1290,11 @@ component ProfileDetail inherits Rectangle {
     in property <[ProfileTvRef]> referenced-by;
     in property <bool> active;
     in property <bool> can-delete: true;
+    /// The pane shows one column, this detail in the list's place.
+    in property <bool> one-column;
+    /// Whether the pane shows the detail: one column showing the list
+    /// hides it.
+    in property <bool> on-screen: true;
     callback request-delete();
     callback request-duplicate();
     callback request-reset-all();
@@ -1306,6 +1348,7 @@ component ProfileDetail inherits Rectangle {
             referenced-by: root.referenced-by;
             active: root.active;
             can-delete: root.can-delete;
+            back: root.one-column;
             request-delete => { root.request-delete(); }
             request-rename(new-name) => { Profiles.rename-selected(new-name); }
         }
@@ -1323,7 +1366,10 @@ component ProfileDetail inherits Rectangle {
         // header rename/delete tips) are left to the window. See
         // globals/help.slint.
         HelpScrollView {
-            VerticalLayout {
+            shown: root.on-screen;
+            // As wide as its rows need, as a TV's detail is.
+            min-width: body.min-width;
+            body := VerticalLayout {
                 width: 100%;
                 padding-left: Design.pad-pane;
                 padding-right: Design.pad-pane;
@@ -1606,6 +1652,9 @@ component ProfileDetailEmpty inherits Rectangle {
                 color: Theme.text-dim;
                 font-size: Design.font-meta;
                 horizontal-alignment: center;
+                // Its least width is a word's, as a TV's empty detail
+                // has it.
+                wrap: word-wrap;
             }
         }
     }
@@ -1652,8 +1701,37 @@ export component ProfilesPane {
     changed column-mirror => {
         if (Nav.column-target == 2 && root.has-selection) {
             Nav.column-served = Nav.column-tick;
+            root.detail-open = true;
             root.focus-detail-tick += 1;
+        } else if (Nav.column-target != 0) {
+            root.detail-open = false;
         }
+    }
+    property <int> anchor-mirror: Nav.anchor-tick;
+    changed anchor-mirror => {
+        if (Nav.anchor-column != 0) {
+            root.detail-open = Nav.anchor-column == 2 && root.has-selection;
+        }
+    }
+
+    // One column, as the TVs pane has it: where the list and the least
+    // width of the selected profile's detail don't fit side by side, one
+    // of the two takes the pane's whole width.
+    property <length> list-width: Design.width-master;
+    property <bool> one-column: root.width < root.list-width + details.min-width;
+    property <bool> detail-open;
+    property <bool> list-shown: !root.one-column || !root.detail-open;
+    property <bool> detail-shown: !root.one-column || root.detail-open;
+    changed one-column => {
+        if (root.one-column) {
+            root.detail-open = Nav.column == 2 && root.has-selection;
+        }
+    }
+    changed detail-shown => {
+        Help.dismiss();
+    }
+    changed list-shown => {
+        Help.dismiss();
     }
     // The detail went away under focus (its profile was deleted, here
     // or by another client): the list takes over.
@@ -1742,18 +1820,27 @@ export component ProfilesPane {
         width: 100%;
         height: 100%;
 
-        HorizontalLayout {
-            width: 100%;
+        // Placed by hand, as the TVs pane's are.
+        Rectangle {
             vertical-stretch: 1;
 
             ProfileList {
+                x: 0px;
+                width: root.one-column ? parent.width : root.list-width;
+                height: parent.height;
+                visible: root.list-shown;
                 request-create(kind) => { root.open-create-dialog(kind); }
-                activated => { root.focus-detail-tick += 1; }
+                activated => {
+                    root.detail-open = true;
+                    root.focus-detail-tick += 1;
+                }
             }
 
-            // Detail column — fills remaining width.
-            Rectangle {
-                horizontal-stretch: 1;
+            details := Rectangle {
+                x: root.one-column ? 0px : root.list-width;
+                width: parent.width - self.x;
+                height: parent.height;
+                visible: root.detail-shown;
                 background: Theme.surface-alt;
 
                 if !root.has-selection: ProfileDetailEmpty {
@@ -1771,6 +1858,8 @@ export component ProfilesPane {
                     referenced-by: Profiles.selected-row.referenced-by;
                     active: Profiles.selected-row.active;
                     can-delete: !Profiles.selected-row.is-default;
+                    one-column: root.one-column;
+                    on-screen: root.detail-shown;
                     focus-tick: root.focus-detail-tick;
                     focus-done <=> root.focus-detail-done;
                     request-delete => { root.open-delete-dialog(); }
