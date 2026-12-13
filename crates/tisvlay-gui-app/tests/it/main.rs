@@ -7,4 +7,6 @@ mod navigation;
 mod one_column;
 mod profile_editor;
 mod reload_banner;
+#[cfg(feature = "screenshots")]
+mod screenshots;
 mod support;

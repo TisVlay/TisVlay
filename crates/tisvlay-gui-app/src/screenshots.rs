@@ -5,15 +5,20 @@
 //! changes (`just docs-screenshots`). Built only with the `screenshots`
 //! feature: the shipped window has no software renderer.
 //!
-//! The fonts and the icon theme are the machine's, so two machines don't
-//! make the same bytes; nothing compares them.
+//! The window's clock is the tool's own: it stands still while a picture
+//! is drawn and moves only by the steps `settle` takes, so whatever the
+//! window animates (the scan's sweep, the pulsing dot) stands at the same
+//! place in every run, and one machine makes the same bytes each time.
+//! The fonts and the icon theme are the machine's, so two machines don't;
+//! nothing compares them with the pictures in the repository.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Write as _};
 use std::path::Path;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -42,13 +47,14 @@ const SCALE: f32 = 2.0;
 /// capture, there being no event loop to run them: enough for a change
 /// of pane to finish moving.
 const SETTLE_STEPS: u32 = 20;
-/// The time between two such steps.
+/// How far the window's clock moves at each such step.
 const SETTLE_STEP: Duration = Duration::from_millis(20);
 
-/// A platform with one window that is drawn only when asked.
+/// A platform with one window that is drawn only when asked, and a clock
+/// that moves only when stepped.
 struct OffScreen {
     window: Rc<MinimalSoftwareWindow>,
-    started: Instant,
+    clock: Rc<Cell<Duration>>,
 }
 
 impl Platform for OffScreen {
@@ -57,7 +63,7 @@ impl Platform for OffScreen {
     }
 
     fn duration_since_start(&self) -> Duration {
-        self.started.elapsed()
+        self.clock.get()
     }
 }
 
@@ -461,18 +467,20 @@ fn show(app: &AppWindow, state: &SnapshotInputs, view: View) -> Result<()> {
     Ok(())
 }
 
-/// Step Slint's timers and animations, there being no event loop to.
-fn settle(window: &MinimalSoftwareWindow) {
+/// Step the window's clock, and with it Slint's timers and animations,
+/// there being no event loop to.
+fn settle(window: &MinimalSoftwareWindow, clock: &Cell<Duration>) {
     for _ in 0..SETTLE_STEPS {
+        clock.set(clock.get() + SETTLE_STEP);
         slint::platform::update_timers_and_animations();
         window.draw_if_needed(|_| {});
-        std::thread::sleep(SETTLE_STEP);
     }
 }
 
 fn capture(
     app: &AppWindow,
     window: &MinimalSoftwareWindow,
+    clock: &Cell<Duration>,
     state: &SnapshotInputs,
     shot: &Shot,
     out: &Path,
@@ -482,7 +490,7 @@ fn capture(
     app.global::<Theme>()
         .set_accent(slint::Color::from_rgb_u8(red, green, blue));
     show(app, state, shot.view)?;
-    settle(window);
+    settle(window, clock);
     let pixels = app
         .window()
         .take_snapshot()
@@ -505,9 +513,10 @@ pub fn run(out: &Path) -> Result<()> {
     std::fs::create_dir_all(out).with_context(|| format!("couldn't make {}", out.display()))?;
 
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    let clock = Rc::new(Cell::new(Duration::ZERO));
     slint::platform::set_platform(Box::new(OffScreen {
         window: window.clone(),
-        started: Instant::now(),
+        clock: clock.clone(),
     }))
     .map_err(|error| anyhow::anyhow!("Slint already has a platform: {error}"))?;
 
@@ -566,7 +575,7 @@ pub fn run(out: &Path) -> Result<()> {
     );
     app.show().context("the window couldn't be shown")?;
     for shot in SHOTS {
-        capture(&app, &window, &state, shot, out)?;
+        capture(&app, &window, &clock, &state, shot, out)?;
     }
     Ok(())
 }
