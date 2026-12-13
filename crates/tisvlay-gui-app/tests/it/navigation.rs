@@ -3999,7 +3999,6 @@ fn a_dialog_ends_an_entered_number_field_and_focus_comes_back_as_a_ring() {
     settle();
     let nav = app.global::<Nav>();
     let locked = "profiles-field-locked_idle_timeout_seconds";
-    let name = "locked_idle_timeout_seconds".to_string();
 
     assert!(tab_to(&app, locked));
     press(&app, Key::Return);
@@ -4013,7 +4012,7 @@ fn a_dialog_ends_an_entered_number_field_and_focus_comes_back_as_a_ring() {
     assert!(!nav.get_number_entered(), "the field isn't entered");
     assert_eq!(
         edits.borrow().as_slice(),
-        [(name.clone(), 7)],
+        [("locked_idle_timeout_seconds".to_string(), 7)],
         "what was typed was committed as focus left"
     );
     press(&app, Key::UpArrow);
