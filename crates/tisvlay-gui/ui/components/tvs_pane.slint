@@ -1926,6 +1926,7 @@ export component TvsPane {
         open: root.pending-discard || EditPane.leaving;
         return-to: root.discard-return;
         return-to-column: root.discard-to-column;
+        closes-on-step: false;
         title: @tr("Discard changes");
         message: @tr("Leave the TV's config without saving the changes?");
         confirm-label: @tr("Discard");

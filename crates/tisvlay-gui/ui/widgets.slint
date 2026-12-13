@@ -2501,6 +2501,10 @@ export component ConfirmDialog inherits Rectangle {
     /// opener: for an answer that changes the pane, where the opener may
     /// be a sidebar item, whose focus would bring its own pane back.
     in property <bool> return-to-column;
+    /// Whether a history step taken while the dialog stands closes it,
+    /// as cancelled (`Nav.history-step-tick`): off for the discard
+    /// confirm, which holds the step and asks about it instead.
+    in property <bool> closes-on-step: true;
     callback confirmed();
     callback cancelled();
 
@@ -2524,14 +2528,30 @@ export component ConfirmDialog inherits Rectangle {
     // while it's closed: a focus change seen before the dialog counted
     // itself in is the opening's own, and isn't taken back.
     property <int> stand-tick: -1;
+    // The history's step count as the dialog opened: a step taken since
+    // closes it, as cancelled, and the step places focus, so the dialog
+    // asks for no landing of its own (`Nav.history-step-tick`).
+    property <int> step-at-open;
+    property <bool> stepped-past: root.open && root.stand-tick >= 0 && root.closes-on-step
+        && Nav.history-step-tick != root.step-at-open;
+    property <bool> closing-by-step;
+    changed stepped-past => {
+        if (root.stepped-past) {
+            root.closing-by-step = true;
+            root.cancelled();
+        }
+    }
     changed open => {
         if (root.open) {
+            root.step-at-open = Nav.history-step-tick;
             root.stand-tick = Nav.dialog-stands();
             root.take-focus();
             return;
         }
         root.stand-tick = -1;
-        if (root.return-to-column) {
+        if (root.closing-by-step) {
+            root.closing-by-step = false;
+        } else if (root.return-to-column) {
             Nav.request-anchor(-1, "", root.opener-column);
         } else if (root.return-to != "") {
             Nav.request-anchor(-1, root.return-to, root.opener-column);
@@ -2542,14 +2562,19 @@ export component ConfirmDialog inherits Rectangle {
     // A dialog already open as its pane is created sees no change.
     init => {
         if (root.open) {
+            root.step-at-open = Nav.history-step-tick;
             root.stand-tick = Nav.dialog-stands();
             root.take-focus();
         }
     }
     property <int> focus-seq-mirror: Nav.focus-seq;
     changed focus-seq-mirror => {
-        if (root.open && root.stand-tick == Nav.dialog-tick
-            && !cancel-button.focused && !confirm-button.focused) {
+        if (!root.open) {
+            return;
+        }
+        if (cancel-button.focused || confirm-button.focused) {
+            Nav.dialog-focused(root.opener-anchor, root.opener-id, root.opener-column);
+        } else if (root.stand-tick == Nav.dialog-tick && !root.stepped-past) {
             root.take-focus();
         }
     }
@@ -2712,19 +2737,40 @@ export component NameInputDialog inherits Rectangle {
     // The count this dialog took as it opened, -1 while it's closed, as
     // `ConfirmDialog` keeps it.
     property <int> stand-tick: -1;
+    // A history step taken while it stands closes it, as cancelled and
+    // with nothing typed applied, as `ConfirmDialog` does.
+    property <int> step-at-open;
+    property <bool> stepped-past: root.open && root.stand-tick >= 0
+        && Nav.history-step-tick != root.step-at-open;
+    property <bool> closing-by-step;
+    changed stepped-past => {
+        if (root.stepped-past) {
+            root.closing-by-step = true;
+            root.cancelled();
+        }
+    }
     changed open => {
         if (root.open) {
+            root.step-at-open = Nav.history-step-tick;
             root.stand-tick = Nav.dialog-stands();
             root.take-focus();
         } else {
             root.stand-tick = -1;
-            Nav.request-anchor(root.opener-anchor, root.opener-id, root.opener-column);
+            if (root.closing-by-step) {
+                root.closing-by-step = false;
+            } else {
+                Nav.request-anchor(root.opener-anchor, root.opener-id, root.opener-column);
+            }
         }
     }
     property <int> focus-seq-mirror: Nav.focus-seq;
     changed focus-seq-mirror => {
-        if (root.open && root.stand-tick == Nav.dialog-tick && !name-field.focused
-            && !cancel-button.focused && !confirm-button.focused) {
+        if (!root.open) {
+            return;
+        }
+        if (name-field.focused || cancel-button.focused || confirm-button.focused) {
+            Nav.dialog-focused(root.opener-anchor, root.opener-id, root.opener-column);
+        } else if (root.stand-tick == Nav.dialog-tick && !root.stepped-past) {
             root.take-focus();
         }
     }
