@@ -1,9 +1,9 @@
 //! D-Bus surface for the GUI binary.
 //!
-//! Two interfaces are served at `/org/tisvlay/Gui` on the user bus
-//! under the well-known name `org.tisvlay.Gui`:
+//! Two interfaces are served at `/io/github/tisvlay/TisVlay` on the user bus
+//! under the well-known name `io.github.tisvlay.TisVlay`, the app ID:
 //!
-//! - `org.tisvlay.Gui1` — version + config_path introspection.
+//! - `io.github.tisvlay.TisVlay1` — version + config_path introspection.
 //!   Mirrors the version/path fields of the daemon's and session
 //!   service's `info` rpcs so external tooling can probe peers
 //!   uniformly.
@@ -28,6 +28,7 @@ use slint::winit_030::WinitWindowAccessor;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
+use tisvlay_runtime::client::{APP_ID, APP_OBJECT_PATH};
 use tracing::{info, warn};
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::interface;
@@ -36,8 +37,8 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use crate::AppWindow;
 
-pub(crate) const GUI_BUS_NAME: &str = "org.tisvlay.Gui";
-const GUI_OBJECT_PATH: &str = "/org/tisvlay/Gui";
+pub(crate) const GUI_BUS_NAME: &str = APP_ID;
+const GUI_OBJECT_PATH: &str = APP_OBJECT_PATH;
 const APPLICATION_INTERFACE: &str = "org.freedesktop.Application";
 
 /// Result of attempting to claim the GUI's well-known bus name.
@@ -58,9 +59,9 @@ pub(crate) enum ClaimResult {
     Proxied,
 }
 
-/// Connect to the user bus, register the `Gui1` and
+/// Connect to the user bus, register the `TisVlay1` and
 /// `org.freedesktop.Application` interfaces, *then* claim
-/// `org.tisvlay.Gui` with `DO_NOT_QUEUE` semantics.
+/// `io.github.tisvlay.TisVlay` with `DO_NOT_QUEUE` semantics.
 ///
 /// **Order matters.** KDE's KIO launcher (`DBusActivationRunner`
 /// in `kio/src/gui/dbusactivationrunner.cpp`) calls
@@ -113,7 +114,7 @@ async fn claim_on_connection(
         .object_server()
         .at(GUI_OBJECT_PATH, gui_service)
         .await
-        .context("Failed to serve Gui1 interface")?;
+        .context("Failed to serve TisVlay1 interface")?;
     connection
         .object_server()
         .at(GUI_OBJECT_PATH, app_service)
@@ -127,7 +128,7 @@ async fn claim_on_connection(
     {
         Ok(reply) => reply,
         Err(zbus::Error::NameTaken) => RequestNameReply::Exists,
-        Err(error) => return Err(error).context("Failed to request org.tisvlay.Gui"),
+        Err(error) => return Err(error).context("Failed to request io.github.tisvlay.TisVlay"),
     };
 
     match reply {
@@ -186,7 +187,7 @@ async fn proxy_activate(connection: &zbus::Connection) -> Result<()> {
 }
 
 // ----------------------------------------------------------------
-// org.tisvlay.Gui1 — peer introspection. Mirrors the version/path
+// io.github.tisvlay.TisVlay1 — peer introspection. Mirrors the version/path
 // fields of the other peers' `info` rpcs; external tooling probes
 // them uniformly across all four peers (daemon, session, tray, GUI).
 // ----------------------------------------------------------------
@@ -201,7 +202,7 @@ impl GuiService {
     }
 }
 
-#[interface(name = "org.tisvlay.Gui1")]
+#[interface(name = "io.github.tisvlay.TisVlay1")]
 impl GuiService {
     /// Compile-time version of the running GUI binary.
     #[zbus(property(emits_changed_signal = "const"))]
@@ -407,9 +408,14 @@ pub(crate) mod tests {
             panic!("first connection owns the GUI name")
         };
         let peer = bus.connect().await.unwrap();
-        let info = zbus::Proxy::new(&peer, GUI_BUS_NAME, GUI_OBJECT_PATH, "org.tisvlay.Gui1")
-            .await
-            .unwrap();
+        let info = zbus::Proxy::new(
+            &peer,
+            GUI_BUS_NAME,
+            GUI_OBJECT_PATH,
+            "io.github.tisvlay.TisVlay1",
+        )
+        .await
+        .unwrap();
         assert_eq!(
             info.get_property::<String>("Version").await.unwrap(),
             env!("CARGO_PKG_VERSION")
@@ -463,10 +469,14 @@ pub(crate) mod tests {
         let ClaimResult::Primary(replacement) = third else {
             panic!("name can be reclaimed after shutdown")
         };
-        let replacement_info =
-            zbus::Proxy::new(&peer, GUI_BUS_NAME, GUI_OBJECT_PATH, "org.tisvlay.Gui1")
-                .await
-                .unwrap();
+        let replacement_info = zbus::Proxy::new(
+            &peer,
+            GUI_BUS_NAME,
+            GUI_OBJECT_PATH,
+            "io.github.tisvlay.TisVlay1",
+        )
+        .await
+        .unwrap();
         assert_eq!(
             replacement_info
                 .get_property::<String>("ConfigPath")
@@ -475,6 +485,20 @@ pub(crate) mod tests {
             ""
         );
         replacement.close().await.unwrap();
+    }
+
+    /// A connection that has closed can't claim the name, and says which.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_closed_connection_fails_the_claim_naming_the_name() {
+        let bus = tisvlay_test::dbus::PrivateBus::isolated();
+        let connection = bus.connect().await.unwrap();
+        let closed = connection.clone();
+        connection.close().await.unwrap();
+        let error = claim_on_connection(closed, None)
+            .await
+            .err()
+            .expect("a closed connection can't claim the name");
+        assert!(format!("{error:#}").contains(GUI_BUS_NAME), "{error:#}");
     }
 
     /// A released name is free for the next launch while handles to the

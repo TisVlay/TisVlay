@@ -62,7 +62,13 @@ fn make_synthetic_components() -> Vec<AboutComponentRow> {
             false,
             "",
         ),
-        row("tisvlay-gui", "GUI", "(org.tisvlay.Gui)", true, "0.1.0"),
+        row(
+            "tisvlay-gui",
+            "GUI",
+            "(io.github.tisvlay.TisVlay)",
+            true,
+            "0.1.0",
+        ),
         row("tisvlay", "CLI", "", true, "0.1.0"),
     ]
 }

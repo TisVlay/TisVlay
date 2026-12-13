@@ -83,8 +83,8 @@ tisvlay/
 │   │                             # the pinned slint-viewer and cargo-about
 │   ├── systemd/                  # tisvlay-daemon.service and tisvlay-wakeup.service (system),
 │   │                             # session/tray/greeter and greeter-gdm (user units),
-│   │                             # org.tisvlay.Gui.service (GUI activation)
-│   ├── freedesktop/              # org.tisvlay.Gui.desktop
+│   │                             # io.github.tisvlay.TisVlay.service (GUI activation)
+│   ├── freedesktop/              # io.github.tisvlay.TisVlay.desktop and .metainfo.xml
 │   ├── licensing/                # cargo-about config + NOTICE, deny.toml
 │   ├── completions/, polkit/,    # shell completions (generated), the sleep rule, the TV remote's
 │   │   udev/                     # keymap

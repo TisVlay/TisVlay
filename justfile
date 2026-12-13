@@ -135,11 +135,18 @@ test-ci:
 # against the Desktop Entry specification.
 [group('check')]
 desktop-entry:
-    desktop-file-validate packaging/freedesktop/org.tisvlay.Gui.desktop
+    desktop-file-validate packaging/freedesktop/io.github.tisvlay.TisVlay.desktop
+
+# Validate the settings window's metainfo, as the packages ship it, against
+# the AppStream specification. `--no-net` leaves its URLs unfetched: the
+# check needs no network, and a site that is down doesn't fail it.
+[group('check')]
+metainfo:
+    appstreamcli validate --no-net packaging/freedesktop/io.github.tisvlay.TisVlay.metainfo.xml
 
 # Run all fast checks in order (what prek runs)
 [group('check')]
-check: deny shear typos actionlint zizmor desktop-entry licenses-html fmt build clippy doc test
+check: deny shear typos actionlint zizmor desktop-entry metainfo licenses-html fmt build clippy doc test
 
 # --- Slow / networked checks (CI jobs) ---------------------------------
 #
@@ -749,8 +756,9 @@ _package_checks := '''
     COMPLETE=fish tisvlay -- tisvlay st | grep -q status
     tisvlay-gui --version
     for file in \
-        /usr/share/applications/org.tisvlay.Gui.desktop \
-        /usr/share/dbus-1/services/org.tisvlay.Gui.service \
+        /usr/share/applications/io.github.tisvlay.TisVlay.desktop \
+        /usr/share/metainfo/io.github.tisvlay.TisVlay.metainfo.xml \
+        /usr/share/dbus-1/services/io.github.tisvlay.TisVlay.service \
         /usr/lib/systemd/system/tisvlay-daemon.service \
         /usr/lib/systemd/system/tisvlay-wakeup.service \
         /usr/lib/systemd/user/tisvlay-session.service \

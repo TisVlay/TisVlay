@@ -539,7 +539,7 @@ pub fn run() -> Result<()> {
         .context("Failed to build tokio runtime")?;
     let _enter = rt.enter();
 
-    // Register the D-Bus interfaces and claim `org.tisvlay.Gui`
+    // Register the D-Bus interfaces and claim the app ID
     // on the user bus atomically *before* the Slint window is
     // created. The atomic order (interfaces first, then name) is
     // critical for KDE's KIO launcher path: KIO sends an Activate
@@ -617,7 +617,7 @@ pub fn run() -> Result<()> {
     // is set (dev-only; inert otherwise). See `.claude/slint.md`.
 
     // Set the Wayland app_id / X11 WM_CLASS to match the .desktop
-    // entry's `StartupWMClass=org.tisvlay.Gui`. This lets KWin /
+    // entry's `StartupWMClass`, the app ID. This lets KWin /
     // GNOME Shell associate the live window with the launcher
     // entry — correct taskbar icon, task-grouping, and (combined
     // with `SingleMainWindow=true` in the .desktop) the taskbar /

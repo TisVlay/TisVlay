@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tisvlay.TisVlay</id>
+  <name>TisVlay</name>
+  <summary>Control connected TVs from the desktop</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="io.github.tisvlay">
+    <name>TisVlay</name>
+  </developer>
+  <description>
+    <p>TisVlay controls a TV used as the PC's display from the Linux desktop: its power, volume, backlight, screen and input. It follows the desktop session, so the TV powers off with the PC, blanks its screen when the session locks or sits idle, and comes back when someone returns, which saves energy and spares an OLED panel from burn-in.</p>
+    <p>It works the other way too: the TV powering off can lock or sleep the PC, and over HDMI-CEC the TV's remote can drive the desktop. Automation holds back while the TV shows another input, and a remote session such as game streaming doesn't light a TV in an empty room.</p>
+    <p>LG webOS TVs are controlled over the network, and any CEC-capable TV over HDMI-CEC through a CEC adapter, which covers power and screen blanking. System and user profiles say what each TV does on each event. A settings window pairs TVs and edits profiles, a tray icon gives quick control, and a command line serves scripts. The window can also be driven from a TV remote or a gamepad.</p>
+  </description>
+  <launchable type="desktop-id">io.github.tisvlay.TisVlay.desktop</launchable>
+  <url type="homepage">https://github.com/TisVlay/TisVlay</url>
+  <url type="bugtracker">https://github.com/TisVlay/TisVlay/issues</url>
+  <url type="help">https://tisvlay.readthedocs.io/</url>
+  <url type="vcs-browser">https://github.com/TisVlay/TisVlay</url>
+  <url type="contribute">https://github.com/TisVlay/TisVlay/blob/main/.github/CONTRIBUTING.md</url>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>Settings</category>
+    <category>HardwareSettings</category>
+  </categories>
+  <keywords>
+    <keyword>tv</keyword>
+    <keyword>television</keyword>
+    <keyword>remote</keyword>
+    <keyword>control</keyword>
+  </keywords>
+  <provides>
+    <binary>tisvlay</binary>
+    <binary>tisvlay-gui</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>tv-remote</control>
+    <control>gamepad</control>
+  </supports>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A TV, its automation and its profiles</caption>
+      <image>https://github.com/TisVlay/TisVlay/raw/main/docs/screenshots/tvs_pane.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Finding the TVs on the network and on HDMI-CEC</caption>
+      <image>https://github.com/TisVlay/TisVlay/raw/main/docs/screenshots/wizard_discovery.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A user profile: what a TV does on lock, unlock and idle</caption>
+      <image>https://github.com/TisVlay/TisVlay/raw/main/docs/screenshots/profiles_pane_user.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The tray's menu</caption>
+      <image>https://github.com/TisVlay/TisVlay/raw/main/docs/screenshots/system_tray_menu.png</image>
+    </screenshot>
+  </screenshots>
+</component>
