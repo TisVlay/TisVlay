@@ -914,6 +914,40 @@ fn the_panes_with_no_list_fit_a_narrow_window() {
     }
 }
 
+/// Where About's header column goes below the brand, the version chip is
+/// drawn on a line of its own under it, and is a row of its own between
+/// the brand and Diagnostics. Beside the brand, it shares the brand's
+/// row (`navigation::the_about_header_is_two_rows`).
+#[test]
+fn about_s_version_chip_drawn_under_the_brand_is_a_row_of_its_own() {
+    let app = app(true, LEAST);
+    let nav = app.global::<Nav>();
+    app.set_gui_version("0.8.0".into());
+    app.set_active_pane(Pane::About);
+    for (couch, width) in NARROW {
+        app.global::<Couch>().set_active(couch);
+        resize(&app, width);
+        app.invoke_focus_active_sidebar_item();
+        press(&app, Key::RightArrow);
+        assert_eq!(nav.get_focus_id(), "about-brand-link");
+        let brand = find_by_accessible_id(&app, "about-brand-link").expect("the brand shows");
+        let chip = find_by_accessible_id(&app, "about-version-chip").expect("the chip shows");
+        assert!(
+            chip.absolute_position().y >= brand.absolute_position().y + brand.size().height,
+            "couch {couch} at {width}: the chip is drawn under the brand"
+        );
+        for (key, id) in [
+            (Key::DownArrow, "about-version-chip"),
+            (Key::DownArrow, "about-diagnostics-button"),
+            (Key::UpArrow, "about-version-chip"),
+            (Key::UpArrow, "about-brand-link"),
+        ] {
+            press(&app, key);
+            assert_eq!(nav.get_focus_id(), id, "couch {couch} at {width}");
+        }
+    }
+}
+
 fn found(id: &str, name: &str, address: &str, source: &str, warning: bool) -> WizardDiscoveredTv {
     WizardDiscoveredTv {
         id: id.into(),
@@ -1307,9 +1341,10 @@ fn within(app: &AppWindow, id: &str, width: f32) -> bool {
 
 /// The pairing wizard by keys in couch mode's least window, opened from
 /// the TVs' "+": its discovered rows, the manual entry's three stops,
-/// the footer, the configure step, a failed handshake's two buttons
-/// and the last step's Close, each focused where it is drawn whole, with
-/// nothing past the window's edge on the way.
+/// stepped by the lines they are drawn on, the footer, the configure
+/// step, a failed handshake's two buttons and the last step's Close, each
+/// focused where it is drawn whole, with nothing past the window's edge
+/// on the way.
 #[test]
 fn the_wizard_is_walked_by_keys_in_a_narrow_window() {
     let app = app(true, LEAST);
@@ -1364,14 +1399,26 @@ fn the_wizard_is_walked_by_keys_in_a_narrow_window() {
     settle();
     assert!(wizard.get_active());
 
-    // The discovered rows, then on down to the manual entry, along it,
-    // and down to the footer.
+    // The discovered rows, then on down to the manual entry, its vendor
+    // drawn above the address and Continue, which are a row below it, and
+    // down to the footer.
     for row in ["wizard-row-cec-0", "wizard-row-lg-1", "wizard-row-lg-2"] {
         lands(row);
         press(&app, Key::DownArrow);
     }
     lands("wizard-manual-vendor");
-    press(&app, Key::RightArrow);
+    let top = |id: &str| {
+        find_by_accessible_id(&app, id)
+            .expect("the manual entry shows")
+            .absolute_position()
+            .y
+    };
+    assert!(top("wizard-manual-address") > top("wizard-manual-vendor"));
+    press(&app, Key::DownArrow);
+    lands("wizard-manual-address");
+    press(&app, Key::UpArrow);
+    lands("wizard-manual-vendor");
+    press(&app, Key::DownArrow);
     lands("wizard-manual-address");
     press(&app, Key::RightArrow);
     lands("wizard-manual-continue");

@@ -62,11 +62,40 @@ struct NavEntry {
     click_through: bool,
 }
 
-/// The focus position a history entry stores for its return.
+/// The focus position a history entry stores for its return: where
+/// focus was as the move off its page was asked.
 struct Return {
     anchor: i32,
     anchor_id: SharedString,
     column: i32,
+}
+
+impl Return {
+    /// The stop with this anchor, id and column. A page left through the
+    /// sidebar keeps no stop: the item focused by then is the
+    /// destination's (it navigates from its focus-in), and focusing it on
+    /// the way back would navigate forward again. The column fallback
+    /// focuses the active item instead.
+    fn new(anchor: i32, anchor_id: SharedString, column: i32) -> Self {
+        if column == 0 {
+            return Self {
+                anchor: -1,
+                anchor_id: SharedString::default(),
+                column: 0,
+            };
+        }
+        Self {
+            anchor,
+            anchor_id,
+            column,
+        }
+    }
+
+    /// The stop that has focus.
+    fn at_focus(app: &AppWindow) -> Self {
+        let nav = app.global::<Nav>();
+        Self::new(nav.get_focus_seq(), nav.get_focus_id(), nav.get_column())
+    }
 }
 
 struct NavHistory {
@@ -75,11 +104,18 @@ struct NavHistory {
 }
 
 impl NavHistory {
-    fn navigate(&mut self, app: &AppWindow, pane: Pane, sel: NavSel, click_through: bool) -> bool {
+    fn navigate(
+        &mut self,
+        app: &AppWindow,
+        pane: Pane,
+        sel: NavSel,
+        click_through: bool,
+        from: Return,
+    ) -> bool {
         let cur = self.cursor;
         let cur_pane = self.entries[cur].pane;
         self.entries[cur].sel = read_current_sel(app, cur_pane);
-        self.entries[cur].leave_from(app);
+        self.entries[cur].leave_from(from);
         if self.entries[cur].pane == pane && self.entries[cur].sel == sel {
             return false;
         }
@@ -113,12 +149,17 @@ impl NavHistory {
 
     /// Move one step through the history: the destination's pane,
     /// selection and the focus position to return to there.
-    fn step(&mut self, app: &AppWindow, forward: bool) -> Option<(Pane, NavSel, Return)> {
+    fn step(
+        &mut self,
+        app: &AppWindow,
+        forward: bool,
+        from: Return,
+    ) -> Option<(Pane, NavSel, Return)> {
         let cur = self.cursor;
         let next = self.neighbor(forward)?;
         let cur_pane = self.entries[cur].pane;
         self.entries[cur].sel = read_current_sel(app, cur_pane);
-        self.entries[cur].leave_from(app);
+        self.entries[cur].leave_from(from);
         self.cursor = next;
         let entry = &self.entries[next];
         Some((
@@ -139,23 +180,11 @@ impl NavHistory {
 }
 
 impl NavEntry {
-    /// Record where focus is as this page is left. A page left through
-    /// the sidebar keeps no stop: the item focused by then is the
-    /// destination's (it navigates from its focus-in), and focusing it
-    /// on the way back would navigate forward again. The column
-    /// fallback focuses the active item instead.
-    fn leave_from(&mut self, app: &AppWindow) {
-        let nav = app.global::<Nav>();
-        let column = nav.get_column();
-        if column == 0 {
-            self.anchor = -1;
-            self.anchor_id = SharedString::default();
-            self.column = 0;
-            return;
-        }
-        self.anchor = nav.get_focus_seq();
-        self.anchor_id = nav.get_focus_id();
-        self.column = column;
+    /// Record where focus was as the move off this page was asked.
+    fn leave_from(&mut self, from: Return) {
+        self.anchor = from.anchor;
+        self.anchor_id = from.anchor_id;
+        self.column = from.column;
     }
 }
 
@@ -184,8 +213,8 @@ fn publish_back(app: &AppWindow, history: &NavHistory) {
 // `Rc<dyn Fn>` aliases for the navigation closures — readable call sites
 // with clippy's `type_complexity` lint satisfied in one place.
 type ApplyFn = Rc<dyn Fn(&AppWindow, Pane, &NavSel)>;
-type GoFn = Rc<dyn Fn(&AppWindow, Pane, NavSel, bool)>;
-type StepFn = Rc<dyn Fn(&AppWindow, bool)>;
+type GoFn = Rc<dyn Fn(&AppWindow, Pane, NavSel, bool, Return)>;
+type StepFn = Rc<dyn Fn(&AppWindow, bool, Return)>;
 /// Shows a TV, by uuid.
 pub type GoTvFn = Rc<dyn Fn(&AppWindow, SharedString)>;
 /// Shows a profile, by kind and uuid.
@@ -319,12 +348,14 @@ pub fn wire_history(
     let held: Rc<RefCell<Option<Held>>> = Rc::new(RefCell::new(None));
 
     // Record a new destination and apply it, unless an edit holds it.
+    // The page is left from `from`, where focus was as the move was
+    // asked.
     let go: GoFn = {
         let history = history.clone();
         let apply = apply.clone();
         let held = held.clone();
         Rc::new(
-            move |app: &AppWindow, pane: Pane, sel: NavSel, click_through: bool| {
+            move |app: &AppWindow, pane: Pane, sel: NavSel, click_through: bool, from: Return| {
                 if edit_holds(app, pane) {
                     *held.borrow_mut() = Some(Held::Go {
                         pane,
@@ -334,7 +365,7 @@ pub fn wire_history(
                     return;
                 }
                 let mut history = history.borrow_mut();
-                if !history.navigate(app, pane, sel.clone(), click_through) {
+                if !history.navigate(app, pane, sel.clone(), click_through, from) {
                     return;
                 }
                 apply(app, pane, &sel);
@@ -359,7 +390,7 @@ pub fn wire_history(
         let history = history.clone();
         let apply = apply.clone();
         let held = held.clone();
-        Rc::new(move |app: &AppWindow, forward: bool| {
+        Rc::new(move |app: &AppWindow, forward: bool, from: Return| {
             let holds = history
                 .borrow()
                 .peek(forward)
@@ -369,7 +400,7 @@ pub fn wire_history(
                 return;
             }
             let mut history = history.borrow_mut();
-            if let Some((pane, sel, ret)) = history.step(app, forward) {
+            if let Some((pane, sel, ret)) = history.step(app, forward, from) {
                 apply(app, pane, &sel);
                 restore_return(app, &ret);
                 publish_back(app, &history);
@@ -383,7 +414,7 @@ pub fn wire_history(
         app.on_navigate(move |pane| {
             if let Some(app) = weak.upgrade() {
                 let sel = read_current_sel(&app, pane);
-                go(&app, pane, sel, false);
+                go(&app, pane, sel, false, Return::at_focus(&app));
             }
         });
     }
@@ -392,7 +423,7 @@ pub fn wire_history(
         let weak = app.as_weak();
         app.on_nav_back(move || {
             if let Some(app) = weak.upgrade() {
-                step(&app, false);
+                step(&app, false, Return::at_focus(&app));
             }
         });
     }
@@ -401,48 +432,69 @@ pub fn wire_history(
         let weak = app.as_weak();
         app.on_nav_forward(move || {
             if let Some(app) = weak.upgrade() {
-                step(&app, true);
+                step(&app, true, Return::at_focus(&app));
             }
         });
     }
 
     // The draft was discarded: carry out the move it held back. The
-    // discard confirm, closing, puts the focus in its opener's column on
-    // the pane this shows.
+    // page is left from the stop the question was asked from, its
+    // opener, rather than from the dialog's button that answered it,
+    // which is hidden by then and would take the focus on the way back.
+    // The discard confirm, closing, puts the focus in its opener's
+    // column on the pane this shows.
     {
         let go = go.clone();
         let step = step.clone();
         let weak = app.as_weak();
-        app.global::<EditPane>().on_resume_nav(move || {
-            let Some(app) = weak.upgrade() else {
-                return;
-            };
-            let held = held.borrow_mut().take();
-            match held {
-                Some(Held::Go {
-                    pane,
-                    sel,
-                    click_through,
-                }) => go(&app, pane, sel, click_through),
-                Some(Held::Step { forward }) => step(&app, forward),
-                None => {}
-            }
-        });
+        app.global::<EditPane>()
+            .on_resume_nav(move |anchor, anchor_id, column| {
+                let Some(app) = weak.upgrade() else {
+                    return;
+                };
+                let from = Return::new(anchor, anchor_id, column);
+                let held = held.borrow_mut().take();
+                match held {
+                    Some(Held::Go {
+                        pane,
+                        sel,
+                        click_through,
+                    }) => go(&app, pane, sel, click_through, from),
+                    Some(Held::Step { forward }) => step(&app, forward, from),
+                    None => {}
+                }
+            });
     }
 
     let go_tv: GoTvFn = {
         let go = go.clone();
-        Rc::new(move |app, uuid| go(app, Pane::Tvs, NavSel::Tv(uuid), true))
+        Rc::new(move |app, uuid| {
+            go(
+                app,
+                Pane::Tvs,
+                NavSel::Tv(uuid),
+                true,
+                Return::at_focus(app),
+            );
+        })
     };
     let go_profile: GoProfileFn = {
         let go = go.clone();
-        Rc::new(move |app, kind, uuid| go(app, Pane::Profiles, NavSel::Profile(kind, uuid), true))
+        Rc::new(move |app, kind, uuid| {
+            go(
+                app,
+                Pane::Profiles,
+                NavSel::Profile(kind, uuid),
+                true,
+                Return::at_focus(app),
+            );
+        })
     };
     let back: NavActionFn = {
         let step = step.clone();
         Rc::new(move |app| {
             if app.get_nav_enabled() {
-                step(app, false);
+                step(app, false, Return::at_focus(app));
             }
         })
     };
@@ -450,7 +502,7 @@ pub fn wire_history(
         let step = step.clone();
         Rc::new(move |app| {
             if app.get_nav_enabled() {
-                step(app, true);
+                step(app, true, Return::at_focus(app));
             }
         })
     };
@@ -634,7 +686,13 @@ mod tests {
         );
 
         // A sidebar switch isn't a click-through; a profile pencil is.
-        assert!(history.navigate(&app, Pane::About, NavSel::None, false));
+        assert!(history.navigate(
+            &app,
+            Pane::About,
+            NavSel::None,
+            false,
+            Return::at_focus(&app)
+        ));
         assert!(!history.click_through_back());
         app.set_active_pane(Pane::About);
         app.global::<Nav>()
@@ -645,11 +703,12 @@ mod tests {
             Pane::Profiles,
             NavSel::Profile(ProfileKind::System, SharedString::from("profile-1")),
             true,
+            Return::at_focus(&app),
         ));
         assert!(history.click_through_back());
 
         // Back lands on the anchor of the stop that clicked through.
-        let (pane, _, ret) = history.step(&app, false).unwrap();
+        let (pane, _, ret) = history.step(&app, false, Return::at_focus(&app)).unwrap();
         assert!(pane == Pane::About);
         assert_eq!(ret.anchor, anchor);
         assert_eq!(ret.anchor_id, "the-pencil");
@@ -671,12 +730,18 @@ mod tests {
         let app = app_with_selected_tv();
         let mut history = history_for(&app);
 
-        assert!(history.navigate(&app, Pane::About, NavSel::None, false));
+        assert!(history.navigate(
+            &app,
+            Pane::About,
+            NavSel::None,
+            false,
+            Return::at_focus(&app)
+        ));
         app.set_active_pane(Pane::About);
-        assert!(history.step(&app, false).is_some());
+        assert!(history.step(&app, false, Return::at_focus(&app)).is_some());
 
         let (pane, selection, _) = history
-            .step(&app, true)
+            .step(&app, true, Return::at_focus(&app))
             .unwrap_or_else(|| panic!("forward history should remain after stepping back"));
         assert!(pane == Pane::About);
         assert!(matches!(selection, NavSel::None));
@@ -684,7 +749,7 @@ mod tests {
         app.set_active_pane(Pane::Tvs);
         app.set_selected_tv_index(1);
         let (pane, selection, _) = history
-            .step(&app, false)
+            .step(&app, false, Return::at_focus(&app))
             .unwrap_or_else(|| panic!("back history should remain after stepping forward"));
         assert!(pane == Pane::Tvs);
         assert!(matches!(selection, NavSel::Tv(uuid) if uuid == "tv-2"));
@@ -695,22 +760,35 @@ mod tests {
         let app = app_with_selected_tv();
         let mut history = history_for(&app);
 
-        assert!(!history.step(&app, false).is_some());
-        assert!(history.navigate(&app, Pane::About, NavSel::None, false));
+        assert!(!history.step(&app, false, Return::at_focus(&app)).is_some());
+        assert!(history.navigate(
+            &app,
+            Pane::About,
+            NavSel::None,
+            false,
+            Return::at_focus(&app)
+        ));
         app.set_active_pane(Pane::About);
-        assert!(!history.navigate(&app, Pane::About, NavSel::None, false));
+        assert!(!history.navigate(
+            &app,
+            Pane::About,
+            NavSel::None,
+            false,
+            Return::at_focus(&app)
+        ));
         assert_eq!(history.entries.len(), 2);
 
-        assert!(history.step(&app, false).is_some());
+        assert!(history.step(&app, false, Return::at_focus(&app)).is_some());
         app.set_active_pane(Pane::Tvs);
         assert!(history.navigate(
             &app,
             Pane::Profiles,
             NavSel::Profile(ProfileKind::System, SharedString::from("profile-1")),
             false,
+            Return::at_focus(&app),
         ));
         assert_eq!(history.entries.len(), 2);
-        assert!(history.step(&app, true).is_none());
+        assert!(history.step(&app, true, Return::at_focus(&app)).is_none());
     }
 
     #[test]
@@ -721,11 +799,17 @@ mod tests {
         // time its focus-in navigates.
         app.global::<Nav>()
             .invoke_stop_focused(0, 0, SharedString::from("sidebar-profiles"));
-        assert!(history.navigate(&app, Pane::Profiles, NavSel::None, false));
+        assert!(history.navigate(
+            &app,
+            Pane::Profiles,
+            NavSel::None,
+            false,
+            Return::at_focus(&app)
+        ));
 
         // Back names no stop: focusing the Profiles item would navigate
         // forward again. The column fallback focuses the active item.
-        let (pane, _, ret) = history.step(&app, false).unwrap();
+        let (pane, _, ret) = history.step(&app, false, Return::at_focus(&app)).unwrap();
         assert!(pane == Pane::Tvs);
         assert_eq!(ret.anchor, -1);
         assert_eq!(ret.anchor_id, "");

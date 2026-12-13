@@ -163,4 +163,16 @@ export global Nav {
         return (self.anchor-seq == anchor && anchor >= 0)
             || (self.anchor-id != "" && self.anchor-id == id);
     }
+
+    /// Dialogs. A dialog keeps the keys while it stands: a stop outside
+    /// it that takes focus (a click on the sidebar, which the dialog's
+    /// scrim doesn't cover) becomes its opener, and the dialog takes the
+    /// focus back. A dialog counts itself in through `dialog-stands` as
+    /// it opens, and only the one opened last takes the focus back, so
+    /// two standing at once don't take it from each other in turn.
+    in-out property <int> dialog-tick: 0;
+    public function dialog-stands() -> int {
+        self.dialog-tick += 1;
+        return self.dialog-tick;
+    }
 }

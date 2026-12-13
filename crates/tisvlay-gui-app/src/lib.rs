@@ -4394,8 +4394,10 @@ mod tests {
         app: AppWindow,
         system_source: uuid::Uuid,
         user_source: uuid::Uuid,
+        socket: std::path::PathBuf,
+        user_socket: std::path::PathBuf,
+        directory: tempfile::TempDir,
         _stacks: (tisvlay_daemon::Stack, tisvlay_session::SessionStack),
-        _directory: tempfile::TempDir,
     }
 
     async fn profile_bench() -> ProfileBench {
@@ -4472,8 +4474,10 @@ mod tests {
             app: AppWindow::new().unwrap(),
             system_source,
             user_source,
+            socket,
+            user_socket,
+            directory,
             _stacks: (stack, session_stack),
-            _directory: directory,
         }
     }
 
@@ -4703,6 +4707,175 @@ mod tests {
             },
         )
         .await;
+    }
+
+    /// An edit's reply can outrun its sample, so the window can hear an
+    /// earlier edit's echo after a later edit was cached, while its
+    /// mirror still holds the earlier body. That echo leaves the later
+    /// edit standing: the next edit builds on it. The echo is handled
+    /// through a second client whose link is stalled once it holds the
+    /// first edit, which keeps its mirror there.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_earlier_edits_late_echo_leaves_the_later_edit_standing() {
+        let bench = profile_bench().await;
+        let app = &bench.app;
+        let dir = bench.directory.path();
+        let daemon_relay =
+            tisvlay_test::Relay::start(&dir.join("daemon-relay.sock"), &bench.socket);
+        let session_relay =
+            tisvlay_test::Relay::start(&dir.join("session-relay.sock"), &bench.user_socket);
+        let lagging_daemon = Arc::new(
+            DaemonClient::connect(daemon_relay.front(), "main")
+                .await
+                .unwrap(),
+        );
+        let lagging_client = SessionClient::connect(session_relay.front(), "main")
+            .await
+            .unwrap();
+        let lagging_session = Arc::new(RwLock::new(Some(lagging_client.clone())));
+        let mut lagging = tisvlay::StateWatcher::new(
+            &lagging_daemon,
+            Some(&lagging_client),
+            None,
+            Default::default(),
+        );
+        let (system, user) = (bench.system_source, bench.user_source);
+        for (kind, id) in [(EditorKind::System, system), (EditorKind::User, user)] {
+            profiles::select(
+                bench.editor.clone(),
+                bench.daemon.clone(),
+                bench.session.clone(),
+                app.as_weak(),
+                kind,
+                id,
+            )
+            .await;
+        }
+        let edit = async |kind: EditorKind, field: &str, value: &str| {
+            let id = match kind {
+                EditorKind::System => system,
+                EditorKind::User => user,
+            };
+            dispatch_value_edit(
+                &bench.editor,
+                &bench.daemon,
+                &bench.session,
+                kind,
+                id,
+                field,
+                value,
+            )
+            .await
+            .unwrap();
+        };
+
+        // The first edits, and the lagging mirrors holding them.
+        edit(EditorKind::System, "on_startup", "screen_off").await;
+        edit(EditorKind::User, "on_session_lock", "screen_off").await;
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let system_body = serde_json::to_value(lagging_daemon.get_system_profile(system));
+                let user_body = serde_json::to_value(lagging_client.get_user_profile(user));
+                if system_body.unwrap()["on_startup"] == "screen_off"
+                    && user_body.unwrap()["on_session_lock"] == "screen_off"
+                {
+                    break;
+                }
+                lagging.next().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        daemon_relay.stall();
+        session_relay.stall();
+
+        // The later edits, then the earlier edits' echoes, then one more.
+        edit(EditorKind::System, "on_shutdown", "power_off").await;
+        edit(EditorKind::User, "on_session_unlock", "screen_on").await;
+        profiles::handle_system_changed(
+            bench.editor.clone(),
+            lagging_daemon.clone(),
+            app.as_weak(),
+            system,
+        )
+        .await;
+        profiles::handle_user_changed(
+            bench.editor.clone(),
+            lagging_session.clone(),
+            app.as_weak(),
+            user,
+        )
+        .await;
+        edit(EditorKind::System, "on_sleep", "power_off").await;
+        edit(EditorKind::User, "on_idle_timeout", "screen_off").await;
+
+        wait_for_system_profile(&bench.daemon, &bench.editor, app, system, |body| {
+            body["on_sleep"] == "power_off"
+        })
+        .await;
+        wait_for_user_profile(
+            &bench.daemon,
+            &bench.session,
+            &bench.editor,
+            app,
+            user,
+            |body| body["on_idle_timeout"] == "screen_off",
+        )
+        .await;
+        let stored_system =
+            serde_json::to_value(bench.daemon.get_system_profile(system).unwrap()).unwrap();
+        let stored_user =
+            serde_json::to_value(bench.client.get_user_profile(user).unwrap()).unwrap();
+        assert_eq!(stored_system["on_startup"], "screen_off", "{stored_system}");
+        assert_eq!(stored_system["on_shutdown"], "power_off", "{stored_system}");
+        assert_eq!(
+            stored_user["on_session_lock"], "screen_off",
+            "{stored_user}"
+        );
+        assert_eq!(
+            stored_user["on_session_unlock"], "screen_on",
+            "{stored_user}"
+        );
+    }
+
+    /// Until its service's profiles arrive, the editor holds the built-in
+    /// floor as a default profile's body, and an edit writes a whole body.
+    /// The floor carries no name, and each service takes a body for its
+    /// default only under the default's name, so an edit made on the
+    /// floor is refused with nothing applied, rather than stored over the
+    /// profile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_edit_made_on_a_default_profiles_floor_is_refused() {
+        let bench = profile_bench().await;
+        // Clients of no service: their mirrors never hold the defaults.
+        let away = bench.directory.path().join("away.sock");
+        let daemon = DaemonClient::connect(&away, "main").await.unwrap();
+        let session = SessionClient::connect(&away, "main").await.unwrap();
+        profiles::seed_layers(&daemon, Some(&session), &bench.editor).await;
+
+        for (kind, id) in [
+            (EditorKind::System, DEFAULT_SYSTEM_PROFILE_UUID),
+            (EditorKind::User, tisvlay_core::DEFAULT_USER_PROFILE_UUID),
+        ] {
+            let refused = dispatch_value_edit(
+                &bench.editor,
+                &bench.daemon,
+                &bench.session,
+                kind,
+                id,
+                "on_idle_resume",
+                "power_off",
+            )
+            .await
+            .expect_err("an edit made on the floor is refused");
+            assert_eq!(
+                refused
+                    .downcast_ref::<tisvlay::Error>()
+                    .and_then(tisvlay::Error::rpc_code),
+                Some(tisvlay::ErrorCode::BadRequest),
+                "{refused:#}"
+            );
+        }
     }
 
     /// A wheel turned over the user profile's editor, on the way to a lock
