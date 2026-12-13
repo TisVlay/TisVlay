@@ -1674,12 +1674,23 @@ export component OptimisticSlider {
 //   - `display` is the local optimistic mirror. The imperative writes
 //     to it and to `field.text` drop their initial bindings, so the
 //     `changed value` handler re-syncs both — required, not decorative.
-//   - Steppers step from `display` (last committed), not half-typed
-//     text: a `TouchArea` never takes focus, so a stepper click while
-//     the field is focused does not blur-commit stale input.
+//   - Steppers, Up and Down and the wheel step from `display` (last
+//     committed), not half-typed text, and commit at once. A stepper
+//     is a `TouchArea`, which never takes focus, so a click on one
+//     while the field is focused doesn't blur-commit stale input, and
+//     leaves focus and the entered state where they were.
 //   - Empty / non-numeric input reverts to `display` and writes nothing
 //     (`"".to-float()` is 0, which would otherwise commit the minimum).
 // The clamp here is belt-and-suspenders; Rust clamps authoritatively.
+//
+// Keys, the same on a desktop and in couch mode: a field reached by
+// keys is only a ring (no caret, no typing; the arrows navigate and
+// the wheel passes on), until Return enters it. Entered, Up and Down
+// step the value, Left and Right move the caret and typing edits;
+// Return commits what was typed and leaves, Escape reverts it and
+// leaves, focus staying on the field. A click into the text enters at
+// once. Leaving by focus (a click elsewhere, Tab) commits what was
+// typed.
 component SpinStepper inherits Rectangle {
     in property <bool> up;
     in property <bool> enabled: true;
@@ -1767,10 +1778,9 @@ export component ThemedSpinBox inherits Rectangle {
         root.commit(round(t.to-float()));
     }
 
-    // Couch mode's typing: the input requests the on-screen keyboard
-    // only when it takes focus while editable, so editing starts and
-    // ends by re-taking focus around the `read-only` flip.
-    property <bool> couch: Couch.active;
+    // Whether the field is entered. The input requests the on-screen
+    // keyboard only when it takes focus while editable, so entering and
+    // leaving re-take focus around the `read-only` flip.
     property <bool> editing;
     // Whether the text was typed into since focus arrived: only a typed
     // edit is committed on the way out. A row walk passes through the
@@ -1784,18 +1794,20 @@ export component ThemedSpinBox inherits Rectangle {
         field.clear-focus();
         field.focus();
         field.select-all();
-        root.sync-idle();
+        root.sync-nav();
     }
     function stop-editing() {
         root.editing = false;
         field.clear-focus();
         field.focus();
-        root.sync-idle();
+        root.sync-nav();
     }
-    // Idle in couch mode, Left and Right walk the row (the shell takes
-    // them while `Nav.value-idle`) rather than stepping the value.
-    function sync-idle() {
-        Nav.value-idle = root.couch && field.has-focus && !root.editing;
+    // Ringed, Left and Right walk the row (the shell takes them while
+    // `Nav.value-idle`); entered, Up and Down step the value (the shell
+    // leaves them to the field while `Nav.number-entered`).
+    function sync-nav() {
+        Nav.value-idle = field.has-focus && !root.editing;
+        Nav.number-entered = field.has-focus && root.editing;
     }
     /// The detail row the spin box sits in (`Nav.next-row-id`); 0 for none.
     in property <int> nav-row: 0;
@@ -1808,7 +1820,9 @@ export component ThemedSpinBox inherits Rectangle {
     horizontal-stretch: 1;
     height: Design.size-input;
     background: Theme.surface2;
-    border-color: Theme.border;
+    // Accent border while entered, as a text field's while editing; the
+    // ring is the keyboard's, and a click hides it.
+    border-color: root.editing ? Theme.accent : Theme.border;
     border-width: Design.border-thin;
     border-radius: Design.radius-control;
     opacity: root.enabled ? 1.0 : Design.opacity-disabled;
@@ -1829,17 +1843,16 @@ export component ThemedSpinBox inherits Rectangle {
         host-radius: root.border-radius;
     }
 
-    // The wheel steps the value only while Left and Right would: with
-    // the field focused, and in couch mode entered. Over any other spin
-    // box it passes on, so a wheel that scrolls the pane past a number
-    // row (the pointer resting on it is chance, not choice) scrolls on
-    // and writes nothing. Each event that steps commits at once, as a
-    // stepper click does. Behind the layout so the field and steppers
-    // keep their clicks.
+    // The wheel steps the value only while the field is entered. Over
+    // any other spin box it passes on, so a wheel that scrolls the pane
+    // past a number row (the pointer resting on it is chance, not
+    // choice) scrolls on and writes nothing. Each event that steps
+    // commits at once, as a stepper click does. Behind the layout so the
+    // field and steppers keep their clicks.
     TouchArea {
         enabled: root.enabled;
         scroll-event(event) => {
-            if (!field.has-focus || (root.couch && !root.editing)) { return reject; }
+            if (!field.has-focus || !root.editing) { return reject; }
             if (event.delta-y > 0) { root.commit(root.display + root.step); return accept; }
             if (event.delta-y < 0) { root.commit(root.display - root.step); return accept; }
             reject
@@ -1865,11 +1878,13 @@ export component ThemedSpinBox inherits Rectangle {
             // The control is the spin box a screen reader sees, and
             // carries the value.
             accessible-role: none;
-            // TextInput has no `enabled`; `read-only` blocks typing. In
-            // couch mode the field is read-only until Return, so the
-            // on-screen keyboard (which follows an editable input's
-            // focus) doesn't pop up at every number a remote steps past.
-            read-only: !root.enabled || (root.couch && !root.editing);
+            // TextInput has no `enabled`; `read-only` blocks typing. The
+            // field is read-only until entered, so the on-screen keyboard
+            // (which follows an editable input's focus) doesn't pop up at
+            // every number a remote steps past. A read-only input still
+            // draws its caret, so a ringed field draws none.
+            read-only: !root.enabled || !root.editing;
+            text-cursor-width: root.editing ? Design.caret-width : 0px;
             selection-background-color: Theme.accent-soft;
             text: root.display;
             edited => { root.typed = true; }
@@ -1883,15 +1898,13 @@ export component ThemedSpinBox inherits Rectangle {
                     root.commit(root.display);
                 }
                 root.typed = false;
-                if (root.couch) {
-                    root.stop-editing();
-                }
+                root.stop-editing();
             }
             changed has-focus => {
                 if (self.has-focus) {
                     Nav.stop-focused-at(2, root.nav-row, root.accessible-id, root.absolute-position.x, root.absolute-position.y, root.height);
                     root.seen-seq = Nav.focus-seq;
-                    root.sync-idle();
+                    root.sync-nav();
                 } else {
                     if (root.typed) {
                         root.commit-text(self.text);
@@ -1904,30 +1917,35 @@ export component ThemedSpinBox inherits Rectangle {
                     root.editing = false;
                     // Change handlers run newest first, so the stop
                     // gaining focus has usually reported by now and the
-                    // flag is its to set; clear it only while nobody has.
+                    // flags are its to set; clear them only while nobody
+                    // has.
                     if (Nav.focus-seq == root.seen-seq) {
-                        root.sync-idle();
+                        root.sync-nav();
                     }
                 }
             }
-            // Left/Right step the value, as a slider's do, so a remote
-            // can change a number without the on-screen keyboard. A
-            // step commits like a stepper click; Home/End still move
-            // the caret for typed edits.
+            // Entered, Up and Down step the value, so a remote can change
+            // a number without the on-screen keyboard; the shell leaves
+            // them to the field, and this takes them at a bound too, where
+            // nothing is written. Left and Right fall through to the
+            // caret.
             key-pressed(event) => {
-                if (root.enabled && event.text == Key.RightArrow) {
-                    root.commit(root.display + root.step);
+                if (!root.enabled) {
+                    return reject;
+                }
+                if (!root.editing) {
+                    if (event.text == Key.Return) {
+                        root.start-editing();
+                        return accept;
+                    }
+                    return reject;
+                }
+                if (!event.modifiers.alt && !event.modifiers.control
+                    && (event.text == Key.UpArrow || event.text == Key.DownArrow)) {
+                    root.commit(root.display + (event.text == Key.UpArrow ? root.step : -root.step));
                     return accept;
                 }
-                if (root.enabled && event.text == Key.LeftArrow) {
-                    root.commit(root.display - root.step);
-                    return accept;
-                }
-                if (root.couch && root.enabled && !root.editing && event.text == Key.Return) {
-                    root.start-editing();
-                    return accept;
-                }
-                if (root.couch && root.editing && event.text == Key.Escape) {
+                if (event.text == Key.Escape) {
                     self.text = root.display;
                     root.typed = false;
                     root.stop-editing();
@@ -1955,6 +1973,23 @@ export component ThemedSpinBox inherits Rectangle {
                 clicked => { root.commit(root.display - root.step); }
             }
         }
+    }
+
+    // A click into the text of a field that isn't entered enters it: the
+    // click is the choice, as Return is from the keys. Over the text and
+    // its padding, not the steppers; entered, the input takes the clicks
+    // itself, to place the caret.
+    TouchArea {
+        x: 0;
+        width: field.x + field.width;
+        enabled: root.enabled && !root.editing;
+        mouse-cursor: text;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                Nav.focus-visible = false;
+            }
+        }
+        clicked => { root.start-editing(); }
     }
 }
 

@@ -1507,8 +1507,12 @@ fn in_couch_mode_a_text_field_edits_on_return_and_escape_ends_it() {
     );
 }
 
+/// Couch mode's number field follows the desktop's rule: reached by the
+/// arrows it's a ring, Return enters it, Up and Down step it, typing
+/// edits it, Return commits and Escape reverts, and either leaves it with
+/// focus on it, the arrows navigating again.
 #[test]
-fn in_couch_mode_a_spin_box_types_only_after_return() {
+fn in_couch_mode_a_spin_box_steps_and_types_only_after_return() {
     i_slint_backend_testing::init_no_event_loop();
     let app = boot_settings();
     bind_key_router(&app);
@@ -1530,8 +1534,8 @@ fn in_couch_mode_a_spin_box_types_only_after_return() {
         ring_on(&app, "settings-couch-scale"),
         "the spin box is focused"
     );
-    // Idle: typed digits are ignored, and Right walks the row (alone in
-    // its row, it stays put) rather than stepping the value.
+    // A ring: typed digits are ignored, Right walks the row (alone in
+    // its row, it stays put), and Up walks to the row above.
     press_text(&app, SharedString::from("9"));
     press(&app, Key::RightArrow);
     assert!(
@@ -1539,14 +1543,16 @@ fn in_couch_mode_a_spin_box_types_only_after_return() {
         "Right changes nothing while idle"
     );
     assert!(ring_on(&app, "settings-couch-scale"), "and focus stayed");
-    // Return enters: Right steps, typing replaces the value, Return commits.
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "settings-couch-mode"), "Up walked a row");
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, "settings-couch-scale"));
+    // Return enters: Up steps, staying on the field, typing replaces the
+    // value, Return commits.
     press(&app, Key::Return);
-    press(&app, Key::RightArrow);
-    assert_eq!(
-        scales.borrow().as_slice(),
-        [150],
-        "Right stepped once entered"
-    );
+    press(&app, Key::UpArrow);
+    assert_eq!(scales.borrow().as_slice(), [150], "Up stepped once entered");
+    assert!(ring_on(&app, "settings-couch-scale"), "and stayed put");
     press_text(&app, SharedString::from("2"));
     press_text(&app, SharedString::from("0"));
     press_text(&app, SharedString::from("0"));
@@ -1562,6 +1568,11 @@ fn in_couch_mode_a_spin_box_types_only_after_return() {
         [150, 200],
         "Escape reverted the typed value"
     );
+    // Left: Up walks rows again.
+    assert!(ring_on(&app, "settings-couch-scale"));
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, "settings-couch-mode"));
+    assert_eq!(scales.borrow().len(), 2, "{:?}", scales.borrow());
 }
 
 /// Boot the Profiles pane with a selected system profile whose editor
@@ -3517,18 +3528,24 @@ fn walking_through_a_number_row_writes_nothing_but_a_typed_edit_still_commits() 
         edits.borrow().is_empty(),
         "passing through a spin box commits nothing"
     );
-    // A typed edit does commit on the way out.
+    // A typed edit does commit on the way out by focus.
+    press(&app, Key::Return);
     press_text(&app, SharedString::from("9"));
-    press(&app, Key::DownArrow);
-    let edits = edits.borrow();
-    assert_eq!(edits.len(), 1, "{edits:?}");
-    assert_eq!(edits[0].0, "locked_idle_timeout_seconds");
+    press(&app, Key::Tab);
+    assert!(ring_on(
+        &app,
+        "profiles-field-unlocked_idle_timeout_seconds"
+    ));
+    assert_eq!(
+        edits.borrow().as_slice(),
+        [("locked_idle_timeout_seconds".to_string(), 9)]
+    );
 }
 
 /// A number row shows an inherited value until the user changes it, and
 /// writing that value back would set it as the row's own: Return in a
 /// field nobody typed into writes nothing, and neither does a step at a
-/// bound, which has nowhere to go.
+/// bound, which has nowhere to go, by key or by wheel.
 #[test]
 fn an_untouched_number_field_writes_nothing_on_return_or_at_a_bound() {
     i_slint_backend_testing::init_no_event_loop();
@@ -3540,20 +3557,28 @@ fn an_untouched_number_field_writes_nothing_on_return_or_at_a_bound() {
             number_field("unlocked_idle_timeout_seconds", 60),
         ])));
     settle();
+    let locked = "profiles-field-locked_idle_timeout_seconds";
 
-    assert!(tab_to(&app, "profiles-field-locked_idle_timeout_seconds"));
+    assert!(tab_to(&app, locked));
+    press(&app, Key::Return);
     press(&app, Key::Return);
     assert!(
         edits.borrow().is_empty(),
-        "Return in an untouched field commits nothing"
+        "entering and leaving an untouched field commits nothing"
     );
-    press(&app, Key::LeftArrow);
+    press(&app, Key::Return);
+    press(&app, Key::DownArrow);
+    wheel_over(&app, locked, -60.0);
     assert!(
         edits.borrow().is_empty(),
         "a step below the minimum commits nothing"
     );
+    assert!(
+        ring_on(&app, locked),
+        "and Down at the bound stayed in the field"
+    );
     // A step that changes the value still commits.
-    press(&app, Key::RightArrow);
+    press(&app, Key::UpArrow);
     assert_eq!(
         edits.borrow().as_slice(),
         [("locked_idle_timeout_seconds".to_string(), 5)]
@@ -3630,16 +3655,211 @@ fn wheel_over(app: &AppWindow, id: &str, delta_y: f32) {
     scroll_at(app, at.x + 20.0, at.y + size.height / 2.0, delta_y);
 }
 
-/// A focused number field is the user's to change: a wheel notch over it
-/// steps the value, up or down. A field without focus beside it still
-/// passes the wheel on.
+/// A click and release at a window position, in logical pixels, with
+/// the left button. Then [`settle`].
+fn click_at(app: &AppWindow, x: f32, y: f32) {
+    let position = slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button });
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
+    settle();
+}
+
+/// A click on the text of the spin box with `id`.
+fn click_text(app: &AppWindow, id: &str) {
+    let spin = find_by_accessible_id(app, id).expect("the spin box renders");
+    let (at, size) = (spin.absolute_position(), spin.size());
+    click_at(app, at.x + 20.0, at.y + size.height / 2.0);
+}
+
+/// A number field reached by keys is only a ring: typing goes nowhere,
+/// the arrows navigate and the wheel passes on, and nothing is written.
 #[test]
-fn a_wheel_steps_a_focused_number_field() {
+fn a_number_field_reached_by_keys_is_only_a_ring() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    let nav = app.global::<Nav>();
+    let locked = "profiles-field-locked_idle_timeout_seconds";
+
+    assert!(tab_to(&app, locked));
+    assert!(nav.get_value_idle(), "a field reached by Tab isn't entered");
+    assert!(!nav.get_number_entered());
+    press_text(&app, SharedString::from("9"));
+    wheel_over(&app, locked, 60.0);
+    // Alone in its row, Right has nowhere to go and stays put.
+    press(&app, Key::RightArrow);
+    assert!(ring_on(&app, locked), "Right stayed on the row");
+    press(&app, Key::DownArrow);
+    assert!(ring_on(
+        &app,
+        "profiles-field-unlocked_idle_timeout_seconds"
+    ));
+    press(&app, Key::UpArrow);
+    assert!(ring_on(&app, locked));
+    press(&app, Key::LeftArrow);
+    assert!(
+        ring_on(&app, "profiles-row-p-1"),
+        "Left went back to the list"
+    );
+    assert!(
+        edits.borrow().is_empty(),
+        "nothing was written: {:?}",
+        edits.borrow()
+    );
+}
+
+/// Return enters a number field: Up and Down step its value, Up
+/// increasing, and stay on the field. Each step is written as it's
+/// made, so leaving (here with Escape) writes nothing more, and the
+/// arrows navigate again.
+#[test]
+fn return_enters_a_number_field_and_up_and_down_step_it() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    let nav = app.global::<Nav>();
+    let locked = "profiles-field-locked_idle_timeout_seconds";
+
+    assert!(tab_to(&app, locked));
+    press(&app, Key::Return);
+    assert!(nav.get_number_entered(), "Return entered the field");
+    assert!(!nav.get_value_idle());
+    press(&app, Key::UpArrow);
+    press(&app, Key::UpArrow);
+    press(&app, Key::DownArrow);
+    let name = "locked_idle_timeout_seconds".to_string();
+    assert_eq!(
+        edits.borrow().as_slice(),
+        [(name.clone(), 35), (name.clone(), 40), (name, 35)]
+    );
+    assert!(ring_on(&app, locked), "the steps stayed on the field");
+    press(&app, Key::Escape);
+    assert!(!nav.get_number_entered(), "Escape left the field");
+    assert!(ring_on(&app, locked), "keeping focus on it");
+    press(&app, Key::DownArrow);
+    assert!(ring_on(
+        &app,
+        "profiles-field-unlocked_idle_timeout_seconds"
+    ));
+    assert_eq!(edits.borrow().len(), 3, "{:?}", edits.borrow());
+}
+
+/// In an entered number field Left and Right move the caret, as in any
+/// text, and write nothing: the digit typed after them lands where they
+/// put it.
+#[test]
+fn left_and_right_in_an_entered_number_field_move_the_caret() {
     i_slint_backend_testing::init_no_event_loop();
     let (app, edits) = boot_two_number_rows();
     let locked = "profiles-field-locked_idle_timeout_seconds";
 
     assert!(tab_to(&app, locked));
+    press(&app, Key::Return);
+    // "30": the end, two back to the start, one on: between the digits.
+    press(&app, Key::End);
+    press(&app, Key::LeftArrow);
+    press(&app, Key::LeftArrow);
+    press(&app, Key::RightArrow);
+    assert!(
+        edits.borrow().is_empty(),
+        "Left and Right wrote {:?}",
+        edits.borrow()
+    );
+    assert!(ring_on(&app, locked), "and stayed in the field");
+    press_text(&app, SharedString::from("5"));
+    press(&app, Key::Return);
+    assert_eq!(
+        edits.borrow().as_slice(),
+        [("locked_idle_timeout_seconds".to_string(), 350)]
+    );
+}
+
+/// Escape leaves an entered number field, putting back what was typed
+/// and writing nothing, with focus kept on the field; the next Escape
+/// goes on along the chain, to the list.
+#[test]
+fn escape_leaves_a_number_field_and_reverts_what_was_typed() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    let nav = app.global::<Nav>();
+    let locked = "profiles-field-locked_idle_timeout_seconds";
+
+    assert!(tab_to(&app, locked));
+    press(&app, Key::Return);
+    press_text(&app, SharedString::from("7"));
+    press(&app, Key::Escape);
+    assert!(!nav.get_number_entered(), "Escape left the field");
+    assert!(ring_on(&app, locked), "keeping focus on it");
+    let spin = find_by_accessible_id(&app, locked).expect("the spin box renders");
+    assert_eq!(spin.accessible_value().as_deref(), Some("30"));
+    press(&app, Key::Escape);
+    assert!(ring_on(&app, "profiles-row-p-1"), "the next Escape");
+    assert!(
+        edits.borrow().is_empty(),
+        "nothing was written: {:?}",
+        edits.borrow()
+    );
+}
+
+/// A click into a number field's text enters it at once: typing edits
+/// it, and Return commits and leaves. A click on a stepper of another
+/// field steps that one and leaves focus where it was, so the wheel over
+/// the stepped field still passes on.
+#[test]
+fn a_click_enters_a_number_field_and_a_stepper_click_steps_in_place() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    let nav = app.global::<Nav>();
+    let locked = "profiles-field-locked_idle_timeout_seconds";
+    let unlocked = "profiles-field-unlocked_idle_timeout_seconds";
+
+    click_text(&app, locked);
+    assert!(nav.get_number_entered(), "the click entered the field");
+    assert!(!ring_on(&app, locked), "with no ring, the pointer's");
+    press_text(&app, SharedString::from("4"));
+    press_text(&app, SharedString::from("5"));
+    press(&app, Key::Return);
+    assert!(!nav.get_number_entered(), "Return left the field");
+    let name = |field: &str| field.trim_start_matches("profiles-field-").to_string();
+    assert_eq!(edits.borrow().as_slice(), [(name(locked), 45)]);
+
+    find_by_accessible_id(&app, unlocked)
+        .expect("the spin box renders")
+        .query_descendants()
+        .match_predicate(|e| e.accessible_label().as_deref() == Some("Increase"))
+        .find_first()
+        .expect("the spin box has an Increase stepper")
+        .mock_single_click(PointerEventButton::Left);
+    settle();
+    assert!(nav.get_value_idle(), "focus stayed on the first field");
+    assert!(!nav.get_number_entered(), "and entered nothing");
+    wheel_over(&app, unlocked, 60.0);
+    assert_eq!(
+        edits.borrow().as_slice(),
+        [(name(locked), 45), (name(unlocked), 65)]
+    );
+}
+
+/// On a desktop as in couch mode, the wheel steps a number field only
+/// while it's entered: over a field reached by Tab it passes on, and
+/// over one entered it steps the value, up or down. A field beside it
+/// that isn't entered still passes the wheel on, and once Escape has
+/// left the field, so does it.
+#[test]
+fn a_wheel_steps_a_number_field_only_while_entered() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    let locked = "profiles-field-locked_idle_timeout_seconds";
+
+    assert!(tab_to(&app, locked));
+    wheel_over(&app, locked, 60.0);
+    assert!(
+        edits.borrow().is_empty(),
+        "the wheel wrote to a ringed field: {:?}",
+        edits.borrow()
+    );
+    press(&app, Key::Return);
     wheel_over(&app, locked, 60.0);
     wheel_over(&app, locked, 60.0);
     wheel_over(&app, locked, -60.0);
@@ -3649,11 +3869,14 @@ fn a_wheel_steps_a_focused_number_field() {
         edits.borrow().as_slice(),
         [(name.clone(), 35), (name.clone(), 40), (name, 35)]
     );
+    press(&app, Key::Escape);
+    wheel_over(&app, locked, 60.0);
+    assert_eq!(edits.borrow().len(), 3, "{:?}", edits.borrow());
 }
 
 /// In couch mode a spin box walked onto is idle, its row's stop: the
-/// wheel over it steps nothing until Return enters it, the rule Left and
-/// Right follow, and nothing again once Escape has left it.
+/// wheel over it steps nothing until Return enters it, as on a desktop,
+/// and nothing again once Escape has left it.
 #[test]
 fn in_couch_mode_a_wheel_steps_a_number_field_only_while_entered() {
     i_slint_backend_testing::init_no_event_loop();
@@ -3711,6 +3934,111 @@ fn in_couch_mode_entering_and_leaving_a_number_field_writes_nothing() {
         edits.borrow().is_empty(),
         "leaving an untouched field commits nothing"
     );
+}
+
+/// Couch mode's entered number field moves the caret on Left and Right,
+/// as a desktop's does, writing nothing until Return; and a click into
+/// another field's text enters that one at once.
+#[test]
+fn in_couch_mode_left_and_right_move_the_caret_and_a_click_enters() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    app.global::<Couch>().set_active(true);
+    let nav = app.global::<Nav>();
+    let locked = "profiles-field-locked_idle_timeout_seconds";
+
+    // The sidebar item, the selected row, the detail's Duplicate button,
+    // then the first field row's control.
+    press(&app, Key::DownArrow);
+    press(&app, Key::RightArrow);
+    press(&app, Key::RightArrow);
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, locked));
+    press(&app, Key::Return);
+    press(&app, Key::End);
+    press(&app, Key::LeftArrow);
+    press(&app, Key::LeftArrow);
+    press(&app, Key::RightArrow);
+    assert!(
+        edits.borrow().is_empty(),
+        "Left and Right wrote {:?}",
+        edits.borrow()
+    );
+    press_text(&app, SharedString::from("5"));
+    press(&app, Key::Return);
+    let name = |field: &str| field.trim_start_matches("profiles-field-").to_string();
+    assert_eq!(edits.borrow().as_slice(), [(name(locked), 350)]);
+
+    let unlocked = "profiles-field-unlocked_idle_timeout_seconds";
+    click_text(&app, unlocked);
+    assert!(nav.get_number_entered(), "the click entered the field");
+    press(&app, Key::UpArrow);
+    assert_eq!(
+        edits.borrow().as_slice(),
+        [(name(locked), 350), (name(unlocked), 65)]
+    );
+}
+
+/// A dialog opened from an entered number field (a click on Reset all
+/// while typing) ends the entered state: what was typed is committed on
+/// the way out, and the dialog keeps Up and Down, which step nothing.
+/// Focus put back on the field afterwards (its reset glyph's landing)
+/// brings it back as a ring, not entered: Down walks on.
+#[test]
+fn a_dialog_ends_an_entered_number_field_and_focus_comes_back_as_a_ring() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    let mut locked_entry = number_field("locked_idle_timeout_seconds", 30);
+    locked_entry.is_locally_set = true;
+    let profiles = app.global::<Profiles>();
+    profiles.set_editor_fields(ModelRc::new(VecModel::from(vec![
+        locked_entry,
+        number_field("unlocked_idle_timeout_seconds", 60),
+    ])));
+    profiles.set_editor_can_reset_all(true);
+    settle();
+    let nav = app.global::<Nav>();
+    let locked = "profiles-field-locked_idle_timeout_seconds";
+
+    assert!(tab_to(&app, locked));
+    press(&app, Key::Return);
+    press_text(&app, SharedString::from("7"));
+    find_by_accessible_id(&app, "profiles-reset-all-button")
+        .expect("the Reset all button renders")
+        .mock_single_click(PointerEventButton::Left);
+    nav.set_focus_visible(true);
+    settle();
+    assert!(ring_on(&app, "dialog-cancel"), "the dialog has the keys");
+    assert!(!nav.get_number_entered(), "the field isn't entered");
+    assert_eq!(
+        edits.borrow().as_slice(),
+        [("locked_idle_timeout_seconds".to_string(), 7)],
+        "what was typed was committed as focus left"
+    );
+    press(&app, Key::UpArrow);
+    press(&app, Key::DownArrow);
+    assert!(nav.get_focus_id().starts_with("dialog-"));
+    assert_eq!(edits.borrow().len(), 1, "{:?}", edits.borrow());
+    press(&app, Key::Escape);
+    assert!(
+        ring_on(&app, "profiles-reset-all-button"),
+        "the dialog closed onto its opener"
+    );
+
+    assert!(tab_to(
+        &app,
+        "profiles-field-locked_idle_timeout_seconds-reset"
+    ));
+    press(&app, Key::Return);
+    assert!(ring_on(&app, locked), "the reset landed on the field");
+    assert!(nav.get_value_idle(), "as a ring");
+    assert!(!nav.get_number_entered());
+    press(&app, Key::DownArrow);
+    assert!(ring_on(
+        &app,
+        "profiles-field-unlocked_idle_timeout_seconds"
+    ));
+    assert_eq!(edits.borrow().len(), 1, "{:?}", edits.borrow());
 }
 
 #[test]
@@ -4088,9 +4416,10 @@ fn a_number_field_shows_a_value_that_arrived_while_it_had_focus_once_left() {
     let (app, edits) = boot_two_number_rows();
     assert!(tab_to(&app, "profiles-field-locked_idle_timeout_seconds"));
     // Type a value and leave: committed, and the field shows it.
+    press(&app, Key::Return);
     press_text(&app, SharedString::from("4"));
     press_text(&app, SharedString::from("5"));
-    press(&app, Key::DownArrow);
+    press(&app, Key::Tab);
     assert_eq!(edits.borrow().len(), 1);
     // The service echoes the value into the model (the headless tree
     // updates its rows on a query, the change handler on a settle).
