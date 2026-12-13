@@ -625,7 +625,8 @@ export component AppWindow inherits Window {
         //   focused; a pointer press on a control hides it again.
         // - Up and Down always step inside the focused region, taken
         //   here so a text field's caret moves don't keep them, except
-        //   while a select's list is open and owns them.
+        //   while a select's list is open or a number field is entered,
+        //   which own them.
         capture-key-pressed(event) => {
             Nav.key-seen += 1;
             if (event.text == Key.Tab || event.text == Key.Backtab
@@ -643,7 +644,8 @@ export component AppWindow inherits Window {
                 root.restore-focus();
                 return accept;
             }
-            if (!Select.open && !event.modifiers.alt && !event.modifiers.control
+            if (!Select.open && !Nav.number-entered
+                && !event.modifiers.alt && !event.modifiers.control
                 && (event.text == Key.DownArrow || event.text == Key.UpArrow)) {
                 root.step-focus(event.text == Key.DownArrow);
                 return accept;
