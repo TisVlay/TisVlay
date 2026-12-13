@@ -303,10 +303,19 @@ component StepDiscover {
     callback manual-add();
 
     // The manual-entry line is a row for the arrows: vendor, address,
-    // Continue.
+    // Continue. Where they don't fit side by side, each line they are
+    // drawn on is a row of its own.
     property <int> manual-row;
+    property <int> address-row-alone;
+    property <int> continue-row-alone;
+    property <int> address-row: address-box.y >= vendor-box.y + vendor-box.height
+        ? root.address-row-alone : root.manual-row;
+    property <int> continue-row: continue-box.y >= address-box.y + address-box.height
+        ? root.continue-row-alone : root.address-row;
     init => {
         root.manual-row = Nav.next-row-id();
+        root.address-row-alone = Nav.next-row-id();
+        root.continue-row-alone = Nav.next-row-id();
     }
 
     // A column request while this step shows: the selected discovered
@@ -537,7 +546,7 @@ component StepDiscover {
                     // the daemon's GetSupportedVendors so it reflects
                     // whatever vendor crates are actually in the
                     // running daemon — no hardcoded list.
-                    VerticalLayout {
+                    vendor-box := VerticalLayout {
                         horizontal-stretch: 1;
                         layout-order: 2;
                         spacing: Design.gap-form;
@@ -589,7 +598,7 @@ component StepDiscover {
                         }
                     }
 
-                    VerticalLayout {
+                    address-box := VerticalLayout {
                         horizontal-stretch: 2;
                         layout-order: 1;
                         spacing: Design.gap-form;
@@ -609,7 +618,7 @@ component StepDiscover {
                         address-field := LineEditField {
                             accessible-id: "wizard-manual-address";
                             accessible-label: root.supported-vendors.length > root.manual-vendor-index ? root.supported-vendors[root.manual-vendor-index].primary-label : @tr("Address");
-                            nav-row: root.manual-row;
+                            nav-row: root.address-row;
                             placeholder-text:
                                 root.supported-vendors.length > root.manual-vendor-index
                                     ? root.supported-vendors[root.manual-vendor-index].primary-placeholder
@@ -620,12 +629,12 @@ component StepDiscover {
                         }
                     }
 
-                    VerticalLayout {
+                    continue-box := VerticalLayout {
                         alignment: end;
                         horizontal-stretch: 0;
                         layout-order: 0;
                         ThemedButton {
-                            nav-row: root.manual-row;
+                            nav-row: root.continue-row;
                             accessible-id: "wizard-manual-continue";
                             text: root.manual-lookup-streaming
                                 ? @tr("Looking up…")
