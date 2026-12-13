@@ -29,7 +29,7 @@
 //!
 //! [`select`]: ProfileEditorState::select
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -446,11 +446,14 @@ fn field_label(wire: &str) -> String {
 ///   `default_body` slot, keeping exactly one copy. A map entry for
 ///   it would shadow the slot in the resolve walk and go stale the
 ///   next time only the slot refreshes.
+/// - `echoes` — this window's writes whose samples haven't come back,
+///   so an earlier write's echo doesn't replace a later write's body.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ProfileLayers {
     pub baseline: SystemProfileBody,
     pub default_body: SystemProfileBody,
     pub bodies: HashMap<Uuid, SystemProfileBody>,
+    pub echoes: Echoes<SystemProfileBody>,
 }
 
 impl ProfileLayers {
@@ -471,6 +474,7 @@ pub(crate) struct UserProfileLayers {
     pub baseline: UserProfileBody,
     pub default_body: UserProfileBody,
     pub bodies: HashMap<Uuid, UserProfileBody>,
+    pub echoes: Echoes<UserProfileBody>,
 }
 
 impl UserProfileLayers {
@@ -481,6 +485,97 @@ impl UserProfileLayers {
         } else {
             self.bodies.insert(uuid, body);
         }
+    }
+}
+
+/// This window's profile writes whose samples its mirror hasn't shown
+/// yet, so a changed handler can tell news from an echo of an earlier
+/// write heard late. A write's reply can outrun its sample: the next
+/// edit is cached by then, and taking the earlier body from the mirror
+/// would undo that edit, and the edit after it would build on the undone
+/// body and write it.
+///
+/// The service publishes each body as written, and the mirror moves
+/// through them in the order the service took them. Bodies are told
+/// apart by content alone, so a value set back to an earlier one keeps a
+/// write unheard for longer, never shorter: the cache holds this
+/// window's latest write meanwhile.
+#[derive(Debug, Clone)]
+pub(crate) struct Echoes<B> {
+    unheard: HashMap<Uuid, Unheard<B>>,
+}
+
+/// One profile's writes not yet seen in the mirror, oldest first, and the
+/// floor: the last body the mirror was seen to reach before them, or the
+/// body the oldest was made from. The mirror showing the floor is behind
+/// the writes.
+#[derive(Debug, Clone)]
+struct Unheard<B> {
+    floor: B,
+    writes: VecDeque<B>,
+}
+
+impl<B> Default for Echoes<B> {
+    fn default() -> Self {
+        Self {
+            unheard: HashMap::new(),
+        }
+    }
+}
+
+impl<B: Clone + PartialEq> Echoes<B> {
+    /// Note a write of `body`, made from `base`, as it goes out.
+    pub(crate) fn sent(&mut self, uuid: Uuid, base: B, body: B) {
+        self.unheard
+            .entry(uuid)
+            .or_insert_with(|| Unheard {
+                floor: base,
+                writes: VecDeque::new(),
+            })
+            .writes
+            .push_back(body);
+    }
+
+    /// Drop the write last sent for `uuid`: the service refused it. Writes
+    /// go out one at a time, so it's the newest. Should the service have
+    /// taken it after all, its sample is news when it comes.
+    pub(crate) fn failed(&mut self, uuid: Uuid) {
+        if let Some(unheard) = self.unheard.get_mut(&uuid) {
+            unheard.writes.pop_back();
+            if unheard.writes.is_empty() {
+                self.unheard.remove(&uuid);
+            }
+        }
+    }
+
+    /// Whether `mirrored`, the mirror's body for `uuid`, is for the cache
+    /// to take. An earlier write's echo isn't, nor the floor; this
+    /// window's latest write is, and so is a body it never wrote, another
+    /// client's, which ends the wait for the window's echoes.
+    pub(crate) fn is_news(&mut self, uuid: Uuid, mirrored: &B) -> bool {
+        let Some(unheard) = self.unheard.get_mut(&uuid) else {
+            return true;
+        };
+        if *mirrored == unheard.floor {
+            return false;
+        }
+        let Some(heard) = unheard.writes.iter().position(|write| write == mirrored) else {
+            self.unheard.remove(&uuid);
+            return true;
+        };
+        unheard.writes.drain(..=heard);
+        if unheard.writes.is_empty() {
+            self.unheard.remove(&uuid);
+            return true;
+        }
+        unheard.floor = mirrored.clone();
+        false
+    }
+
+    /// Forget `uuid`'s writes: the profile left the mirror, and the body
+    /// it comes back with is news.
+    pub(crate) fn forget(&mut self, uuid: Uuid) {
+        self.unheard.remove(&uuid);
     }
 }
 
@@ -1430,6 +1525,10 @@ pub(crate) async fn handle_system_changed(
 
     let (kind_for_refresh, refresh) = {
         let mut state = editor.lock();
+        if !state.system.echoes.is_news(uuid, &new_body) {
+            debug!(uuid = %uuid, "An earlier write's echo; the cache holds a later one");
+            return;
+        }
         if uuid == DEFAULT_SYSTEM_PROFILE_UUID {
             state.system.default_body = new_body;
             // Default shifted — every system selection's inherit
@@ -1527,6 +1626,10 @@ pub(crate) async fn handle_user_changed(
 
     let refresh = {
         let mut state = editor.lock();
+        if !state.user.echoes.is_news(uuid, &new_body) {
+            debug!(uuid = %uuid, "An earlier write's echo; the cache holds a later one");
+            return;
+        }
         if uuid == DEFAULT_USER_PROFILE_UUID {
             state.user.default_body = new_body;
             state.selection.kind == Some(EditorKind::User)
@@ -1600,9 +1703,11 @@ fn remove_profile_from_editor(
     match kind {
         EditorKind::System => {
             state.system.bodies.remove(&uuid);
+            state.system.echoes.forget(uuid);
         }
         EditorKind::User => {
             state.user.bodies.remove(&uuid);
+            state.user.echoes.forget(uuid);
         }
     }
     if state.selection
@@ -1927,13 +2032,51 @@ fn snapshot_user_body(state: &ProfileEditorState, uuid: Uuid) -> anyhow::Result<
         .ok_or_else(not_loaded)
 }
 
-/// Read-modify-write helper for a single field on a system profile.
-/// Snapshots the cached body, applies `mutate`, then writes it back
-/// and caches what it wrote, so a second edit before the published
-/// echo builds on this one. The lock is held only for the snapshot and
-/// the cache write; the daemon round-trip happens between them, and no
-/// other edit of a system profile runs meanwhile (the window queues
-/// them), so no snapshot is taken with a write still out.
+/// Write `body`, made from `base`, the body cached when the edit began,
+/// over system profile `uuid`, and cache it once the daemon takes it, so
+/// the next edit builds on it before its sample arrives. The lock is held
+/// only to note the write and to cache it; no other edit of a system
+/// profile runs meanwhile (the window queues them), so no snapshot is
+/// taken with a write still out. The write is noted in the echoes as it
+/// goes out, for the changed handler to keep its echo, or an earlier
+/// one, from rolling the cache back.
+async fn write_system_body(
+    editor: &ProfileEditor,
+    daemon: &DaemonClient,
+    uuid: Uuid,
+    base: SystemProfileBody,
+    body: SystemProfileBody,
+) -> anyhow::Result<()> {
+    editor.lock().system.echoes.sent(uuid, base, body.clone());
+    if let Err(e) = daemon.update_system_profile(uuid, body.clone()).await {
+        editor.lock().system.echoes.failed(uuid);
+        return Err(e.into());
+    }
+    editor.lock().system.cache_body(uuid, body);
+    Ok(())
+}
+
+/// User-side mirror of [`write_system_body`].
+async fn write_user_body(
+    editor: &ProfileEditor,
+    session: &Arc<RwLock<Option<SessionClient>>>,
+    uuid: Uuid,
+    base: UserProfileBody,
+    body: UserProfileBody,
+) -> anyhow::Result<()> {
+    let session_ref = session.read().await;
+    let client = session_client(&session_ref)?;
+    editor.lock().user.echoes.sent(uuid, base, body.clone());
+    if let Err(e) = client.update_user_profile(uuid, body.clone()).await {
+        editor.lock().user.echoes.failed(uuid);
+        return Err(e.into());
+    }
+    editor.lock().user.cache_body(uuid, body);
+    Ok(())
+}
+
+/// Read-modify-write helper for a single field on a system profile:
+/// snapshots the cached body, sets the field, and writes the body.
 async fn update_system_field(
     editor: &ProfileEditor,
     daemon: &DaemonClient,
@@ -1941,16 +2084,13 @@ async fn update_system_field(
     wire: &str,
     patch: BodyPatch,
 ) -> anyhow::Result<()> {
-    let mut body = {
-        let state = editor.lock();
-        snapshot_system_body(&state, uuid)?
-    };
+    let base = snapshot_system_body(&editor.lock(), uuid)?;
+    let mut body = base.clone();
     set_system_field(&mut body, wire, patch)?;
-    daemon.update_system_profile(uuid, body.clone()).await?;
-    editor.lock().system.cache_body(uuid, body);
-    Ok(())
+    write_system_body(editor, daemon, uuid, base, body).await
 }
 
+/// User-side mirror of [`update_system_field`].
 async fn update_user_field(
     editor: &ProfileEditor,
     session: &Arc<RwLock<Option<SessionClient>>>,
@@ -1958,16 +2098,10 @@ async fn update_user_field(
     wire: &str,
     patch: BodyPatch,
 ) -> anyhow::Result<()> {
-    let mut body = {
-        let state = editor.lock();
-        snapshot_user_body(&state, uuid)?
-    };
+    let base = snapshot_user_body(&editor.lock(), uuid)?;
+    let mut body = base.clone();
     set_user_field(&mut body, wire, patch)?;
-    let session_ref = session.read().await;
-    let client = session_client(&session_ref)?;
-    client.update_user_profile(uuid, body.clone()).await?;
-    editor.lock().user.cache_body(uuid, body);
-    Ok(())
+    write_user_body(editor, session, uuid, base, body).await
 }
 
 /// Apply a ComboBox-driven enum edit to the selected profile. The
@@ -2230,26 +2364,14 @@ pub(crate) async fn dispatch_reset_all(
 ) -> anyhow::Result<()> {
     match kind {
         EditorKind::System => {
-            let snapshot = {
-                let state = editor.lock();
-                snapshot_system_body(&state, uuid)?
-            };
-            let body = reset_system_body(snapshot);
-            daemon.update_system_profile(uuid, body.clone()).await?;
-            editor.lock().system.cache_body(uuid, body);
-            Ok(())
+            let base = snapshot_system_body(&editor.lock(), uuid)?;
+            let body = reset_system_body(base.clone());
+            write_system_body(editor, daemon, uuid, base, body).await
         }
         EditorKind::User => {
-            let snapshot = {
-                let state = editor.lock();
-                snapshot_user_body(&state, uuid)?
-            };
-            let body = reset_user_body(snapshot);
-            let session_ref = session.read().await;
-            let client = session_client(&session_ref)?;
-            client.update_user_profile(uuid, body.clone()).await?;
-            editor.lock().user.cache_body(uuid, body);
-            Ok(())
+            let base = snapshot_user_body(&editor.lock(), uuid)?;
+            let body = reset_user_body(base.clone());
+            write_user_body(editor, session, uuid, base, body).await
         }
     }
 }
@@ -2268,26 +2390,20 @@ pub(crate) async fn dispatch_rename(
 ) -> anyhow::Result<()> {
     match kind {
         EditorKind::System => {
-            let mut body = {
-                let state = editor.lock();
-                snapshot_system_body(&state, uuid)?
+            let base = snapshot_system_body(&editor.lock(), uuid)?;
+            let body = SystemProfileBody {
+                name: new_name.to_string(),
+                ..base.clone()
             };
-            body.name = new_name.to_string();
-            daemon.update_system_profile(uuid, body.clone()).await?;
-            editor.lock().system.cache_body(uuid, body);
-            Ok(())
+            write_system_body(editor, daemon, uuid, base, body).await
         }
         EditorKind::User => {
-            let mut body = {
-                let state = editor.lock();
-                snapshot_user_body(&state, uuid)?
+            let base = snapshot_user_body(&editor.lock(), uuid)?;
+            let body = UserProfileBody {
+                name: new_name.to_string(),
+                ..base.clone()
             };
-            body.name = new_name.to_string();
-            let session_ref = session.read().await;
-            let client = session_client(&session_ref)?;
-            client.update_user_profile(uuid, body.clone()).await?;
-            editor.lock().user.cache_body(uuid, body);
-            Ok(())
+            write_user_body(editor, session, uuid, base, body).await
         }
     }
 }
@@ -2642,6 +2758,7 @@ mod tests {
             baseline: baseline_system(),
             default_body: SystemProfileBody::default(),
             bodies,
+            ..Default::default()
         };
 
         let resolved = resolve_system_field(&layers, uuid, find_system("on_startup"));
@@ -2675,6 +2792,7 @@ mod tests {
             baseline: baseline_system(),
             default_body,
             bodies,
+            ..Default::default()
         };
 
         // Default-set field — inheriting, value from the default body.
@@ -2710,6 +2828,7 @@ mod tests {
                 ..Default::default()
             },
             bodies: HashMap::new(),
+            ..Default::default()
         };
         let resolved = resolve_system_field(
             &layers,
@@ -2740,6 +2859,7 @@ mod tests {
             baseline: baseline_user(),
             default_body: UserProfileBody::default(),
             bodies,
+            ..Default::default()
         };
 
         let resolved =
@@ -2773,6 +2893,7 @@ mod tests {
                 ..Default::default()
             },
             bodies,
+            ..Default::default()
         };
         let resolved =
             resolve_user_field(&layers, uuid, find_user("unlocked_idle_timeout_seconds"));
@@ -2901,6 +3022,7 @@ mod tests {
             baseline: baseline_system(),
             default_body: SystemProfileBody::default(),
             bodies,
+            ..Default::default()
         };
         let (rows, can_reset) = build_system_rows(&layers, uuid, SYSTEM_FIELDS, None);
         assert!(can_reset);
@@ -2922,6 +3044,7 @@ mod tests {
             baseline: baseline_system(),
             default_body: SystemProfileBody::default(),
             bodies,
+            ..Default::default()
         };
         let (_rows, can_reset) = build_system_rows(&layers, uuid, SYSTEM_FIELDS, None);
         assert!(!can_reset);
@@ -3083,6 +3206,7 @@ mod tests {
             baseline: baseline_system(),
             default_body: SystemProfileBody::default(),
             bodies,
+            ..Default::default()
         };
         // The gate resolves off the chain-walked action through the
         // `while_streaming` accessor — the same derivation the row build
@@ -3117,6 +3241,7 @@ mod tests {
             baseline,
             default_body: SystemProfileBody::default(),
             bodies: HashMap::new(),
+            ..Default::default()
         };
         // The floor the accent compares against is the baseline read
         // through the `while_streaming` accessor — the same derivation the
@@ -3209,6 +3334,7 @@ mod tests {
             baseline: baseline_system(),
             default_body: SystemProfileBody::default(),
             bodies,
+            ..Default::default()
         };
         let (rows, _) = build_system_rows(&layers, uuid, SYSTEM_FIELDS, None);
         let dpms_on = rows.iter().find(|r| r.field_name == "on_dpms_on").unwrap();
@@ -3805,5 +3931,112 @@ mod tests {
         let snap = snapshot_user_body(&state, DEFAULT_USER_PROFILE_UUID).unwrap();
         assert_eq!(snap.name, "default");
         assert_eq!(snap.unlocked_idle_timeout_seconds, Some(300));
+    }
+
+    /// Bodies told apart by an idle timeout, as a spin box's steps write
+    /// them.
+    fn timed(seconds: u64) -> UserProfileBody {
+        UserProfileBody {
+            name: "evening".into(),
+            locked_idle_timeout_seconds: Some(seconds),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn echoes_keep_earlier_writes_from_the_cache() {
+        let uuid = Uuid::new_v4();
+        let mut echoes = Echoes::default();
+        // With nothing written, every body is news.
+        assert!(echoes.is_news(uuid, &timed(10)));
+
+        echoes.sent(uuid, timed(10), timed(20));
+        echoes.sent(uuid, timed(20), timed(30));
+        // The body the writes were made from, heard late.
+        assert!(!echoes.is_news(uuid, &timed(10)));
+        // The first write's echo, with the second still unheard.
+        assert!(!echoes.is_news(uuid, &timed(20)));
+        // The mirror has passed the first write: it's the floor now.
+        assert!(!echoes.is_news(uuid, &timed(20)));
+        // The latest write's echo: the writes are all heard.
+        assert!(echoes.is_news(uuid, &timed(30)));
+        assert!(echoes.is_news(uuid, &timed(20)));
+    }
+
+    #[test]
+    fn echoes_take_the_latest_write_heard_ahead_of_the_earlier() {
+        let uuid = Uuid::new_v4();
+        let mut echoes = Echoes::default();
+        echoes.sent(uuid, timed(10), timed(20));
+        echoes.sent(uuid, timed(20), timed(30));
+        // Both samples arrived before the first one's event was handled.
+        assert!(echoes.is_news(uuid, &timed(30)));
+        // A write after that has the mirror's body as its floor.
+        echoes.sent(uuid, timed(30), timed(40));
+        assert!(!echoes.is_news(uuid, &timed(30)));
+        assert!(echoes.is_news(uuid, &timed(40)));
+    }
+
+    #[test]
+    fn echoes_hold_a_value_set_back_until_its_own_echo() {
+        let uuid = Uuid::new_v4();
+        let mut echoes = Echoes::default();
+        echoes.sent(uuid, timed(10), timed(60));
+        echoes.sent(uuid, timed(60), timed(120));
+        echoes.sent(uuid, timed(120), timed(60));
+        assert!(!echoes.is_news(uuid, &timed(60)));
+        assert!(!echoes.is_news(uuid, &timed(120)));
+        assert!(echoes.is_news(uuid, &timed(60)));
+    }
+
+    #[test]
+    fn echoes_take_another_clients_write() {
+        let uuid = Uuid::new_v4();
+        let mut echoes = Echoes::default();
+        echoes.sent(uuid, timed(10), timed(20));
+        // Neither the floor nor a write of this window's: another client
+        // wrote it after this window's write.
+        assert!(echoes.is_news(uuid, &timed(90)));
+        // Its writes are forgotten, and the floor with them.
+        assert!(echoes.is_news(uuid, &timed(10)));
+    }
+
+    #[test]
+    fn echoes_drop_a_refused_write() {
+        let (uuid, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut echoes = Echoes::default();
+        // Nothing noted for the profile: nothing to drop.
+        echoes.failed(uuid);
+        echoes.sent(uuid, timed(10), timed(20));
+        echoes.sent(uuid, timed(20), timed(30));
+        echoes.failed(uuid);
+        // The first write is the latest now.
+        assert!(echoes.is_news(uuid, &timed(20)));
+
+        echoes.sent(other, timed(10), timed(20));
+        echoes.failed(other);
+        assert!(echoes.is_news(other, &timed(10)));
+    }
+
+    #[test]
+    fn echoes_forget_a_profile_that_left_the_mirror() {
+        let uuid = Uuid::new_v4();
+        let mut state = ProfileEditorState::default();
+        state.user.echoes.sent(uuid, timed(10), timed(20));
+        state.system.echoes.sent(
+            uuid,
+            SystemProfileBody::default(),
+            SystemProfileBody::full_default(),
+        );
+        remove_profile_from_editor(&mut state, EditorKind::User, uuid);
+        remove_profile_from_editor(&mut state, EditorKind::System, uuid);
+        // The body each comes back with is news, whatever it is.
+        assert!(state.user.echoes.is_news(uuid, &timed(10)));
+        assert!(
+            state
+                .system
+                .echoes
+                .is_news(uuid, &SystemProfileBody::default())
+        );
     }
 }
