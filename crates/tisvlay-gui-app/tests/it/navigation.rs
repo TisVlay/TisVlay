@@ -3053,6 +3053,429 @@ fn discard_for_a_sidebar_click_while_the_question_stood_lands_on_the_item() {
     );
 }
 
+/// Each way a user steps the history with focus in a dialog: Alt and an
+/// arrow, which the dialog leaves to the shell, and the mouse's buttons.
+fn history_steps_in_a_dialog() -> Vec<HistoryStep> {
+    vec![
+        ("Alt and an arrow", |app, _, forward| {
+            press_alt(
+                app,
+                if forward {
+                    Key::RightArrow
+                } else {
+                    Key::LeftArrow
+                },
+            );
+        }),
+        ("a mouse button", |app, nav, forward| {
+            if forward {
+                (nav.forward)(app);
+            } else {
+                (nav.back)(app);
+            }
+            settle();
+        }),
+    ]
+}
+
+/// A history step asked while the discard question stands, by key as by
+/// mouse button, takes the held move's place: the question stays, focus
+/// stays on the button it was on, and Return then answers as it would
+/// have before, Discard taking the step asked last.
+#[test]
+fn a_history_step_asked_in_the_discard_question_takes_the_held_ones_place() {
+    i_slint_backend_testing::init_no_event_loop();
+    for step in history_steps_in_a_dialog() {
+        for on_discard in [false, true] {
+            for forward in [false, true] {
+                let how = format!(
+                    "{} {} on {}",
+                    step.0,
+                    if forward { "forward" } else { "back" },
+                    if on_discard { "Discard" } else { "Cancel" }
+                );
+                let (app, nav, cancels) = boot_editing_mid_history(Neighbors::Panes, true);
+                let edit = app.global::<EditPane>();
+                let before = (nav.position)();
+                // The question is raised by the step the other way.
+                if forward {
+                    (nav.back)(&app);
+                } else {
+                    (nav.forward)(&app);
+                }
+                app.global::<Nav>().set_focus_visible(true);
+                settle();
+                assert!(ring_on(&app, "dialog-cancel"), "{how}: the step asks first");
+                let button = if on_discard {
+                    press(&app, Key::RightArrow);
+                    "dialog-confirm"
+                } else {
+                    "dialog-cancel"
+                };
+                assert!(ring_on(&app, button), "{how}: focus is on {button}");
+
+                (step.1)(&app, &nav, forward);
+                assert!(ring_on(&app, button), "{how}: focus stayed on {button}");
+                assert!(edit.get_leaving(), "{how}: the question still stands");
+                assert_eq!(*cancels.borrow(), 0, "{how}: nothing is discarded yet");
+                assert!(app.get_active_pane() == Pane::Tvs, "{how}: on the TVs pane");
+                assert_eq!((nav.position)(), before, "{how}: the history waits");
+
+                press(&app, Key::Return);
+                assert!(!edit.get_leaving(), "{how}: Return answers the question");
+                if on_discard {
+                    assert_eq!(*cancels.borrow(), 1, "{how}: Discard cancels the edit");
+                    assert!(
+                        shows_the_step(&app, Neighbors::Panes, forward),
+                        "{how}: the step asked last is the one taken"
+                    );
+                    assert_eq!((nav.position)(), stepped(before, forward));
+                } else {
+                    assert_eq!(*cancels.borrow(), 0, "{how}: Cancel discards nothing");
+                    assert_eq!(edit.get_tv_uuid(), "tv-1", "{how}: the edit stays open");
+                    assert!(app.get_active_pane() == Pane::Tvs, "{how}: on its pane");
+                    assert_eq!((nav.position)(), before, "{how}: the history stayed");
+                }
+            }
+        }
+    }
+}
+
+/// A history step asked while Remove TV stands goes, by key as by mouse
+/// button, and the dialog goes with its pane: nothing is removed, by the
+/// step or by a Return after it.
+#[test]
+fn a_history_step_asked_in_remove_tv_leaves_the_pane_with_the_dialog() {
+    i_slint_backend_testing::init_no_event_loop();
+    for step in history_steps_in_a_dialog() {
+        for forward in [false, true] {
+            let how = format!("{} {}", step.0, if forward { "forward" } else { "back" });
+            let app = boot_tvs(&["tv-1"]);
+            bind_key_router(&app);
+            let nav = wire_history(&app, |_, _, _| {});
+            app.set_selected_tv_index(0);
+            app.invoke_navigate(Pane::Settings);
+            app.invoke_navigate(Pane::Tvs);
+            app.invoke_navigate(Pane::Profiles);
+            settle();
+            app.invoke_nav_back();
+            settle();
+            make_tall(&app);
+            let removed = counter();
+            let sink = removed.clone();
+            app.global::<Daemon>()
+                .on_remove_tv(move |_| *sink.borrow_mut() += 1);
+            let before = (nav.position)();
+            assert!(tab_to(&app, "tv-detail-tv-1-remove-button"));
+            press(&app, Key::Return);
+            assert!(ring_on(&app, "dialog-cancel"), "{how}: Remove TV opened");
+
+            (step.1)(&app, &nav, forward);
+            assert!(
+                app.get_active_pane()
+                    == if forward {
+                        Pane::Profiles
+                    } else {
+                        Pane::Settings
+                    },
+                "{how}: the step went"
+            );
+            assert_eq!((nav.position)(), stepped(before, forward));
+            press(&app, Key::Return);
+            assert_eq!(*removed.borrow(), 0, "{how}: nothing is removed");
+        }
+    }
+}
+
+/// The same from a name dialog's Cancel, a name typed so Create is
+/// enabled: the step goes, and nothing is created.
+#[test]
+fn a_history_step_asked_on_a_name_dialogs_buttons_leaves_the_pane_with_the_dialog() {
+    i_slint_backend_testing::init_no_event_loop();
+    for step in history_steps_in_a_dialog() {
+        for forward in [false, true] {
+            let how = format!("{} {}", step.0, if forward { "forward" } else { "back" });
+            let app = AppWindow::new().expect("AppWindow::new");
+            app.set_active_pane(Pane::Profiles);
+            bind_key_router(&app);
+            let nav = wire_history(&app, |_, _, _| {});
+            app.invoke_navigate(Pane::Settings);
+            app.invoke_navigate(Pane::Profiles);
+            app.invoke_navigate(Pane::About);
+            settle();
+            app.invoke_nav_back();
+            settle();
+            let created = counter();
+            let sink = created.clone();
+            app.global::<Profiles>()
+                .on_confirm_create(move |_, _| *sink.borrow_mut() += 1);
+            let before = (nav.position)();
+            tabs(&app, SIDEBAR_STOPS + 1);
+            press(&app, Key::Return);
+            press_text(&app, SharedString::from("x"));
+            press(&app, Key::Tab);
+            assert!(
+                ring_on(&app, "dialog-cancel"),
+                "{how}: on the dialog's Cancel"
+            );
+
+            (step.1)(&app, &nav, forward);
+            assert!(
+                app.get_active_pane() == if forward { Pane::About } else { Pane::Settings },
+                "{how}: the step went"
+            );
+            assert_eq!((nav.position)(), stepped(before, forward));
+            press(&app, Key::Return);
+            assert_eq!(*created.borrow(), 0, "{how}: nothing is created");
+        }
+    }
+}
+
+/// Whether focus is on a dialog's control.
+fn focus_in_a_dialog(app: &AppWindow) -> bool {
+    app.global::<Nav>().get_focus_id().starts_with("dialog-")
+}
+
+/// Where a step lands with no dialog up, from the stop with `opener`'s
+/// id, and where the step back lands: what a step taken in a dialog
+/// opened from that stop must land on.
+fn landings_without_a_dialog(
+    app: &AppWindow,
+    nav: &NavHandles,
+    step: &HistoryStep,
+    forward: bool,
+    opener: &str,
+) -> (SharedString, SharedString) {
+    assert!(tab_to(app, opener), "Tab reaches {opener}");
+    (step.1)(app, nav, forward);
+    settle();
+    let there = app.global::<Nav>().get_focus_id();
+    (step.1)(app, nav, !forward);
+    settle();
+    let back = app.global::<Nav>().get_focus_id();
+    assert!(tab_to(app, opener), "Tab reaches {opener} again");
+    (there, back)
+}
+
+/// Two TVs, the history's entries on the TVs pane: the second TV's, the
+/// first's and the second's again, with the first TV's entry shown.
+fn boot_between_tv_entries() -> (AppWindow, NavHandles) {
+    let app = boot_tvs(&["tv-1", "tv-2"]);
+    bind_key_router(&app);
+    let nav = wire_history(&app, |_, _, _| {});
+    make_tall(&app);
+    app.set_selected_tv_index(1);
+    (nav.go_tv)(&app, "tv-1".into());
+    (nav.go_tv)(&app, "tv-2".into());
+    settle();
+    app.invoke_nav_back();
+    settle();
+    assert_eq!(app.get_selected_tv_index(), 0);
+    (app, nav)
+}
+
+/// A history step to another TV's entry closes Remove TV standing over
+/// the first, by key as by mouse button, with focus on either button:
+/// nothing is removed, by the step, by the way back or by a Return
+/// after it, and focus lands where the same step lands with no dialog,
+/// never in the dialog.
+#[test]
+fn a_history_step_to_another_tvs_entry_closes_remove_tv() {
+    i_slint_backend_testing::init_no_event_loop();
+    let opener = "tv-detail-tv-1-remove-button";
+    for step in history_steps_in_a_dialog() {
+        for forward in [false, true] {
+            for on_confirm in [false, true] {
+                let how = format!(
+                    "{} {} on {}",
+                    step.0,
+                    if forward { "forward" } else { "back" },
+                    if on_confirm { "Remove" } else { "Cancel" }
+                );
+                let (app, nav) = boot_between_tv_entries();
+                let (there, back) = landings_without_a_dialog(&app, &nav, &step, forward, opener);
+                let removed = counter();
+                let sink = removed.clone();
+                app.global::<Daemon>()
+                    .on_remove_tv(move |_| *sink.borrow_mut() += 1);
+                let before = (nav.position)();
+                press(&app, Key::Return);
+                assert!(ring_on(&app, "dialog-cancel"), "{how}: Remove TV opened");
+                if on_confirm {
+                    press(&app, Key::RightArrow);
+                    assert!(ring_on(&app, "dialog-confirm"), "{how}: on Remove");
+                }
+
+                (step.1)(&app, &nav, forward);
+                settle();
+                assert_eq!((nav.position)(), stepped(before, forward));
+                assert_eq!(app.get_selected_tv_index(), 1, "{how}: TV 2 shows");
+                assert!(!focus_in_a_dialog(&app), "{how}: the dialog is gone");
+                assert_eq!(
+                    app.global::<Nav>().get_focus_id(),
+                    there,
+                    "{how}: focus lands as the step does with no dialog"
+                );
+                assert_eq!(*removed.borrow(), 0, "{how}: nothing is removed");
+
+                (step.1)(&app, &nav, !forward);
+                settle();
+                assert_eq!((nav.position)(), before);
+                assert!(!focus_in_a_dialog(&app), "{how}: none on the way back");
+                assert_eq!(
+                    app.global::<Nav>().get_focus_id(),
+                    back,
+                    "{how}: the way back lands as with no dialog"
+                );
+                press(&app, Key::Return);
+                assert_eq!(*removed.borrow(), 0, "{how}: nothing is removed");
+            }
+        }
+    }
+}
+
+/// What the profile dialogs did, by callback.
+#[derive(Default)]
+struct ProfileActions {
+    resets: usize,
+    deletes: usize,
+    creates: usize,
+    duplicates: usize,
+}
+
+impl ProfileActions {
+    fn none(&self) -> bool {
+        self.resets + self.deletes + self.creates + self.duplicates == 0
+    }
+}
+
+/// Three system profiles, the history's entries on the Profiles pane:
+/// p-2's, p-1's and p-3's, with p-1's shown. Every action a profile
+/// dialog takes is counted.
+fn boot_between_profile_entries() -> (AppWindow, NavHandles, Rc<RefCell<ProfileActions>>) {
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_active_pane(Pane::Profiles);
+    bind_key_router(&app);
+    let rows: Vec<ProfileRow> = ["p-1", "p-2", "p-3"]
+        .iter()
+        .map(|uuid| ProfileRow {
+            uuid: SharedString::from(*uuid),
+            name: SharedString::from(format!("Profile {uuid}")),
+            display_name: SharedString::from(format!("Profile {uuid}")),
+            ..ProfileRow::default()
+        })
+        .collect();
+    let profiles = app.global::<Profiles>();
+    profiles.set_system(ModelRc::new(VecModel::from(rows)));
+    profiles.set_editor_can_reset_all(true);
+    let select = |app: &AppWindow, kind: ProfileKind, uuid: SharedString| {
+        let profiles = app.global::<Profiles>();
+        let row = profiles
+            .get_system()
+            .iter()
+            .find(|row| row.uuid == uuid)
+            .expect("the profile selected is listed");
+        profiles.set_selected_kind(kind);
+        profiles.set_selected_row(row);
+        profiles.set_selected_uuid(uuid);
+    };
+    select(&app, ProfileKind::System, "p-2".into());
+    let nav = wire_history(&app, select);
+    make_tall(&app);
+    (nav.go_profile)(&app, ProfileKind::System, "p-1".into());
+    (nav.go_profile)(&app, ProfileKind::System, "p-3".into());
+    settle();
+    app.invoke_nav_back();
+    settle();
+    assert_eq!(profiles.get_selected_uuid(), "p-1");
+
+    let actions = Rc::new(RefCell::new(ProfileActions::default()));
+    let sink = actions.clone();
+    profiles.on_reset_all(move || sink.borrow_mut().resets += 1);
+    let sink = actions.clone();
+    profiles.on_confirm_delete(move |_, _| sink.borrow_mut().deletes += 1);
+    let sink = actions.clone();
+    profiles.on_confirm_create(move |_, _| sink.borrow_mut().creates += 1);
+    let sink = actions.clone();
+    profiles.on_confirm_duplicate(move |_, _, _| sink.borrow_mut().duplicates += 1);
+    (app, nav, actions)
+}
+
+/// A history step to another profile's entry closes every profile dialog
+/// standing over the first, by key as by mouse button, with focus on its
+/// confirm: nothing typed in a name dialog is applied and no action is
+/// taken, by the step, by the way back or by a Return after either, and
+/// focus lands where the same step lands with no dialog, never in the
+/// dialog.
+#[test]
+fn a_history_step_to_another_profiles_entry_closes_its_dialog() {
+    i_slint_backend_testing::init_no_event_loop();
+    // Each dialog: the button that opens it, and whether it asks a name.
+    let dialogs = [
+        ("profiles-reset-all-button", false),
+        ("profiles-delete-button", false),
+        ("profiles-add-system", true),
+        ("profiles-duplicate-button", true),
+    ];
+    for step in history_steps_in_a_dialog() {
+        for forward in [false, true] {
+            for (opener, names) in dialogs {
+                let how = format!(
+                    "{} {} from {opener}",
+                    step.0,
+                    if forward { "forward" } else { "back" }
+                );
+                let (app, nav, actions) = boot_between_profile_entries();
+                let (there, back) = landings_without_a_dialog(&app, &nav, &step, forward, opener);
+                let before = (nav.position)();
+                press(&app, Key::Return);
+                if names {
+                    press_text(&app, SharedString::from("x"));
+                    press(&app, Key::Tab);
+                    press(&app, Key::Tab);
+                } else {
+                    press(&app, Key::RightArrow);
+                }
+                assert!(ring_on(&app, "dialog-confirm"), "{how}: on the confirm");
+
+                (step.1)(&app, &nav, forward);
+                settle();
+                let shown = if forward { "p-3" } else { "p-2" };
+                assert_eq!(
+                    app.global::<Profiles>().get_selected_uuid(),
+                    shown,
+                    "{how}: the step went"
+                );
+                assert_eq!((nav.position)(), stepped(before, forward));
+                assert!(!focus_in_a_dialog(&app), "{how}: the dialog is gone");
+                assert_eq!(
+                    app.global::<Nav>().get_focus_id(),
+                    there,
+                    "{how}: focus lands as the step does with no dialog"
+                );
+                press(&app, Key::Return);
+                assert!(actions.borrow().none(), "{how}: nothing was done");
+                if focus_in_a_dialog(&app) {
+                    // The Return opened the dialog of the stop it landed on.
+                    press(&app, Key::Escape);
+                }
+
+                (step.1)(&app, &nav, !forward);
+                settle();
+                assert_eq!((nav.position)(), before);
+                assert!(!focus_in_a_dialog(&app), "{how}: none on the way back");
+                assert_eq!(
+                    app.global::<Nav>().get_focus_id(),
+                    back,
+                    "{how}: the way back lands as with no dialog"
+                );
+                press(&app, Key::Return);
+                assert!(actions.borrow().none(), "{how}: nothing was done");
+            }
+        }
+    }
+}
+
 /// A click on the sidebar while a dialog stands on the pane the item
 /// shows, a confirm and a name dialog alike: the dialog takes the keys
 /// back, and the item clicked is the opener it closes back onto.

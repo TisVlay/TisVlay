@@ -91,9 +91,17 @@ impl Return {
         }
     }
 
-    /// The stop that has focus.
+    /// The stop that has focus, or the opener of the dialog it's in: the
+    /// dialog's own controls are hidden by the time a step comes back.
     fn at_focus(app: &AppWindow) -> Self {
         let nav = app.global::<Nav>();
+        if nav.get_focus_seq() == nav.get_dialog_focus_seq() {
+            return Self::new(
+                nav.get_dialog_opener_anchor(),
+                nav.get_dialog_opener_id(),
+                nav.get_dialog_opener_column(),
+            );
+        }
         Self::new(nav.get_focus_seq(), nav.get_focus_id(), nav.get_column())
     }
 }
@@ -401,6 +409,8 @@ pub fn wire_history(
             }
             let mut history = history.borrow_mut();
             if let Some((pane, sel, ret)) = history.step(app, forward, from) {
+                // A dialog standing on the page left closes with the step.
+                app.global::<Nav>().invoke_history_stepped();
                 apply(app, pane, &sel);
                 restore_return(app, &ret);
                 publish_back(app, &history);

@@ -175,4 +175,31 @@ export global Nav {
         self.dialog-tick += 1;
         return self.dialog-tick;
     }
+
+    /// A history step closes every dialog standing as it goes, as
+    /// cancelled, but the discard confirm, which holds the step instead:
+    /// the page left may show another TV or profile once the step is
+    /// taken, and the dialog would act on that one. Rust counts each step
+    /// taken here; the step places focus, so the dialog closing asks for
+    /// no landing of its own.
+    in-out property <int> history-step-tick: 0;
+    public function history-stepped() {
+        self.history-step-tick += 1;
+    }
+    /// The page a move is asked from while focus is in a dialog is left
+    /// from the dialog's opener, never from the dialog's own controls,
+    /// which are hidden by the time a step comes back to the page. The
+    /// dialog focus is in reports its opener as its controls take focus:
+    /// `dialog-focus-seq` is the count focus took then, and focus is
+    /// still there while `focus-seq` hasn't moved on.
+    in-out property <int> dialog-focus-seq: -1;
+    in-out property <int> dialog-opener-anchor: -1;
+    in-out property <string> dialog-opener-id;
+    in-out property <int> dialog-opener-column;
+    public function dialog-focused(anchor: int, id: string, column: int) {
+        self.dialog-focus-seq = self.focus-seq;
+        self.dialog-opener-anchor = anchor;
+        self.dialog-opener-id = id;
+        self.dialog-opener-column = column;
+    }
 }
