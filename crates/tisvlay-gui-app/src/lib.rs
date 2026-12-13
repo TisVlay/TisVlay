@@ -4878,6 +4878,122 @@ mod tests {
         }
     }
 
+    /// A wheel turned over the user profile's editor, on the way to a lock
+    /// event's stream toggle, leaves the idle timeout under the pointer as
+    /// it was: the body the window writes for the toggle carries the
+    /// timeouts the profile holds.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wheel_over_the_editor_leaves_the_idle_timeouts_alone() {
+        let bench = profile_bench().await;
+        let app = &bench.app;
+        let nav = nav::wire(
+            app,
+            bench.daemon.clone(),
+            bench.session.clone(),
+            bench.editor.clone(),
+        );
+        register_callbacks(
+            app,
+            bench.daemon.clone(),
+            bench.session.clone(),
+            Arc::new(RwLock::new(None)),
+            Reconcilers::default(),
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(None)),
+            bench.editor.clone(),
+            &nav,
+        );
+        let id = bench.user_source;
+        bench
+            .client
+            .update_user_profile(
+                id,
+                tisvlay::UserProfileBody {
+                    name: "Source".into(),
+                    locked_idle_timeout_seconds: Some(5),
+                    unlocked_idle_timeout_seconds: Some(300),
+                    on_lock_wake: Some(tisvlay_core::SessionAction::ScreenOn.into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        wait_for_user_profile(
+            &bench.daemon,
+            &bench.session,
+            &bench.editor,
+            app,
+            id,
+            |body| body["locked_idle_timeout_seconds"] == 5,
+        )
+        .await;
+
+        let profiles = app.global::<Profiles>();
+        app.set_active_pane(Pane::Profiles);
+        profiles.set_selected_kind(ProfileKind::User);
+        profiles.set_selected_uuid(id.to_string().into());
+        profiles.set_selected_row(ProfileRow {
+            uuid: id.to_string().into(),
+            name: "Source".into(),
+            display_name: "Source".into(),
+            ..ProfileRow::default()
+        });
+        profiles::select(
+            bench.editor.clone(),
+            bench.daemon.clone(),
+            bench.session.clone(),
+            app.as_weak(),
+            EditorKind::User,
+            id,
+        )
+        .await;
+        app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+        let spin_box = |app: &AppWindow| {
+            i_slint_backend_testing::ElementQuery::from_root(app)
+                .match_descendants()
+                .match_predicate(|e| {
+                    e.accessible_id().as_deref()
+                        == Some("profiles-field-locked_idle_timeout_seconds")
+                })
+                .find_first()
+        };
+        wait_for_ui(app, move |app| {
+            spin_box(app).is_some_and(|spin| spin.accessible_value().as_deref() == Some("5"))
+        });
+
+        // One wheel notch down, the pointer over the spin box, as when
+        // scrolling the editor down to the lock events' toggles.
+        let spin = spin_box(app).expect("the locked idle timeout's spin box renders");
+        let (at, size) = (spin.absolute_position(), spin.size());
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                position: slint::LogicalPosition::new(at.x + 20.0, at.y + size.height / 2.0),
+                delta_x: 0.0,
+                delta_y: -60.0,
+            });
+        profiles.invoke_stream_gated("on_lock_wake".into(), true);
+        wait_for_user_profile(
+            &bench.daemon,
+            &bench.session,
+            &bench.editor,
+            app,
+            id,
+            |body| body["on_lock_wake"]["while_streaming"] == true,
+        )
+        .await;
+        let body = bench.client.list_user_profile_bodies()[&id].clone();
+        assert_eq!(
+            (
+                body.locked_idle_timeout_seconds,
+                body.unlocked_idle_timeout_seconds
+            ),
+            (Some(5), Some(300)),
+            "the body written for the toggle: {body:?}"
+        );
+    }
+
     /// A window over a daemon with the mock backend, its callbacks
     /// registered on the handles the window's start gives them.
     struct WindowBench {
