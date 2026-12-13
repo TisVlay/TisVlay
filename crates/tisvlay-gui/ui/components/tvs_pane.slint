@@ -1922,7 +1922,7 @@ export component TvsPane {
         }
     }
 
-    ConfirmDialog {
+    discard-dialog := ConfirmDialog {
         open: root.pending-discard || EditPane.leaving;
         return-to: root.discard-return;
         return-to-column: root.discard-to-column;
@@ -1937,7 +1937,7 @@ export component TvsPane {
                 EditPane.leaving = false;
                 EditPane.leaving-by-nav = false;
                 EditPane.cancel();
-                EditPane.resume-nav();
+                EditPane.resume-nav(discard-dialog.opener-anchor, discard-dialog.opener-id, discard-dialog.opener-column);
             } else if (EditPane.leaving) {
                 root.discard-return = "tvs-row-" + EditPane.leave-for;
                 EditPane.leaving = false;

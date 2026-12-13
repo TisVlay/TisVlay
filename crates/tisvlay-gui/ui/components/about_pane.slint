@@ -215,12 +215,17 @@ export component AboutPane inherits Rectangle {
         Nav.column-served = Nav.column-tick;
         brand.focus();
     }
-    // The header's two lines are two rows for the arrows: the brand
-    // link with the version chip, then Diagnostics and Report issue.
+    // The header's lines are rows for the arrows: the brand link with
+    // the version chip, then Diagnostics and Report issue. Where the
+    // column beside the brand goes below it, the chip is drawn on a
+    // line of its own, and is a row of its own.
     property <int> header-row-1;
     property <int> header-row-2;
+    property <int> chip-row-alone;
+    property <bool> column-below: actions.y >= brand.y + brand.height;
     init => {
         root.header-row-1 = Nav.next-row-id();
+        root.chip-row-alone = Nav.next-row-id();
         root.header-row-2 = Nav.next-row-id();
     }
 
@@ -356,7 +361,7 @@ export component AboutPane inherits Rectangle {
                     }
                 }
 
-                VerticalLayout {
+                actions := VerticalLayout {
                     alignment: start;
                     horizontal-stretch: 0;
                     layout-order: 0;
@@ -364,7 +369,7 @@ export component AboutPane inherits Rectangle {
                     HorizontalLayout {
                         alignment: end;
                         Chip {
-                            nav-row: root.header-row-1;
+                            nav-row: root.column-below ? root.chip-row-alone : root.header-row-1;
                             label: "v" + root.gui-version;
                             // `info`: a link to the release notes, not
                             // a status like the COMPONENTS chips.

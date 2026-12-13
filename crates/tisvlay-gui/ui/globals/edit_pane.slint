@@ -72,9 +72,10 @@ export global EditPane {
 
     /// The move that raised `leaving` is to another pane, where no edit
     /// shows. Rust holds the move, and `resume-nav` replays it once the
-    /// draft is discarded.
+    /// draft is discarded, leaving the page from the stop the question
+    /// was asked from: the dialog's opener, by its anchor, id and column.
     in-out property <bool> leaving-by-nav;
-    callback resume-nav();
+    callback resume-nav(int, string, int);
 
     /// A move to another pane was asked for. A clean draft is dropped
     /// and the move goes on; one with changes holds it back (true) and
