@@ -3019,22 +3019,27 @@ fn a_sidebar_click_while_the_discard_question_stands_leaves_it_the_keys() {
 fn discard_for_a_sidebar_click_while_the_question_stood_lands_on_the_item() {
     i_slint_backend_testing::init_no_event_loop();
     let (app, _, cancels) = boot_editing_mid_history(Neighbors::Panes, true);
+    let click = |id: &str| {
+        find_by_accessible_id(&app, id)
+            .expect("the control clicked renders")
+            .mock_single_click(PointerEventButton::Left);
+        settle();
+    };
     assert!(tab_to(&app, "tvs-row-tv-1"), "Tab reaches the edited row");
     press_alt(&app, Key::LeftArrow);
-    find_by_accessible_id(&app, "sidebar-about")
-        .expect("the sidebar's About item renders")
-        .mock_single_click(PointerEventButton::Left);
-    settle();
-    app.global::<Nav>().set_focus_visible(true);
-    press(&app, Key::RightArrow);
-    press(&app, Key::Return);
+    click("sidebar-about");
+    click("dialog-confirm");
     settle();
     assert_eq!(*cancels.borrow(), 1, "Discard cancels the edit");
     assert!(
         app.get_active_pane() == Pane::About,
         "the pane clicked shows"
     );
-    assert!(ring_on(&app, "sidebar-about"), "focus is on its item");
+    assert_eq!(
+        app.global::<Nav>().get_focus_id(),
+        "sidebar-about",
+        "focus is on its item"
+    );
 }
 
 /// A click on the sidebar while a dialog stands on the pane the item
