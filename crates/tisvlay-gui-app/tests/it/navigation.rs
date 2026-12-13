@@ -3560,6 +3560,131 @@ fn an_untouched_number_field_writes_nothing_on_return_or_at_a_bound() {
     );
 }
 
+/// A wheel turned over the profile editor scrolls it, wherever the
+/// pointer rests: a number row that sits under the pointer keeps its
+/// value. The user profile's rows as the editor lays them out, the locked
+/// idle timeout one step above its minimum, in a window short enough that
+/// the editor scrolls.
+#[test]
+fn a_wheel_over_a_number_row_scrolls_the_editor_and_writes_nothing() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    let action = |name: &str| ProfileFieldEntry {
+        field_name: SharedString::from(name),
+        label: SharedString::from(name),
+        kind: SharedString::from("enum"),
+        options: ModelRc::new(VecModel::from(vec![
+            SharedString::from("none"),
+            SharedString::from("screen_on"),
+        ])),
+        current_value: SharedString::from("screen_on"),
+        is_locally_set: true,
+        ..ProfileFieldEntry::default()
+    };
+    let mut locked = number_field("locked_idle_timeout_seconds", 5);
+    locked.is_locally_set = true;
+    let mut unlocked = number_field("unlocked_idle_timeout_seconds", 300);
+    unlocked.is_locally_set = true;
+    app.global::<Profiles>()
+        .set_editor_fields(ModelRc::new(VecModel::from(vec![
+            action("on_session_lock"),
+            action("on_session_unlock"),
+            action("on_lock_wake"),
+            action("on_idle_timeout"),
+            locked,
+            unlocked,
+            action("on_idle_resume"),
+            action("on_stream_start"),
+            action("on_stream_end"),
+            action("on_local_return"),
+        ])));
+    app.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+    settle();
+
+    let spin = find_by_accessible_id(&app, "profiles-field-locked_idle_timeout_seconds")
+        .expect("the locked idle timeout's spin box renders");
+    let (at, size) = (spin.absolute_position(), spin.size());
+    assert!(
+        at.y + size.height < 600.0,
+        "the spin box is in view, at {at:?}"
+    );
+    // One notch down, the pointer over the spin box's text.
+    scroll_at(&app, at.x + 20.0, at.y + size.height / 2.0, -60.0);
+    elapse(300);
+    assert!(
+        edits.borrow().is_empty(),
+        "the wheel wrote {:?}",
+        edits.borrow()
+    );
+    let moved = find_by_accessible_id(&app, "profiles-field-locked_idle_timeout_seconds")
+        .expect("the spin box still renders")
+        .absolute_position()
+        .y;
+    assert!(moved < at.y, "the editor scrolled: {} to {moved}", at.y);
+}
+
+/// One wheel notch over the spin box with `id`, the pointer on its text.
+fn wheel_over(app: &AppWindow, id: &str, delta_y: f32) {
+    let spin = find_by_accessible_id(app, id).expect("the spin box renders");
+    let (at, size) = (spin.absolute_position(), spin.size());
+    scroll_at(app, at.x + 20.0, at.y + size.height / 2.0, delta_y);
+}
+
+/// A focused number field is the user's to change: a wheel notch over it
+/// steps the value, up or down. A field without focus beside it still
+/// passes the wheel on.
+#[test]
+fn a_wheel_steps_a_focused_number_field() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    let locked = "profiles-field-locked_idle_timeout_seconds";
+
+    assert!(tab_to(&app, locked));
+    wheel_over(&app, locked, 60.0);
+    wheel_over(&app, locked, 60.0);
+    wheel_over(&app, locked, -60.0);
+    wheel_over(&app, "profiles-field-unlocked_idle_timeout_seconds", 60.0);
+    let name = "locked_idle_timeout_seconds".to_string();
+    assert_eq!(
+        edits.borrow().as_slice(),
+        [(name.clone(), 35), (name.clone(), 40), (name, 35)]
+    );
+}
+
+/// In couch mode a spin box walked onto is idle, its row's stop: the
+/// wheel over it steps nothing until Return enters it, the rule Left and
+/// Right follow, and nothing again once Escape has left it.
+#[test]
+fn in_couch_mode_a_wheel_steps_a_number_field_only_while_entered() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    app.global::<Couch>().set_active(true);
+    let locked = "profiles-field-locked_idle_timeout_seconds";
+
+    // The sidebar item, the selected row, the detail's Duplicate button,
+    // then the first field row's control.
+    press(&app, Key::DownArrow);
+    press(&app, Key::RightArrow);
+    press(&app, Key::RightArrow);
+    press(&app, Key::DownArrow);
+    assert!(ring_on(&app, locked));
+    wheel_over(&app, locked, 60.0);
+    assert!(
+        edits.borrow().is_empty(),
+        "the wheel wrote to an idle field: {:?}",
+        edits.borrow()
+    );
+    press(&app, Key::Return);
+    wheel_over(&app, locked, 60.0);
+    assert_eq!(
+        edits.borrow().as_slice(),
+        [("locked_idle_timeout_seconds".to_string(), 35)]
+    );
+    press(&app, Key::Escape);
+    wheel_over(&app, locked, 60.0);
+    assert_eq!(edits.borrow().len(), 1, "{:?}", edits.borrow());
+}
+
 /// Couch mode enters a number field with Return and leaves it with
 /// Return: with nothing typed in between, nothing is written.
 #[test]
