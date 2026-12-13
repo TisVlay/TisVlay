@@ -2553,10 +2553,12 @@ export component ConfirmDialog inherits Rectangle {
                 root.cycle(event.text == Key.Tab && !event.modifiers.shift);
                 return accept;
             }
-            if (event.text == Key.LeftArrow || event.text == Key.RightArrow) {
-                // The buttons sit side by side: Left is Cancel, Right
-                // is Confirm. Taken so they don't jump columns behind
-                // the dialog.
+            if (!event.modifiers.alt && !event.modifiers.control
+                && (event.text == Key.LeftArrow || event.text == Key.RightArrow)) {
+                // The buttons sit side by side: a bare Left is Cancel,
+                // a bare Right Confirm. Taken so they don't jump
+                // columns behind the dialog; with Alt they are the
+                // history's steps, the shell's to take.
                 if (event.text == Key.LeftArrow) {
                     cancel-button.focus();
                 } else if (root.confirm-enabled) {
@@ -2732,10 +2734,12 @@ export component NameInputDialog inherits Rectangle {
                 root.cycle(event.text == Key.Tab && !event.modifiers.shift);
                 return accept;
             }
-            if (event.text == Key.LeftArrow || event.text == Key.RightArrow) {
-                // Between the two buttons; from the field (an idle one,
-                // in couch mode) nothing. Taken so they don't jump
-                // columns behind the dialog.
+            if (!event.modifiers.alt && !event.modifiers.control
+                && (event.text == Key.LeftArrow || event.text == Key.RightArrow)) {
+                // A bare Left or Right: between the two buttons; from
+                // the field (an idle one, in couch mode) nothing. Taken
+                // so they don't jump columns behind the dialog; with Alt
+                // they are the history's steps, the shell's to take.
                 if (event.text == Key.LeftArrow && confirm-button.focused) {
                     cancel-button.focus();
                 } else if (event.text == Key.RightArrow && cancel-button.focused && root.confirm-enabled) {
