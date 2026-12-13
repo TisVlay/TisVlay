@@ -3979,6 +3979,68 @@ fn in_couch_mode_left_and_right_move_the_caret_and_a_click_enters() {
     );
 }
 
+/// A dialog opened from an entered number field (a click on Reset all
+/// while typing) ends the entered state: what was typed is committed on
+/// the way out, and the dialog keeps Up and Down, which step nothing.
+/// Focus put back on the field afterwards (its reset glyph's landing)
+/// brings it back as a ring, not entered: Down walks on.
+#[test]
+fn a_dialog_ends_an_entered_number_field_and_focus_comes_back_as_a_ring() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, edits) = boot_two_number_rows();
+    let mut locked_entry = number_field("locked_idle_timeout_seconds", 30);
+    locked_entry.is_locally_set = true;
+    let profiles = app.global::<Profiles>();
+    profiles.set_editor_fields(ModelRc::new(VecModel::from(vec![
+        locked_entry,
+        number_field("unlocked_idle_timeout_seconds", 60),
+    ])));
+    profiles.set_editor_can_reset_all(true);
+    settle();
+    let nav = app.global::<Nav>();
+    let locked = "profiles-field-locked_idle_timeout_seconds";
+    let name = "locked_idle_timeout_seconds".to_string();
+
+    assert!(tab_to(&app, locked));
+    press(&app, Key::Return);
+    press_text(&app, SharedString::from("7"));
+    find_by_accessible_id(&app, "profiles-reset-all-button")
+        .expect("the Reset all button renders")
+        .mock_single_click(PointerEventButton::Left);
+    nav.set_focus_visible(true);
+    settle();
+    assert!(ring_on(&app, "dialog-cancel"), "the dialog has the keys");
+    assert!(!nav.get_number_entered(), "the field isn't entered");
+    assert_eq!(
+        edits.borrow().as_slice(),
+        [(name.clone(), 7)],
+        "what was typed was committed as focus left"
+    );
+    press(&app, Key::UpArrow);
+    press(&app, Key::DownArrow);
+    assert!(nav.get_focus_id().starts_with("dialog-"));
+    assert_eq!(edits.borrow().len(), 1, "{:?}", edits.borrow());
+    press(&app, Key::Escape);
+    assert!(
+        ring_on(&app, "profiles-reset-all-button"),
+        "the dialog closed onto its opener"
+    );
+
+    assert!(tab_to(
+        &app,
+        "profiles-field-locked_idle_timeout_seconds-reset"
+    ));
+    press(&app, Key::Return);
+    assert!(ring_on(&app, locked), "the reset landed on the field");
+    assert!(nav.get_value_idle(), "as a ring");
+    assert!(!nav.get_number_entered());
+    press(&app, Key::DownArrow);
+    assert!(ring_on(
+        &app,
+        "profiles-field-unlocked_idle_timeout_seconds"
+    ));
+    assert_eq!(edits.borrow().len(), 1, "{:?}", edits.borrow());
+}
 
 #[test]
 fn a_column_request_for_the_sidebar_isnt_answered_by_a_tv_list_with_no_selection() {
