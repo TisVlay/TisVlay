@@ -81,8 +81,10 @@ export global Nav {
         self.focus-row = row;
         self.focus-id = id;
         self.focus-seq += 1;
-        // A new stop isn't an idle value control until it says so.
+        // A new stop isn't an idle value control, or an entered number
+        // field, until it says so.
         self.value-idle = false;
+        self.number-entered = false;
     }
 
     /// Rows (docs/gui/remote-navigation.md). A detail row takes
@@ -102,10 +104,14 @@ export global Nav {
     in-out property <int> focus-row: 0;
     callback row-step(bool);
     callback stop-step(bool) -> bool;
-    /// A focused value control (a slider, a spin box) that hasn't been
-    /// entered, in couch mode: Left and Right walk its row instead of
-    /// adjusting it, so the shell takes them before the control.
+    /// A focused value control that hasn't been entered (a slider in
+    /// couch mode, a number field in either mode): Left and Right walk
+    /// its row instead of reaching the control, so the shell takes them
+    /// before it.
     in-out property <bool> value-idle: false;
+    /// A focused number field that has been entered: Up and Down step its
+    /// value, so the shell leaves them to it instead of stepping rows.
+    in-out property <bool> number-entered: false;
 
     /// Scrolling to the focused stop. Slint brings the focused item
     /// alone into view, edge to edge; the stop reports its window
