@@ -1827,12 +1827,17 @@ export component ThemedSpinBox inherits Rectangle {
         host-radius: root.border-radius;
     }
 
-    // Scroll-wheel stepping (native SpinBox parity). Behind the layout so
-    // the field/steppers keep their clicks; a discrete wheel notch is a
-    // deliberate change, so committing immediately is safe (unlike typing).
+    // The wheel steps the value only while Left and Right would: with
+    // the field focused, and in couch mode entered. Over any other spin
+    // box it passes on, so a wheel that scrolls the pane past a number
+    // row (the pointer resting on it is chance, not choice) scrolls on
+    // and writes nothing. Each event that steps commits at once, as a
+    // stepper click does. Behind the layout so the field and steppers
+    // keep their clicks.
     TouchArea {
         enabled: root.enabled;
         scroll-event(event) => {
+            if (!field.has-focus || (root.couch && !root.editing)) { return reject; }
             if (event.delta-y > 0) { root.commit(root.display + root.step); return accept; }
             if (event.delta-y < 0) { root.commit(root.display - root.step); return accept; }
             reject
