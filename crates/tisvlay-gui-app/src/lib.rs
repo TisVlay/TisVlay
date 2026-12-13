@@ -4838,6 +4838,46 @@ mod tests {
         );
     }
 
+    /// Until its service's profiles arrive, the editor holds the built-in
+    /// floor as a default profile's body, and an edit writes a whole body.
+    /// The floor carries no name, and each service takes a body for its
+    /// default only under the default's name, so an edit made on the
+    /// floor is refused with nothing applied, rather than stored over the
+    /// profile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_edit_made_on_a_default_profiles_floor_is_refused() {
+        let bench = profile_bench().await;
+        // Clients of no service: their mirrors never hold the defaults.
+        let away = bench.directory.path().join("away.sock");
+        let daemon = DaemonClient::connect(&away, "main").await.unwrap();
+        let session = SessionClient::connect(&away, "main").await.unwrap();
+        profiles::seed_layers(&daemon, Some(&session), &bench.editor).await;
+
+        for (kind, id) in [
+            (EditorKind::System, DEFAULT_SYSTEM_PROFILE_UUID),
+            (EditorKind::User, tisvlay_core::DEFAULT_USER_PROFILE_UUID),
+        ] {
+            let refused = dispatch_value_edit(
+                &bench.editor,
+                &bench.daemon,
+                &bench.session,
+                kind,
+                id,
+                "on_idle_resume",
+                "power_off",
+            )
+            .await
+            .expect_err("an edit made on the floor is refused");
+            assert_eq!(
+                refused
+                    .downcast_ref::<tisvlay::Error>()
+                    .and_then(tisvlay::Error::rpc_code),
+                Some(tisvlay::ErrorCode::BadRequest),
+                "{refused:#}"
+            );
+        }
+    }
+
     /// A window over a daemon with the mock backend, its callbacks
     /// registered on the handles the window's start gives them.
     struct WindowBench {
