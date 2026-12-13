@@ -1121,13 +1121,9 @@ fn hovering_a_long_dropdown_list_doesnt_scroll_it() {
         row("Profile 3").absolute_position(),
         row("Profile 3").size(),
     );
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
-            position: slint::LogicalPosition::new(
-                at.x + size.width / 2.0,
-                at.y + size.height / 2.0,
-            ),
-        });
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0),
+    });
     settle();
     assert_eq!(
         row("Profile 3").absolute_position().y,
@@ -3260,8 +3256,7 @@ fn landings_without_a_dialog(
     settle();
     let back = app.global::<Nav>().get_focus_id();
     assert_eq!(
-        back,
-        opener,
+        back, opener,
         "{}: the way back lands on the stop the page was left from",
         step.0
     );
@@ -3808,16 +3803,14 @@ fn an_arrow_after_a_click_on_empty_background_resumes_in_the_last_column() {
     let size = item.size();
     let position =
         slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height * 7.0);
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerPressed {
-            position,
-            button: PointerEventButton::Left,
-        });
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerReleased {
-            position,
-            button: PointerEventButton::Left,
-        });
+    app.window().dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    app.window().dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
     settle();
     assert_eq!(visible_rings(&app), 0, "the click took focus off the item");
     press(&app, Key::RightArrow);
@@ -4095,9 +4088,9 @@ fn click_at(app: &AppWindow, x: f32, y: f32) {
     let position = slint::LogicalPosition::new(x, y);
     let button = PointerEventButton::Left;
     app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button });
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
     app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
     settle();
 }
 
@@ -4905,23 +4898,21 @@ fn reactivation_focuses_the_sidebar_only_when_nothing_of_ours_has_focus() {
     let size = item.size();
     let position =
         slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height * 7.0);
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerPressed {
-            position,
-            button: PointerEventButton::Left,
-        });
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerReleased {
-            position,
-            button: PointerEventButton::Left,
-        });
+    app.window().dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    app.window().dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
     settle();
     app.window()
-        .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(false));
+        .dispatch_event(WindowEvent::WindowActiveChanged(false));
     settle();
     app.invoke_focus_on_reactivation();
     app.window()
-        .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
     settle();
     assert!(ring_on(&app, "sidebar-tvs"), "the active item took focus");
 }
