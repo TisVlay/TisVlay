@@ -1078,6 +1078,8 @@ export component LineEditField inherits Rectangle {
     in property <int> nav-row: 0;
     callback edited(string);
     callback accepted(string);
+    /// The field has focus, editing or not.
+    out property <bool> focused: field.has-focus || reach.has-focus;
 
     property <bool> couch: Couch.active;
     /// Couch mode's editing state (a desktop field edits whenever its
@@ -2466,20 +2468,30 @@ export component ConfirmDialog inherits Rectangle {
     // Escape cancels, Tab and Shift+Tab cycle the two buttons (Confirm
     // only while enabled), and closing puts focus back on the opener,
     // through its anchor (`Nav`), or on `return-to`, or in the opener's
-    // column with `return-to-column`.
-    property <int> opener-anchor;
-    property <string> opener-id;
-    property <int> opener-column;
+    // column with `return-to-column`. The opener is the stop focus was
+    // on as the dialog opened, or the one that took it while the dialog
+    // stood, before the dialog took it back (`Nav.dialog-stands`).
+    out property <int> opener-anchor;
+    out property <string> opener-id;
+    out property <int> opener-column;
     function take-focus() {
         root.opener-anchor = Nav.focus-seq;
         root.opener-id = Nav.focus-id;
         root.opener-column = Nav.column;
         cancel-button.focus();
     }
+    // The count this dialog took as it opened (`Nav.dialog-stands`), -1
+    // while it's closed: a focus change seen before the dialog counted
+    // itself in is the opening's own, and isn't taken back.
+    property <int> stand-tick: -1;
     changed open => {
         if (root.open) {
+            root.stand-tick = Nav.dialog-stands();
             root.take-focus();
-        } else if (root.return-to-column) {
+            return;
+        }
+        root.stand-tick = -1;
+        if (root.return-to-column) {
             Nav.request-anchor(-1, "", root.opener-column);
         } else if (root.return-to != "") {
             Nav.request-anchor(-1, root.return-to, root.opener-column);
@@ -2490,6 +2502,14 @@ export component ConfirmDialog inherits Rectangle {
     // A dialog already open as its pane is created sees no change.
     init => {
         if (root.open) {
+            root.stand-tick = Nav.dialog-stands();
+            root.take-focus();
+        }
+    }
+    property <int> focus-seq-mirror: Nav.focus-seq;
+    changed focus-seq-mirror => {
+        if (root.open && root.stand-tick == Nav.dialog-tick
+            && !cancel-button.focused && !confirm-button.focused) {
             root.take-focus();
         }
     }
@@ -2634,18 +2654,36 @@ export component NameInputDialog inherits Rectangle {
     // dialog exists to type a name), Escape cancels, Tab and Shift+Tab
     // cycle field, Cancel and Confirm (Confirm only while enabled), and
     // closing puts focus back on the opener, through its anchor (`Nav`).
+    // The opener is the stop focus was on as the dialog opened, or the
+    // one that took it while the dialog stood, before the dialog took it
+    // back (`Nav.dialog-stands`).
     property <int> opener-anchor;
     property <string> opener-id;
     property <int> opener-column;
     property <bool> confirm-enabled: root.name != "" && root.error-message == "";
+    function take-focus() {
+        root.opener-anchor = Nav.focus-seq;
+        root.opener-id = Nav.focus-id;
+        root.opener-column = Nav.column;
+        name-field.focus-input();
+    }
+    // The count this dialog took as it opened, -1 while it's closed, as
+    // `ConfirmDialog` keeps it.
+    property <int> stand-tick: -1;
     changed open => {
         if (root.open) {
-            root.opener-anchor = Nav.focus-seq;
-            root.opener-id = Nav.focus-id;
-            root.opener-column = Nav.column;
-            name-field.focus-input();
+            root.stand-tick = Nav.dialog-stands();
+            root.take-focus();
         } else {
+            root.stand-tick = -1;
             Nav.request-anchor(root.opener-anchor, root.opener-id, root.opener-column);
+        }
+    }
+    property <int> focus-seq-mirror: Nav.focus-seq;
+    changed focus-seq-mirror => {
+        if (root.open && root.stand-tick == Nav.dialog-tick && !name-field.focused
+            && !cancel-button.focused && !confirm-button.focused) {
+            root.take-focus();
         }
     }
     function cycle(forward: bool) {

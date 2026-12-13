@@ -2905,6 +2905,191 @@ fn discarding_an_edits_changes_takes_the_history_step_asked_for() {
     });
 }
 
+/// Discard for a history step leaves the TVs pane from where the step
+/// was asked, not from the dialog's Discard, which is hidden by then:
+/// stepping back to the pane lands on the edited TV's row, and the next
+/// key walks on from there.
+#[test]
+fn coming_back_to_a_page_left_by_a_discarded_step_lands_where_the_step_was_asked() {
+    i_slint_backend_testing::init_no_event_loop();
+    for by_keys in [true, false] {
+        let (app, nav, _) = boot_editing_mid_history(Neighbors::Panes, true);
+        let step = |forward: bool| {
+            if by_keys {
+                press_alt(
+                    &app,
+                    if forward {
+                        Key::RightArrow
+                    } else {
+                        Key::LeftArrow
+                    },
+                );
+            } else if forward {
+                (nav.forward)(&app);
+                settle();
+            } else {
+                (nav.back)(&app);
+                settle();
+            }
+        };
+        assert!(tab_to(&app, "tvs-row-tv-1"), "Tab reaches the edited row");
+        step(false);
+        assert!(ring_on(&app, "dialog-cancel"), "the step asks first");
+        press(&app, Key::RightArrow);
+        press(&app, Key::Return);
+        settle();
+        assert!(
+            app.get_active_pane() == Pane::Settings,
+            "Discard took the step"
+        );
+
+        step(true);
+        settle();
+        assert!(app.get_active_pane() == Pane::Tvs);
+        assert_eq!(
+            app.global::<Nav>().get_focus_id(),
+            "tvs-row-tv-1",
+            "keys {by_keys}: back on the row the step was asked from"
+        );
+        let seen = key_seen(&app);
+        press(&app, Key::DownArrow);
+        assert!(
+            !recover_if_unhandled(&app, seen),
+            "keys {by_keys}: the next key had a stop to take it"
+        );
+        assert!(
+            ring_on(&app, "tvs-row-tv-2"),
+            "keys {by_keys}: Down walked the list"
+        );
+    }
+}
+
+/// The discard question raised by a history step, with a sidebar item
+/// clicked while it stands (the dialog's scrim covers the pane, not the
+/// sidebar): the click asks for that item's pane in the step's place,
+/// and the dialog keeps the keys, so none acts behind it.
+#[test]
+fn a_sidebar_click_while_the_discard_question_stands_leaves_it_the_keys() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, _, cancels) = boot_editing_mid_history(Neighbors::Panes, true);
+    let pairs = counter();
+    let sink = pairs.clone();
+    app.global::<Daemon>()
+        .on_request_pair(move || *sink.borrow_mut() += 1);
+    assert!(tab_to(&app, "tvs-row-tv-1"), "Tab reaches the edited row");
+    press_alt(&app, Key::LeftArrow);
+    find_by_accessible_id(&app, "sidebar-settings")
+        .expect("the sidebar's Settings item renders")
+        .mock_single_click(PointerEventButton::Left);
+    settle();
+    let edit = app.global::<EditPane>();
+    assert!(edit.get_leaving(), "the question still stands");
+    assert!(app.get_active_pane() == Pane::Tvs);
+    app.global::<Nav>().set_focus_visible(true);
+    settle();
+    assert!(
+        ring_on(&app, "dialog-cancel"),
+        "the dialog took the keys back"
+    );
+    for key in [
+        Key::Tab,
+        Key::Tab,
+        Key::DownArrow,
+        Key::UpArrow,
+        Key::LeftArrow,
+    ] {
+        press(&app, key);
+        assert!(
+            app.global::<Nav>().get_focus_id().starts_with("dialog-"),
+            "the keys stay in the dialog"
+        );
+    }
+    press(&app, Key::Return);
+    assert!(!edit.get_leaving(), "Return on Cancel answers the question");
+    assert_eq!(*cancels.borrow(), 0, "declining discards nothing");
+    assert_eq!(*pairs.borrow(), 0, "nothing behind the dialog acted");
+    assert!(app.get_active_pane() == Pane::Tvs);
+    assert!(ring_on(&app, "tvs-row-tv-1"), "back on the edited TV's row");
+}
+
+/// Discard for a sidebar item clicked while the question stood goes to
+/// its pane and lands on the item, as for a move asked from the sidebar
+/// in the first place, whatever raised the question.
+#[test]
+fn discard_for_a_sidebar_click_while_the_question_stood_lands_on_the_item() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (app, _, cancels) = boot_editing_mid_history(Neighbors::Panes, true);
+    assert!(tab_to(&app, "tvs-row-tv-1"), "Tab reaches the edited row");
+    press_alt(&app, Key::LeftArrow);
+    find_by_accessible_id(&app, "sidebar-about")
+        .expect("the sidebar's About item renders")
+        .mock_single_click(PointerEventButton::Left);
+    settle();
+    app.global::<Nav>().set_focus_visible(true);
+    press(&app, Key::RightArrow);
+    press(&app, Key::Return);
+    settle();
+    assert_eq!(*cancels.borrow(), 1, "Discard cancels the edit");
+    assert!(
+        app.get_active_pane() == Pane::About,
+        "the pane clicked shows"
+    );
+    assert!(ring_on(&app, "sidebar-about"), "focus is on its item");
+}
+
+/// A click on the sidebar while a dialog stands on the pane the item
+/// shows, a confirm and a name dialog alike: the dialog takes the keys
+/// back, and the item clicked is the opener it closes back onto.
+#[test]
+fn a_standing_dialog_takes_the_keys_back_from_a_sidebar_click() {
+    i_slint_backend_testing::init_no_event_loop();
+    let click = |app: &AppWindow, id: &str| {
+        find_by_accessible_id(app, id)
+            .expect("the sidebar item renders")
+            .mock_single_click(PointerEventButton::Left);
+        app.global::<Nav>().set_focus_visible(true);
+        settle();
+    };
+
+    let app = boot_tvs(&["tv-1"]);
+    bind_key_router(&app);
+    app.set_selected_tv_index(0);
+    make_tall(&app);
+    let removed = counter();
+    let sink = removed.clone();
+    app.global::<Daemon>()
+        .on_remove_tv(move |_| *sink.borrow_mut() += 1);
+    assert!(tab_to(&app, "tv-detail-tv-1-remove-button"));
+    press(&app, Key::Return);
+    click(&app, "sidebar-tvs");
+    assert!(
+        ring_on(&app, "dialog-cancel"),
+        "Remove TV took the keys back"
+    );
+    press(&app, Key::Escape);
+    assert_eq!(*removed.borrow(), 0, "Escape cancels");
+    assert!(ring_on(&app, "sidebar-tvs"), "onto the item clicked");
+
+    let app = AppWindow::new().expect("AppWindow::new");
+    app.set_active_pane(Pane::Profiles);
+    bind_key_router(&app);
+    let created = Rc::new(RefCell::new(Vec::new()));
+    let sink = created.clone();
+    app.global::<Profiles>()
+        .on_confirm_create(move |_, name| sink.borrow_mut().push(name.to_string()));
+    tabs(&app, SIDEBAR_STOPS + 1);
+    press(&app, Key::Return);
+    click(&app, "sidebar-profiles");
+    press_text(&app, SharedString::from("x"));
+    press(&app, Key::Return);
+    assert_eq!(
+        created.borrow().as_slice(),
+        ["x"],
+        "the name dialog took the keys back, its field editing"
+    );
+    assert!(ring_on(&app, "sidebar-profiles"), "onto the item clicked");
+}
+
 /// The pairing wizard keeps the history's steps to itself, by key and
 /// by mouse button.
 #[test]
