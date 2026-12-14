@@ -82,7 +82,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends libarchive-tools
 
       - name: Setup
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: just
 
@@ -199,7 +199,7 @@ jobs:
 
       # Installs the cachix CLI only: no substituter, no automatic push.
       - name: Cachix
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: tisvlay
           skipAddingSubstituter: true
@@ -265,7 +265,7 @@ jobs:
         run: rustup show
 
       - name: Release-plz release
-        uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5.148
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         with:
           command: release
         env:
