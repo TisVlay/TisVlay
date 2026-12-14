@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
-use slint::platform::{Key, PointerEventButton};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tisvlay_gui::keys::{bind_key_router, key_seen, recover_if_unhandled};
 use tisvlay_gui::nav::{NavHandles, NavPosition, wire_history};
@@ -1121,13 +1121,9 @@ fn hovering_a_long_dropdown_list_doesnt_scroll_it() {
         row("Profile 3").absolute_position(),
         row("Profile 3").size(),
     );
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
-            position: slint::LogicalPosition::new(
-                at.x + size.width / 2.0,
-                at.y + size.height / 2.0,
-            ),
-        });
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0),
+    });
     settle();
     assert_eq!(
         row("Profile 3").absolute_position().y,
@@ -2750,16 +2746,37 @@ fn history_steps() -> Vec<HistoryStep> {
                 },
             );
         }),
-        ("a mouse button", |app, nav, forward| {
-            // What the window's mouse hook calls for Back and Forward.
-            if forward {
-                (nav.forward)(app);
-            } else {
-                (nav.back)(app);
-            }
-            settle();
-        }),
+        ("a mouse button", mouse_step),
     ]
+}
+
+/// One click of the mouse's back or forward button, as the window takes
+/// it: the winit hook (`lib.rs`'s `on_winit_window_event`) steps the
+/// history on the press and lets the event go on, so Slint dispatches the
+/// press after the step and runs the change handlers the step set off as
+/// it does; the release comes on a later turn of the loop. The pointer
+/// rests in the pane's top right corner, where no control is, under a
+/// dialog's scrim while one stands. Each event is followed by a
+/// [`settle`], the second running the shell's anchor fallback the step's
+/// landing may have set off, so focus is where the step leaves it.
+fn mouse_step(app: &AppWindow, nav: &NavHandles, forward: bool) {
+    let window = app.window();
+    let size = window.size().to_logical(window.scale_factor());
+    let position = slint::LogicalPosition::new(size.width - 1.0, 1.0);
+    let button = if forward {
+        PointerEventButton::Forward
+    } else {
+        PointerEventButton::Back
+    };
+    if forward {
+        (nav.forward)(app);
+    } else {
+        (nav.back)(app);
+    }
+    window.dispatch_event(WindowEvent::PointerPressed { position, button });
+    settle();
+    window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    settle();
 }
 
 /// Every history step under an edit: each way of asking, each
@@ -2935,12 +2952,8 @@ fn coming_back_to_a_page_left_by_a_discarded_step_lands_where_the_step_was_asked
                         Key::LeftArrow
                     },
                 );
-            } else if forward {
-                (nav.forward)(&app);
-                settle();
             } else {
-                (nav.back)(&app);
-                settle();
+                mouse_step(&app, &nav, forward);
             }
         };
         assert!(tab_to(&app, "tvs-row-tv-1"), "Tab reaches the edited row");
@@ -3067,14 +3080,7 @@ fn history_steps_in_a_dialog() -> Vec<HistoryStep> {
                 },
             );
         }),
-        ("a mouse button", |app, nav, forward| {
-            if forward {
-                (nav.forward)(app);
-            } else {
-                (nav.back)(app);
-            }
-            settle();
-        }),
+        ("a mouse button", mouse_step),
     ]
 }
 
@@ -3098,11 +3104,7 @@ fn a_history_step_asked_in_the_discard_question_takes_the_held_ones_place() {
                 let edit = app.global::<EditPane>();
                 let before = (nav.position)();
                 // The question is raised by the step the other way.
-                if forward {
-                    (nav.back)(&app);
-                } else {
-                    (nav.forward)(&app);
-                }
+                mouse_step(&app, &nav, !forward);
                 app.global::<Nav>().set_focus_visible(true);
                 settle();
                 assert!(ring_on(&app, "dialog-cancel"), "{how}: the step asks first");
@@ -3237,8 +3239,8 @@ fn focus_in_a_dialog(app: &AppWindow) -> bool {
 }
 
 /// Where a step lands with no dialog up, from the stop with `opener`'s
-/// id, and where the step back lands: what a step taken in a dialog
-/// opened from that stop must land on.
+/// id, and where the step back lands, which is that stop: what a step
+/// taken in a dialog opened from that stop must land on.
 fn landings_without_a_dialog(
     app: &AppWindow,
     nav: &NavHandles,
@@ -3253,6 +3255,11 @@ fn landings_without_a_dialog(
     (step.1)(app, nav, !forward);
     settle();
     let back = app.global::<Nav>().get_focus_id();
+    assert_eq!(
+        back, opener,
+        "{}: the way back lands on the stop the page was left from",
+        step.0
+    );
     assert!(tab_to(app, opener), "Tab reaches {opener} again");
     (there, back)
 }
@@ -3544,8 +3551,7 @@ fn the_history_stays_put_behind_the_wizard() {
     settle();
     let before = (nav.position)();
     press_alt(&app, Key::LeftArrow);
-    (nav.back)(&app);
-    settle();
+    mouse_step(&app, &nav, false);
     assert!(app.get_active_pane() == Pane::Tvs);
     assert_eq!((nav.position)(), before);
 }
@@ -3797,16 +3803,14 @@ fn an_arrow_after_a_click_on_empty_background_resumes_in_the_last_column() {
     let size = item.size();
     let position =
         slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height * 7.0);
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerPressed {
-            position,
-            button: PointerEventButton::Left,
-        });
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerReleased {
-            position,
-            button: PointerEventButton::Left,
-        });
+    app.window().dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    app.window().dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
     settle();
     assert_eq!(visible_rings(&app), 0, "the click took focus off the item");
     press(&app, Key::RightArrow);
@@ -4084,9 +4088,9 @@ fn click_at(app: &AppWindow, x: f32, y: f32) {
     let position = slint::LogicalPosition::new(x, y);
     let button = PointerEventButton::Left;
     app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button });
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
     app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
     settle();
 }
 
@@ -4894,23 +4898,21 @@ fn reactivation_focuses_the_sidebar_only_when_nothing_of_ours_has_focus() {
     let size = item.size();
     let position =
         slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height * 7.0);
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerPressed {
-            position,
-            button: PointerEventButton::Left,
-        });
-    app.window()
-        .dispatch_event(slint::platform::WindowEvent::PointerReleased {
-            position,
-            button: PointerEventButton::Left,
-        });
+    app.window().dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    app.window().dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
     settle();
     app.window()
-        .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(false));
+        .dispatch_event(WindowEvent::WindowActiveChanged(false));
     settle();
     app.invoke_focus_on_reactivation();
     app.window()
-        .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
     settle();
     assert!(ring_on(&app, "sidebar-tvs"), "the active item took focus");
 }
