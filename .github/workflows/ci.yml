@@ -79,7 +79,7 @@ jobs:
 
       # Pinned to the flake's versions, like the ci job's tools.
       - name: Setup
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: |
             just
@@ -161,7 +161,7 @@ jobs:
       # dictionaries) are pinned to the flake's versions so local and CI
       # agree; bump them together after a `nix flake update`.
       - name: Setup
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: |
             cargo-about@0.9.1
@@ -307,7 +307,7 @@ jobs:
             libfontconfig1-dev
 
       - name: Setup
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: |
             cargo-hack
@@ -343,7 +343,7 @@ jobs:
         run: rustup show
 
       - name: Setup
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: |
             lychee@0.24.2
@@ -400,7 +400,7 @@ jobs:
         run: rustup show
 
       - name: Setup
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: |
             cargo-about@0.9.1
